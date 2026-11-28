@@ -458,3 +458,12 @@
                  {}))
       "only a conditional inside the ns form hides imports"))
 
+(deftest dotted-alias-beside-conditional-macro-import-stays-checked
+  (is (= [1 1 1]
+         (counts (str "(ns app.check-test (:require [app.helpers :as test.alias])"
+                      " #?(:cljs (:require-macros [cljs.test :as test.alias])))\n"
+                      "#?(:cljs (test.alias/deftest the-check (test.alias/is true \"m\")"
+                      " (when ready (test.alias/is true))))")
+                 {}))
+      "a dotted alias is an alias, not a full namespace name"))
+

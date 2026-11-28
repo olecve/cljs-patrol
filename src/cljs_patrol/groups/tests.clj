@@ -94,7 +94,7 @@
   Bare names stay eligible unless defined in the file: local bindings and imports are
   not reliable enough to hide findings. Unknown aliases also stay eligible, and so does a
   known alias when the ns form has a reader conditional. A dotted prefix is treated as a
-  full namespace when no alias matches."
+  full namespace only when no alias matches."
   [lint-as loc {:keys [aliases refers macro-aliases macro-refers]}]
   (when-let [head-name (some-> loc z/down parser/sym-name)]
     (let [written (symbol (parser/raw (z/down loc)))
@@ -109,7 +109,7 @@
         (or (some #(role (symbol % head-name)) namespaces)
             (when (or (nil? prefix) (empty? namespaces) (ns-form-conditional? loc))
               (or (role written)
-                  (when (and (or (nil? prefix) (not (str/includes? prefix ".")))
+                  (when (and (or (nil? prefix) (seq namespaces) (not (str/includes? prefix ".")))
                              (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
                     head-name))))))))
 
