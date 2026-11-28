@@ -1,12 +1,13 @@
 ---
 id: CP-0087
 title: "Clojure support: run docs examples as .clj and .cljc files"
-status: Idea
+status: Done
 labels: ["core", "docs"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"
-references: []
+references:
+  - https://github.com/olecve/cljs-patrol/pull/198
 ---
 
 ## Description
