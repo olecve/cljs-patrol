@@ -1,13 +1,14 @@
 ---
 id: CP-0090
 title: "Resolve test heads in the tests rules"
-status: Idea
+status: Done
 labels: ["tests"]
 priority: medium
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"
-references: []
+references:
+  - https://github.com/olecve/cljs-patrol/pull/197
 ---
 
 ## Description
