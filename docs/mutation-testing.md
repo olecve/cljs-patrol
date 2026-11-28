@@ -15,22 +15,24 @@ git dependency.
 
 ```bash
 # the lines your branch changed, with a page to read
-clojure -M:test:mutate cljs-patrol.groups.reagent -t cljs-patrol.groups.reagent-test -s main --html reagent.html
+clojure -M:clj-kondo-deps:test:mutate cljs-patrol.groups.reagent -s main --html reagent.html
 
 # one definition
-clojure -M:test:mutate cljs-patrol.groups.reagent -t cljs-patrol.groups.reagent-test -d holds-focus?
+clojure -M:clj-kondo-deps:test:mutate cljs-patrol.groups.reagent -d holds-focus?
 
 # the whole namespace
-clojure -M:test:mutate cljs-patrol.groups.reagent -t cljs-patrol.groups.reagent-test
+clojure -M:clj-kondo-deps:test:mutate cljs-patrol.groups.reagent
 ```
 
-Pass every test namespace that tests the target with `-t`. The run exits 0 when every planted bug was caught, 1 when
-there is a test gap, and 2 when it cannot start or stops early.
+With no `-t`, the runner loads every test namespace under `test/` and runs only the tests that call each changed
+function. Some of them need clj-kondo, so add the `:clj-kondo-deps` alias. Name test namespaces with `-t` to make the
+first run shorter. The run exits 1 when a planted bug survived or no test reached it, 2 when it cannot start or stops
+early, and 0 otherwise.
 
 ## Read more
 
-- [The guide](https://github.com/olecve/mutacio-clj/blob/v0.1.1/docs/mutation-testing.md): why, how to run it, how to
+- [The guide](https://github.com/olecve/mutacio-clj/blob/v0.1.3/docs/mutation-testing.md): why, how to run it, how to
   read the report, and how to watch a new test fail with `--apply`.
-- [The reference](https://github.com/olecve/mutacio-clj/blob/v0.1.1/docs/reference.md): every option, outcome and file.
+- [The reference](https://github.com/olecve/mutacio-clj/blob/v0.1.3/docs/reference.md): every option, outcome and file.
 - The decisions behind it: ADRs [0005](adr/0005-mutation-testing-in-one-jvm.md) to
   [0012](adr/0012-mutation-test-guard-skips-what-git-ignores.md) in this repository.

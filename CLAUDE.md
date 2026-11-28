@@ -86,11 +86,11 @@ Every branch a change adds needs a test that fails when the branch breaks. The m
 test and runs the tests that call that code. The `:mutate` alias in `deps.edn` gets it as a git dependency.
 
 ```bash
-clojure -M:test:mutate cljs-patrol.groups.reagent -t cljs-patrol.groups.reagent-test -s main
+clojure -M:clj-kondo-deps:test:mutate cljs-patrol.groups.reagent -s main
 ```
 
-Pass every test namespace that tests the target with `-t`. [`docs/mutation-testing.md`](docs/mutation-testing.md) links
-to the runner's guide and reference.
+With no `-t`, it loads every test namespace under `test/`; some need clj-kondo, hence `:clj-kondo-deps`.
+[`docs/mutation-testing.md`](docs/mutation-testing.md) links to the runner's guide and reference.
 
 ## Linting
 
