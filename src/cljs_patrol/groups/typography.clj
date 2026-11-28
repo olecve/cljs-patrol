@@ -101,6 +101,7 @@
     {:mixed-token-groups "mixed-typography-token-groups"})
   (rule->tier [_]
     {:mixed-token-groups :deprecations})
+  (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
 (def group (->TypographyGroup))

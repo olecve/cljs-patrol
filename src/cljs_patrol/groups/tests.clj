@@ -809,6 +809,7 @@
      :var-deref-in-test :cleanup
      :js-hint-in-test :cleanup
      :literal-constant-assertion :cleanup})
+  (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 
 (defn make-group

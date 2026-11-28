@@ -219,7 +219,7 @@ expects.
 Left alone, since the scan cannot vouch that the element can take the fragment's place:
 
 - a child that is a symbol, a call, a `for` or a `when`, which may yield a map Reagent reads as the fragment's props, or
-  no element at all; more than one child; and a child under metadata or a reader conditional
+  no element at all; more than one child; and a child under metadata
 - a fragment with props, or handed a key by reader metadata or `with-meta`
 - a fragment handed to a call, such as `into`, `conj` or `=`, which may change it or compare it as data, also through a
   `when`, an `if` or an element that holds it; a fragment bound in a `let`; and one that is not the last form of a

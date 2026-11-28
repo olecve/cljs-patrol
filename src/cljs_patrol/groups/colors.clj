@@ -252,6 +252,7 @@
   (suggestions [_] {:color-literal "A color literal sits outside the token namespaces. Use a design token."})
   (docs-anchors [_] {:color-literal "color-literal"})
   (rule->tier [_] {:color-literal :cleanup})
+  (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 
 (defn make-group

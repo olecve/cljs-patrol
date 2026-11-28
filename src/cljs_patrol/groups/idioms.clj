@@ -1343,6 +1343,7 @@
                    :negated-equality :cleanup
                    :unconditional-cond-threading :cleanup
                    :vec-of-map-filter :cleanup})
+  (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 
 (defn make-group

@@ -829,6 +829,7 @@
     {:get-by-presence-check :cleanup
      :lookup-helper-name :cleanup
      :test-id-query-on-role :cleanup})
+  (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 
 (defn- read-unknown-with [value]
