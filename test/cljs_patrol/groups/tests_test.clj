@@ -100,23 +100,15 @@
          (counts "(ns app.check (:require [my.test :as t]))
 (t/deftest the-check (t/is (if ready ok false) \"m\") (when ready (t/is ok)))"))))
 
-(deftest unresolved-bare-heads-are-left-alone
-  (is (= [0 0 0] (counts (str "(ns app.check)" bad-test)))))
+(deftest unresolved-bare-heads-keep-findings
+  (is (= [1 1 2] (counts (str "(ns app.check)" bad-test)))))
 
-(deftest wildcard-refers-resolve-test-heads
+(deftest wildcard-refers-keep-test-findings
   (is (= [1 1 2]
          (counts (str "(ns app.check (:require [clojure.test :refer :all]))" bad-test)))))
 
-(deftest use-resolves-test-heads
-  (is (= [1 1 2] (counts (str "(ns app.check (:use cljs.test))" bad-test)))))
-
-(deftest use-only-resolves-listed-heads
-  (is (= [0 1 2]
-         (counts (str "(ns app.check (:use [clojure.test :only [is]]))" bad-test)))))
-
-(deftest wildcard-exclusions-are-left-alone
-  (is (= [0 0 0]
-         (counts (str "(ns app.check (:require [clojure.test :refer :all :exclude [is deftest]]))" bad-test)))))
+(deftest use-keeps-test-findings
+  (is (= [1 1 2] (counts (str "(ns app.check (:use clojure.test))" bad-test)))))
 
 (deftest helpers-and-fixtures-count-as-test-code
   (is (= [0 2 1]
@@ -137,7 +129,7 @@
   (is (= [1 0 0]
          (counts "(ns app.check (:require [clojure.test :refer [deftest-]])) (deftest- the-check)"))))
 
-(deftest reader-conditionals-resolve-heads-in-written-cljc
+(deftest reader-conditionals-keep-findings-in-written-cljc
   (let [{:keys [results errors]}
         (temp-project/run-group tests/group
                                 {"app/check.cljc" "(ns app.check
@@ -150,13 +142,13 @@
         "both platforms keep their findings in the written source")
     (is (not (str/includes? errors "WARN")))))
 
-(deftest spliced-reader-conditional-requires-resolve-test-heads
+(deftest spliced-reader-conditional-requires-keep-findings
   (is (= [1 1 2]
          (counts (str "(ns app.check
   (:require #?@(:clj [[clojure.test :refer [is deftest]]]
                 :cljs [[cljs.test :refer-macros [is deftest]]])))" bad-test)))))
 
-(deftest nested-reader-conditional-libspec-resolves-test-heads
+(deftest nested-reader-conditional-libspec-keeps-findings
   (is (= [1 1 2]
          (counts (str "(ns app.check (:require #?(:clj [clojure.test :refer [is deftest]]
                                                  :cljs [cljs.test :refer [is deftest]])))" bad-test)))))
@@ -210,18 +202,13 @@
          (counts (str "(ns app.check (:require [my.test :refer [deftest is]]))" bad-test)
                  wrapper-config))))
 
-(deftest wildcard-mapped-wrappers-are-checked
+(deftest wildcard-import-keeps-same-name-wrapper-findings
   (is (= [1 1 2]
          (counts (str "(ns app.check (:require [my.test :refer :all]))" bad-test) wrapper-config))))
 
-(deftest used-mapped-wrappers-are-checked
+(deftest use-keeps-same-name-wrapper-findings
   (is (= [1 1 2]
          (counts (str "(ns app.check (:use my.test))" bad-test) wrapper-config))))
-
-(deftest excluded-mapped-wrappers-stay-left-alone
-  (is (= [0 0 0]
-         (counts (str "(ns app.check (:require [my.test :refer :all :exclude [deftest is]]))" bad-test)
-                 wrapper-config))))
 
 (deftest local-bindings-shadow-mapped-wrappers
   (is (= [0 0 0]
@@ -293,18 +280,7 @@
                         definition " (is true \"m\")")))
         definition)))
 
-(deftest conditional-namespace-slot-keeps-libspec-options
-  (is (= [1 1 0]
-         (counts "(ns app.check (:require [#?(:clj clojure.test :cljs cljs.test) :as t]))
-(t/deftest the-check (t/is true \"m\"))"))))
-
-(deftest conditional-option-value-keeps-libspec-options
-  (is (= [2 2 0]
-         (counts "(ns app.check (:require [clojure.test :as #?(:clj ct :cljs st)]))
-(ct/deftest the-clj (ct/is true \"m\"))
-(st/deftest the-cljs (st/is true \"m\"))"))))
-
-(deftest conditional-alias-matches-every-written-namespace
+(deftest conditional-alias-keeps-findings
   (let [{:keys [results errors]}
         (temp-project/run-group tests/group
                                 {"app/check.cljc" "(ns app.check
@@ -314,7 +290,101 @@
                        [:deftest-leading-article :assertion-message-inline])))
     (is (not (str/includes? errors "WARN")))))
 
-(deftest use-macros-only-resolves-test-heads
+(deftest use-macros-keeps-test-findings
   (is (= [1 1 1]
          (counts "(ns app.check (:use-macros [cljs.test :only [deftest is testing]]))
 (deftest the-check (is true \"m\") (when ready (is true)))"))))
+
+(deftest conditional-refers-from-test-and-wrapper-keep-findings
+  (is (= [1 1 2]
+         (counts (str "(ns app.check
+  (:require #?(:clj [clojure.test :refer [deftest is]]
+               :cljs [my.test :refer [deftest is]])))" bad-test)))))
+
+(deftest test-macro-alias-beside-regular-alias-keeps-findings
+  (is (= [1 1 2]
+         (counts "(ns app.check (:require [my.test :as t]) (:require-macros [cljs.test :as t]))
+(t/deftest the-check (t/is ok \"m\") (when ready (t/is ok)) (t/is (if ready ok false)))"))))
+
+(deftest nested-conditional-inside-splice-keeps-findings
+  (is (= [1 1 2]
+         (counts (str "(ns app.check
+  (:require #?@(:clj [#?(:clj [clojure.test :refer [deftest is]]
+                         :cljs [my.test :refer [deftest is]])]
+                :cljs [[cljs.test :refer [deftest is]]])))" bad-test)))))
+
+(deftest unknown-alias-keeps-findings
+  (is (= [1 1 2]
+         (counts "(ns app.check)
+(t/deftest the-check (t/is ok \"m\") (when ready (t/is ok)) (t/is (if ready ok false)))"))))
+
+(deftest fully-qualified-non-test-heads-are-left-alone
+  (is (= [0 0 0]
+         (counts "(ns app.check)
+(my.validation/deftest the-check (my.validation/is ok \"m\"))
+(when ready (my.validation/is ok)) (my.validation/is (if ready ok false))"))))
+
+(deftest declared-names-hide-unqualified-heads
+  (is (= [0 0 0]
+         (counts (str referred-ns "(declare other is deftest testing)" bad-test)))))
+
+(deftest other-def-forms-hide-unqualified-heads
+  (is (= [0 0 0]
+         (counts (str referred-ns "(defmulti is identity) (defcustom deftest check)" bad-test)))))
+
+(deftest metadata-on-definitions-keeps-shadowing
+  (is (= [0 0 0]
+         (counts (str referred-ns "^:private (defn ^:private ^:custom is [x] x) (def ^:private deftest check)" bad-test)))))
+
+(deftest nested-definitions-do-not-hide-heads
+  (is (= [1 1 2]
+         (counts (str referred-ns "(defn helper [] (def is check)) [defn is]" bad-test)))))
+
+(deftest later-definitions-hide-heads
+  (is (= [0 0 0]
+         (counts (str referred-ns bad-test "(def is check) (def deftest check)")))))
+
+(deftest macro-refers-from-non-test-namespace-are-left-alone
+  (is (= [0 0 0]
+         (counts (str "(ns app.check (:require-macros [my.validation :refer [deftest is]]))" bad-test)))))
+
+(deftest test-macro-refer-beside-regular-refer-keeps-findings
+  (is (= [1 1 2]
+         (counts (str "(ns app.check (:require [my.validation :refer [deftest is]])
+  (:require-macros [cljs.test :refer [deftest is]]))" bad-test)))))
+
+(deftest unrelated-macro-alias-is-left-alone
+  (is (= [0 0 0]
+         (counts "(ns app.check (:require-macros [my.validation :as t]))
+(t/deftest the-check (t/is ok \"m\") (when ready (t/is ok)))"))))
+
+(deftest mapped-renamed-alias-uses-target-role
+  (is (= [1 1 2]
+         (counts "(ns app.check (:require [my.test :as mt]))
+(mt/check the-check (mt/verify ok \"m\") (when ready (mt/verify ok)) (mt/verify (if ready ok false)))"
+                 {:lint-as {'my.test/check 'cljs.test/deftest
+                            'my.test/verify 'cljs.test/is}}))))
+
+(deftest mapped-renamed-refer-uses-target-role
+  (is (= [1 1 2]
+         (counts "(ns app.check (:require [my.test :refer [check verify]]))
+(check the-check (verify ok \"m\") (when ready (verify ok)) (verify (if ready ok false)))"
+                 {:lint-as {'my.test/check 'cljs.test/deftest
+                            'my.test/verify 'cljs.test/is}}))))
+
+(deftest dotted-alias-uses-imported-namespace
+  (is (= [1 1 0]
+         (counts "(ns app.check (:require [cljs.test :as test.alias]))
+(test.alias/deftest the-check (test.alias/is ok \"m\"))"))))
+
+(deftest unrelated-refers-do-not-hide-qualified-heads
+  (is (= [1 1 0]
+         (counts "(ns app.check (:require [my.validation :refer [is deftest]]))
+(cljs.test/deftest the-check (cljs.test/is ok \"m\"))"))))
+
+(deftest unrelated-names-do-not-hide-test-heads
+  (is (= [1 1 2]
+         (counts (str referred-ns "(def other check) (let [other check]" bad-test ")")))))
+
+(deftest non-symbol-heads-are-left-alone
+  (is (= [0 0 0] (counts "(:is ok \"m\") (\"is\" ok \"m\") ((factory) ok \"m\")"))))

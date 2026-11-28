@@ -38,10 +38,13 @@ Run this group alone with `--only tests`. Its settings live under `:tests` in `.
 <details>
 <summary>Details</summary>
 
-The head must resolve to `clojure.test/deftest` or `cljs.test/deftest` (including `deftest-`). Aliases, explicit refers,
-`:refer :all`, `:use`, `:require-macros` and `:use-macros` with `:only` count. A local binding or a var defined in the
-file shadows an unqualified head. Project wrappers such as `my.test/deftest` are left alone unless `:lint-as` maps them;
-matching the name alone is not enough.
+The three rules `deftest-leading-article`, `assertion-message-inline` and `conditional-assertion` check `deftest`
+(including `deftest-`), `is` and `testing` forms unless the file clearly gives the name another meaning: a top-level
+definition, a local binding, or a refer or alias from a namespace other than `clojure.test` or `cljs.test`. Regular and
+macro imports both count. A definition inside a discarded or quoted form or a `comment` block does not hide a test head.
+Unknown bare names and aliases are checked so incomplete namespace information does not hide findings. A dotted prefix
+with no matching alias is treated as a full namespace; fully qualified heads from other namespaces are left alone unless
+`:lint-as` maps them to a test var. A mapped wrapper is checked as its target.
 
 A test var whose name opens with `a-`, `an-` or `the-`. A test named after the claim it makes is a sentence, and the
 article at the front of one carries nothing an identifier needs: the reader is scanning for the subject, and the first
@@ -81,10 +84,9 @@ checks.
 <details>
 <summary>Details</summary>
 
-The head must resolve to `clojure.test/is` or `cljs.test/is`, through an alias, a refer (`:refer :all` and `:use`
-included), `:require-macros`, `:use-macros` with `:only` or a fully qualified name. Local bindings and file-defined vars
-shadow unqualified heads. Assertions in helpers and fixtures count too; an enclosing `deftest` is not required. Project
-wrappers are left alone unless `:lint-as` maps them.
+An `is` form is checked unless a definition, local binding or import clearly gives it another meaning, as described
+under [`deftest` leading article](#deftest-leading-article). Assertions in helpers and fixtures count too; an enclosing
+`deftest` is not required. A wrapper is checked when `:lint-as` maps it to a test assertion.
 
 An `(is …)` whose message shares a line with the expression it describes. The two say different things — one is what
 ran, the other why the answer matters — and a reader scanning a test body for either has to read past the other to find
@@ -122,11 +124,9 @@ convention is about, and an assertion with no message says nothing either way.
 <details>
 <summary>Details</summary>
 
-Only assertions whose head resolves to `clojure.test/is` or `cljs.test/is` count. Aliases, refers (`:refer :all` and
-`:use` included), `:require-macros`, `:use-macros` with `:only` and fully qualified heads work, including in helpers and
-fixtures. Local bindings and file-defined vars shadow unqualified heads. Project wrappers are left alone unless
-`:lint-as` maps them. The group reads both written branches in `.cljc` files, including test requires behind reader
-conditionals.
+An `is` form is checked unless the file clearly gives the name another meaning, as described under
+[`deftest` leading article](#deftest-leading-article), including in helpers and fixtures. A wrapper is checked when
+`:lint-as` maps it to a test assertion.
 
 A test that decides what to assert while it runs. Three shapes, one defect: the test does not state what it expects, it
 works it out.
@@ -363,5 +363,7 @@ Like clj-kondo's `:lint-as`, the target determines how the wrapper is checked. K
 must be `clojure.test` or `cljs.test` vars named `deftest`, `deftest-`, `is` or `testing`. A non-map or an invalid entry
 stops the run with a config error.
 
-Aliases, explicit refers, `:refer :all`, `:use` and macro requires resolve wrappers just as they resolve test vars.
-Local bindings and file-defined vars shadow unqualified wrapper heads. Unmapped wrappers are left alone.
+Aliases, explicit refers and macro imports identify mapped wrappers. Local bindings and top-level definitions shadow
+unqualified wrapper heads. Fully qualified wrappers and known aliases or refers from other namespaces are left alone
+without a mapping. Imports the namespace reader cannot identify use the same unknown-name fallback as test heads; they
+do not resolve differently named wrappers to their targets.

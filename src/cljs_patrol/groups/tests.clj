@@ -36,9 +36,46 @@
   #{'clojure.test/is 'cljs.test/is 'clojure.test/deftest 'cljs.test/deftest
     'clojure.test/deftest- 'cljs.test/deftest- 'clojure.test/testing 'cljs.test/testing})
 
-(defn- test-head [lint-as loc ns-info]
-  (when-let [resolved (heads/resolve-head loc ns-info (into test-heads (keys lint-as)))]
-    (name (get lint-as resolved resolved))))
+(defn- defined-test-names
+  "Return names defined at the file's top level, excluding quoted and discarded forms."
+  [loc]
+  @(deref
+    (parser/file-state
+     ::defined-test-names
+     (delay
+       (->> (iterate z/right (-> loc parser/top-level-loc z/leftmost))
+            (take-while some?)
+            (mapcat
+             (fn [form]
+               (let [form (heads/unwrap-meta form)
+                     head (when (= :list (z/tag form)) (some-> form z/down parser/sym-name))]
+                 (cond
+                   (= "declare" head) (keep parser/sym-name (parser/right-siblings (z/down form)))
+                   (some-> head (str/starts-with? "def")) [(some-> form parser/declared-name-loc heads/unwrap-meta parser/sym-name)]))))
+            set)))))
+
+(defn- test-head
+  "Return a test role unless the file clearly gives the head another meaning.
+
+  Unknown bare names and aliases stay eligible because the shared ns reader does not
+  read every import. A dotted prefix is treated as a full namespace when no alias matches."
+  [lint-as loc {:keys [aliases refers macro-aliases macro-refers]}]
+  (when-let [head-name (some-> loc z/down parser/sym-name)]
+    (let [written (symbol (parser/raw (z/down loc)))
+          prefix (namespace written)
+          namespaces (keep #(get % (or prefix head-name))
+                           (if prefix [aliases macro-aliases] [refers macro-refers]))
+          role (fn [full]
+                 (some-> (or (get lint-as full) (test-heads full)) name))]
+      (when-not (and (nil? prefix)
+                     (or (contains? (defined-test-names loc) head-name)
+                         (heads/locally-bound? loc head-name)))
+        (if (seq namespaces)
+          (some #(role (symbol % head-name)) namespaces)
+          (or (role written)
+              (when (and (or (nil? prefix) (not (str/includes? prefix ".")))
+                         (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
+                head-name)))))))
 
 (defn- inline-assertion-message
   "Return the message loc of an `(is expr \"…\")` that shares a line with the expression.

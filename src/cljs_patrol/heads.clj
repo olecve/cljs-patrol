@@ -294,30 +294,6 @@
       (symbol "cljs.core" (name resolved))
       resolved)))
 
-(defn- wildcard-head [head ns-info candidates]
-  (when (and head (nil? (namespace head)))
-    (some (fn [{:keys [ns excludes]}]
-            (let [candidate (symbol ns (name head))]
-              (when (and (contains? candidates candidate)
-                         (not (contains? excludes (name head))))
-                candidate)))
-          (:refer-alls ns-info))))
-
-(defn- shadowed-head? [loc ns-info resolved bound?]
-  (let [head (some-> loc z/down parser/raw)]
-    (and (= head (some-> resolved name))
-         (not (contains? special-forms head))
-         (or (contains? (:defined-vars ns-info) head) (bound? head)))))
-
-(defn- alias-candidate [loc ns-info candidates]
-  (let [head (some-> loc z/down)
-        written (when (parser/sym-name head) (symbol (parser/raw head)))]
-    (when-let [prefix (some-> written namespace)]
-      (some (fn [full-ns]
-              (let [candidate (symbol full-ns (name written))]
-                (when (contains? candidates candidate) candidate)))
-            (get (:alias-alternatives ns-info) prefix)))))
-
 (defn resolve-head
   "Return the fully qualified symbol the form at `loc` opens with, core's read as `cljs.core`.
 
@@ -330,25 +306,14 @@
 
   Given `candidates`, a set of fully qualified symbols, the symbol is returned only when it is
   one of them, and nil otherwise. The bindings around the form are then read only for a name
-  whose resolved var is a candidate, which is what makes this arity the cheap one for a caller
+  whose core var is a candidate, which is what makes this arity the cheap one for a caller
   matching a few forms. Pass `bound?` when the caller already knows how to test whether a
-  bare name is in scope at this call. Wildcard refers (`:refer :all` and `:use`) match
-  exported vars from `candidates`, respecting `:exclude`. File-defined vars and local bindings
-  shadow unqualified library heads too. A written reader conditional's alias matches when
-  any of its alternative namespaces supplies a candidate."
+  bare name is in scope at this call."
   ([loc ns-info]
-   (let [resolved (resolve-head-with loc ns-info (constantly true))]
-     (if (shadowed-head? loc ns-info resolved (partial locally-bound? loc))
-       (some-> loc z/down parser/raw symbol)
-       resolved)))
+   (resolve-head-with loc ns-info #(not (locally-bound? loc %))))
   ([loc ns-info candidates]
    (resolve-head loc ns-info candidates (partial locally-bound? loc)))
   ([loc ns-info candidates bound?]
-   (let [head (resolve-head-with loc ns-info #(contains? candidates (symbol "cljs.core" %)))
-         resolved (or (when (contains? candidates head) head)
-                      (alias-candidate loc ns-info candidates)
-                      (wildcard-head head ns-info candidates)
-                      head)]
-     (when (and (contains? candidates resolved)
-                (not (shadowed-head? loc ns-info resolved bound?)))
-       resolved))))
+   (let [resolved (resolve-head-with loc ns-info #(and (contains? candidates (symbol "cljs.core" %))
+                                                       (not (bound? %))))]
+     (when (contains? candidates resolved) resolved))))

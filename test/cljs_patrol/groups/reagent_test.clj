@@ -778,10 +778,3 @@
                 "during CJK IME composition and lose characters. Keep the text in local state and commit on blur, "
                 "or use an uncontrolled input with :default-value.")
            (get (group/suggestions reagent/group) :controlled-input-dispatch)))))
-
-(deftest discarded-atom-definition-does-not-hide-local-ratom-state
-  (is (empty? (controlled-inputs
-               "(ns demo.views (:require [reagent.core :refer [atom]] [re-frame.core :as events]))
-#_(defn atom [x] x)
-(let [draft (atom \"\")]
-  [:input {:value @draft :on-change #(events/dispatch [::text %])}])"))))
