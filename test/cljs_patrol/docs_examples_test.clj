@@ -178,8 +178,19 @@
          (remove (fn [[part defined]] (some defined (mapcat symbol-names part))))
          (map (fn [[part _]] (str/join "\n" (map n/string part)))))))
 
+(defn- fenced-blocks
+  "Return the fenced `clojure` and `edn` blocks, with an optional file type that defaults to cljs."
+  [text]
+  (for [[_ lang file-type code] (re-seq #"(?s)```(clojure|edn)(?:[ \t]+(clj|cljs|cljc))?[ \t]*\n(.*?)```" text)]
+    {:code code
+     :file-type (or file-type "cljs")
+     :lang lang}))
+
 (defn- code-blocks [text]
-  (map second (re-seq #"(?s)```clojure\n(.*?)```" text)))
+  (filter #(= "clojure" (:lang %)) (fenced-blocks text)))
+
+(defn- block-examples [block code]
+  (map #(assoc block :code %) (chunks code)))
 
 (defn- heading-anchor
   "Return the anchor GitHub gives a heading."
@@ -198,16 +209,16 @@
         :let [rule (some->> section (re-find #"(?m)^`([^`]+)` ·") second keyword)
               example (first (code-blocks section))
               left-alone (some->> (str/split section #"(?m)^\*\*Left alone:\*\*$" 2) second code-blocks first)
-              [_ flagged fix] (when example (re-find #"(?s);; flagged\n(.*?)(?:;; fix\n(.*))?$" example))]
+              [_ flagged fix] (when example (re-find #"(?s);; flagged\n(.*?)(?:;; fix\n(.*))?$" (:code example)))]
         :when rule]
     {:rule rule
      :anchor (-> section str/split-lines first heading-anchor)
      :config (merge-configs
-              (some-> example labeled-examples :config)
-              (some-> left-alone labeled-examples :config))
-     :flagged (some->> flagged (str ";; flagged\n") chunks)
-     :fix (some->> fix (str ";; fix\n") chunks)
-     :left-alone (some-> left-alone chunks)
+              (some-> example :code labeled-examples :config)
+              (some-> left-alone :code labeled-examples :config))
+     :flagged (when flagged (block-examples example (str ";; flagged\n" flagged)))
+     :fix (when fix (block-examples example (str ";; fix\n" fix)))
+     :left-alone (when left-alone (block-examples left-alone (:code left-alone)))
      :links (->> (str/split section #"\n```" 2) first (re-seq #"\]\(#([^)]+)\)") (map second))}))
 
 (defn- anchors
@@ -219,16 +230,26 @@
 
 (defn- findings
   "Analyze code as the only file of a project, and return the finding count of `rules` and what the run warned."
-  [rule-group rules code]
-  (let [test-ns? (= :tests (group/group-id rule-group))
-        ns-name (if test-ns? "example.core-test" "example.core")
-        source (if (str/starts-with? code "(ns ")
-                 code
-                 (str "(ns " ns-name " " default-requires ")\n\n" code "\n"))
-        {:keys [results errors]} (temp-project/run-group rule-group
-                                                         {(if test-ns? "core_test.cljs" "core.cljs") source})]
-    {:count (reduce + (map #(count (get results %)) rules))
-     :warnings (str/replace errors #"(?m)^Analyzing .*\n?" "")}))
+  [rule-groups rules {:keys [code file-type page-name]}]
+  (let [extension (str "." file-type)
+        applicable (filter #(contains? (group/file-extensions %) extension) rule-groups)]
+    (when (empty? applicable)
+      (throw (ex-info (str page-name ": " extension " example has no group that reads " extension ":\n" code)
+                      {:file-type file-type
+                       :page-name page-name})))
+    (let [runs (for [rule-group applicable
+                     :let [test-ns? (= :tests (group/group-id rule-group))
+                           ns-name (if test-ns? "example.core-test" "example.core")
+                           source (if (str/starts-with? code "(ns ")
+                                    code
+                                    (str "(ns " ns-name " " default-requires ")\n\n" code "\n"))
+                           {:keys [results errors]} (temp-project/run-group
+                                                     rule-group
+                                                     {(str (if test-ns? "core_test" "core") extension) source})]]
+                 {:count (reduce + (map #(count (get results %)) rules))
+                  :warnings (str/replace errors #"(?m)^Analyzing .*\n?" "")})]
+      {:count (reduce + (map :count runs))
+       :warnings (str/join (map :warnings runs))})))
 
 (def ^:private top-level-config-keys
   "Config keys that name no group."
@@ -237,13 +258,6 @@
 (def ^:private page-groups
   "The groups the labeled examples of a page run under, for a page not named after one group."
   {"rules.md" #{:a11y :forbid-props :reagent :react-testing-library-cljs}})
-
-(defn- fenced-blocks
-  "Return the fenced `clojure` and `edn` blocks of text as `{:code :lang}`."
-  [text]
-  (for [[_ lang code] (re-seq #"(?s)```(clojure|edn)\n(.*?)```" text)]
-    {:code code
-     :lang lang}))
 
 (defn- other-blocks
   "Return the blocks of a page that are neither a rule's example block nor its Left alone block, with the section's rule."
@@ -254,7 +268,7 @@
                             #{(first (code-blocks section))
                               (some->> (str/split section #"(?m)^\*\*Left alone:\*\*$" 2) second code-blocks first)})]
         block (fenced-blocks section)
-        :when (not (and (= "clojure" (:lang block)) (contains? rule-blocks (:code block))))]
+        :when (not (contains? rule-blocks block))]
     (assoc block :rule rule)))
 
 (defn- config-block?
@@ -306,6 +320,173 @@
   (into (set (keys (group/suggestions rule-group)))
         (keys (group/rule->tier rule-group))))
 
+(deftest fence-defaults-to-cljs
+  (is (= [{:code ";; flagged\n(+ n 1)\n"
+           :file-type "cljs"
+           :lang "clojure"}]
+         (fenced-blocks "```clojure\n;; flagged\n(+ n 1)\n```"))
+      "existing fences keep their file type"))
+
+(deftest fence-reads-clj
+  (is (= ["clj"]
+         (map :file-type (fenced-blocks "```clojure clj\n(+ n 1)\n```")))
+      "clj follows the language word"))
+
+(deftest fence-reads-cljs
+  (is (= ["cljs"]
+         (map :file-type (fenced-blocks "```clojure cljs\n(+ n 1)\n```")))
+      "cljs can be explicit"))
+
+(deftest fence-reads-cljc
+  (is (= ["cljc"]
+         (map :file-type (fenced-blocks "```clojure cljc\n#?(:cljs [:img])\n```")))
+      "cljc follows the language word"))
+
+(deftest config-fence-keeps-its-language
+  (let [[block] (fenced-blocks "```edn\n{:idioms {:min-calls 4}}\n```")]
+    (is (= "edn" (:lang block)))
+    (is (config-block? block))))
+
+(deftest code-blocks-skip-config-fences
+  (is (= [{:code "(+ n 1)\n"
+           :file-type "clj"
+           :lang "clojure"}]
+         (code-blocks "```edn\n{:idioms {}}\n```\n\n```clojure clj\n(+ n 1)\n```"))
+      "config fences cannot become a rule's first example block"))
+
+(deftest rule-sections-keep-file-types-and-config
+  (let [[section] (rule-sections (str "### Step\n\n`plus-minus-one` · cleanup — Step.\n\n"
+                                      "```clojure clj\n;; config {:idioms {:min-calls 4}}\n"
+                                      ";; flagged\n(+ n 1)\n;; fix\n(inc n)\n```\n\n"
+                                      "**Left alone:**\n\n```clojure cljc\n"
+                                      ";; config {:idioms {:min-lines 3}}\n;; literal\n(+ 30 1)\n```"))]
+    (is (= [{:code "(+ n 1)"
+             :file-type "clj"
+             :lang "clojure"}] (:flagged section)))
+    (is (= [{:code "(inc n)"
+             :file-type "clj"
+             :lang "clojure"}] (:fix section)))
+    (is (= [{:code "(+ 30 1)"
+             :file-type "cljc"
+             :lang "clojure"}] (:left-alone section)))
+    (is (= {:idioms {:min-calls 4
+                     :min-lines 3}}
+           (:config section)))))
+
+(deftest other-blocks-distinguish-file-types
+  (let [code ";; flagged\n(+ n 1)\n;; fix\n(inc n)\n"
+        blocks (other-blocks (str "### Step\n\n`plus-minus-one` · cleanup — Step.\n\n"
+                                  "```clojure\n" code "```\n\n"
+                                  "```clojure clj\n" code "```"))]
+    (is (= [{:code code
+             :file-type "clj"
+             :lang "clojure"
+             :rule :plus-minus-one}]
+           blocks)
+        "same code in a different file type still runs as another block")))
+
+(deftest typed-block-keeps-labels-and-config
+  (let [[block] (fenced-blocks (str "```clojure clj\n;; config {:idioms {:min-calls 4}}\n"
+                                    ";; flagged\n(+ n 1)\n;; another step\n(- n 1)\n"
+                                    ";; fix\n(inc n)\n;; left alone\n(+ 30 1)\n```"))
+        {:keys [config examples]} (labeled-examples (:code block))]
+    (is (= {:idioms {:min-calls 4}} config))
+    (is (= [:flagged :flagged :left-alone :left-alone] (map second (expectations examples))))))
+
+(deftest clj-example-in-ui-group-is-docs-error
+  (doseq [rule-group (assemble-groups docs-config true)
+          :when (= #{:cljs} (group/platforms rule-group))
+          :let [page-name (str (name (group/group-id rule-group)) ".md")
+                message (try
+                          (findings [rule-group] #{} {:code "[:img]"
+                                                      :file-type "clj"
+                                                      :page-name page-name})
+                          nil
+                          (catch clojure.lang.ExceptionInfo e
+                            (ex-message e)))]]
+    (is (= (str page-name ": .clj example has no group that reads .clj:\n[:img]") message)
+        "even a left-alone example fails when its group cannot read .clj")))
+
+(deftest clj-example-runs-with-clj-reading
+  (let [groups (filter #(= :idioms (group/group-id %)) (assemble-groups docs-config true))
+        run-group temp-project/run-group
+        observed (atom nil)
+        result (with-redefs [temp-project/run-group
+                             (fn [rule-group files]
+                               (let [result (run-group rule-group files)]
+                                 (reset! observed {:extensions (group/file-extensions rule-group)
+                                                   :files files
+                                                   :result result})
+                                 result))]
+                 (findings groups #{:plus-minus-one} {:code "(map #(+ % 1) counts)"
+                                                      :file-type "clj"
+                                                      :page-name "idioms.md"}))]
+    (is (= {:count 1
+            :warnings ""}
+           result))
+    (is (contains? (:extensions @observed) ".clj")
+        "experimental mode enables .clj reading on the group")
+    (is (= ["core.clj"] (keys (:files @observed))))
+    (is (= ["Write #(inc %)"] (map :hint (get-in @observed [:result :results :plus-minus-one])))
+        "Clojure keeps the function literal where ClojureScript recommends bare inc")))
+
+(deftest clj-example-skips-groups-that-do-not-read-clj
+  (let [groups (filter #(contains? #{:a11y :idioms} (group/group-id %)) (assemble-groups docs-config true))
+        run-group temp-project/run-group
+        observed (atom [])]
+    (with-redefs [temp-project/run-group (fn [rule-group files]
+                                           (swap! observed conj (group/group-id rule-group))
+                                           (run-group rule-group files))]
+      (is (= {:count 1
+              :warnings ""}
+             (findings groups #{:plus-minus-one :img-alt-missing}
+                       {:code "(defn next-page [n] (+ n 1))\n[:img]"
+                        :file-type "clj"
+                        :page-name "mixed.md"}))))
+    (is (= [:idioms] @observed))))
+
+(deftest cljc-example-writes-cljc-file
+  (let [groups (filter #(= :a11y (group/group-id %)) (assemble-groups docs-config true))
+        run-group temp-project/run-group
+        observed (atom nil)
+        result (with-redefs [temp-project/run-group (fn [rule-group files]
+                                                      (reset! observed files)
+                                                      (run-group rule-group files))]
+                 (findings groups #{:img-alt-missing} {:code "(defn logo [] #?(:clj [:img] :cljs [:img]))"
+                                                       :file-type "cljc"
+                                                       :page-name "a11y.md"}))]
+    (is (= ["core.cljc"] (keys @observed)))
+    (is (= {:count 1
+            :warnings ""}
+           result)
+        "only the ClojureScript branch contributes a finding")))
+
+(deftest cljc-example-ignores-clj-branch
+  (let [groups (filter #(= :a11y (group/group-id %)) (assemble-groups docs-config true))]
+    (is (= {:count 0
+            :warnings ""}
+           (findings groups #{:img-alt-missing} {:code "(defn logo [] #?(:clj [:img] :cljs [:img {:alt \"\"}]))"
+                                                 :file-type "cljc"
+                                                 :page-name "a11y.md"})))))
+
+(deftest cljc-test-example-writes-test-file
+  (let [groups (filter #(= :tests (group/group-id %)) (assemble-groups docs-config true))
+        run-group temp-project/run-group
+        observed (atom nil)
+        result (with-redefs [temp-project/run-group (fn [rule-group files]
+                                                      (reset! observed files)
+                                                      (run-group rule-group files))]
+                 (findings groups #{:assertion-message-inline}
+                           {:code "(deftest works (is (= 1 1) \"inline\"))"
+                            :file-type "cljc"
+                            :page-name "tests.md"}))]
+    (is (= ["core_test.cljc"] (keys @observed)))
+    (is (str/starts-with? (get @observed "core_test.cljc") "(ns example.core-test ")
+        "test examples keep their test namespace")
+    (is (= {:count 1
+            :warnings ""}
+           result))))
+
 (deftest chunks-split-examples-at-comments
   (is (= ["(def a 1)" "(def b 2)"]
          (chunks "(def a 1)\n\n(def b 2)"))
@@ -340,7 +521,7 @@
       "part that uses a name defined above belongs to the example"))
 
 (deftest rule-examples-match-the-tool
-  (let [groups (into {} (map (juxt group/group-id identity)) (assemble-groups docs-config false))
+  (let [groups (into {} (map (juxt group/group-id identity)) (assemble-groups docs-config true))
         pages (->> (io/file "docs/rules") .listFiles (filter #(str/ends-with? (.getName ^File %) ".md")))]
     (is (seq pages))
     (doseq [^File page pages
@@ -356,7 +537,7 @@
         (doseq [{:keys [config rule flagged fix left-alone links]} sections
                 :let [problems (config-problems config)
                       rule-group (if (and config (empty? problems))
-                                   (->> (assemble-groups (merge-configs docs-config config) false)
+                                   (->> (assemble-groups (merge-configs docs-config config) true)
                                         (filter #(= group-id (group/group-id %)))
                                         first)
                                    rule-group)]]
@@ -368,18 +549,22 @@
             (doseq [anchor links]
               (is (contains? (anchors text) anchor)
                   (str "a link in the key line points at no heading: #" anchor)))
-            (doseq [code (concat flagged fix left-alone)]
+            (doseq [{:keys [code]} (concat flagged fix left-alone)]
               (is (empty? (unrelated-parts code))
                   (str "example spans a blank line, but a part uses nothing defined above it; "
                        "give that part its own comment:\n" code)))
-            (doseq [code flagged
-                    :let [{:keys [count warnings]} (findings rule-group #{rule} code)]]
+            (doseq [{:keys [code]
+                     :as example} flagged
+                    :let [{:keys [count warnings]} (findings [rule-group] #{rule}
+                                                             (assoc example :page-name (.getName page)))]]
               (is (str/blank? warnings)
                   (str "flagged example does not parse:\n" code "\n" warnings))
               (is (pos? count)
                   (str "flagged example is not flagged:\n" code)))
-            (doseq [code (concat fix left-alone)
-                    :let [{:keys [count warnings]} (findings rule-group #{rule} code)]]
+            (doseq [{:keys [code]
+                     :as example} (concat fix left-alone)
+                    :let [{:keys [count warnings]} (findings [rule-group] #{rule}
+                                                             (assoc example :page-name (.getName page)))]]
               (is (str/blank? warnings)
                   (str "fix or left-alone example does not parse:\n" code "\n" warnings))
               (is (zero? count)
@@ -410,11 +595,11 @@
         (str page-name ": config block fails the config checks: " problems "\n" code))))
 
 (deftest labeled-blocks-match-the-tool
-  (doseq [{:keys [code page-group-ids page-name rule]} (remove config-block? (other-page-blocks))
+  (doseq [{:keys [code file-type page-group-ids page-name rule]} (remove config-block? (other-page-blocks))
           :let [{:keys [config examples]} (labeled-examples code)
                 problems (config-problems config)
                 groups (filter #(contains? page-group-ids (group/group-id %))
-                               (assemble-groups (if (empty? problems) (merge-configs docs-config config) docs-config) false))]]
+                               (assemble-groups (if (empty? problems) (merge-configs docs-config config) docs-config) true))]]
     (testing (str page-name " " (some-> rule name))
       (is (seq examples)
           (str "code block holds no example:\n" code))
@@ -423,10 +608,11 @@
       (is (empty? problems)
           (str "config line fails the config checks: " problems "\n" code))
       (doseq [[{:keys [code]} expectation] (expectations examples)
-              :let [runs (for [rule-group groups]
-                           (findings rule-group (if rule #{rule} (declared-rules rule-group)) code))
-                    finding-count (reduce + (map :count runs))
-                    warnings (str/join (map :warnings runs))]]
+              :let [rules (if rule #{rule} (into #{} (mapcat declared-rules) groups))
+                    {finding-count :count
+                     :keys [warnings]} (findings groups rules {:code code
+                                                               :file-type file-type
+                                                               :page-name page-name})]]
         (is (some? expectation)
             (str "example has no label that starts with flagged or left alone:\n" code))
         (is (empty? (unrelated-parts code))

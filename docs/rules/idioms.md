@@ -356,6 +356,18 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 (defn next-page [inc page] (+ page 1))
 ```
 
+In `.clj` files, keep the anonymous function:
+
+```clojure clj
+;; flagged
+(defn bump-all [counts]
+  (map #(+ % 1) counts))
+
+;; fix
+(defn bump-all [counts]
+  (map #(inc %) counts))
+```
+
 <details>
 <summary>Details</summary>
 
