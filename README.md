@@ -205,7 +205,10 @@ Every setting can live in `.cljs-patrol/config.edn`, where it persists for the p
         :tooltip-components #{my.ui/tooltip}
         :role-value :string}
  :react-testing-library-cljs {:test-id-elements {my.ui/button :button}}
- :tests {:paths ["test"]}
+ :tests {:paths ["test"]
+         :lint-as {my.test/deftest clojure.test/deftest
+                   my.test/is clojure.test/is
+                   my.test/testing clojure.test/testing}}
  :layout {:split-map-after-symbol true}
  :idioms {:min-calls 3}
  :colors {:allowed-namespaces #{my.ui.styles.tokens}}

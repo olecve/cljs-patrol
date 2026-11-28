@@ -32,14 +32,22 @@
 (defn- end-row [loc]
   (-> loc parser/position-span second first))
 
+(def ^:private test-heads
+  #{'clojure.test/is 'cljs.test/is 'clojure.test/deftest 'cljs.test/deftest
+    'clojure.test/deftest- 'cljs.test/deftest- 'clojure.test/testing 'cljs.test/testing})
+
+(defn- test-head [lint-as loc ns-info]
+  (when-let [resolved (heads/resolve-head loc ns-info (into test-heads (keys lint-as)))]
+    (name (get lint-as resolved resolved))))
+
 (defn- inline-assertion-message
   "Return the message loc of an `(is expr \"…\")` that shares a line with the expression.
 
   Only a string written out counts. A message named by a symbol is not the shape the
   convention is about, and a message the expression spans several lines above already
   reads as its own line."
-  [loc]
-  (when (= "is" (some-> loc z/down parser/sym-name))
+  [lint-as loc ns-info]
+  (when (= "is" (test-head lint-as loc ns-info))
     (let [message (some-> loc z/down z/rightmost)
           expression (some-> message z/left)]
       (when (and (literal-string-loc? message)
@@ -68,8 +76,6 @@
   "Forms whose value depends on a test evaluated while the test body runs."
   #{"if" "if-not" "when" "when-not" "cond" "condp" "case" "if-let" "when-let" "if-some" "when-some"})
 
-(def ^:private assertion-heads #{"is"})
-
 (defn- inside-function-literal?
   "True when a conditional sits in a function handed to something else, up to `stop`.
 
@@ -84,15 +90,15 @@
            (contains? #{"fn" "fn*"} (parser/sym-name (z/down current)))) true
       :else (recur (z/up current)))))
 
-(defn- holds-assertion? [loc]
+(defn- holds-assertion? [lint-as loc ns-info]
   (boolean (some #(and (= :list (z/tag %))
-                       (contains? assertion-heads (parser/sym-name (z/down %))))
+                       (= "is" (test-head lint-as % ns-info)))
                  (parser/descendant-locs loc))))
 
 (defn- conditional-in-assertion
   "Return the conditional an assertion computes its expectation with, or nil."
-  [loc]
-  (when (contains? assertion-heads (some-> loc z/down parser/sym-name))
+  [lint-as loc ns-info]
+  (when (= "is" (test-head lint-as loc ns-info))
     (->> loc
          parser/descendant-locs
          (filter #(and (= :list (z/tag %))
@@ -108,9 +114,9 @@
   `:picks` for a form with arms, where the test chooses between assertions rather than
   stating one. `:skips` for a guard, which is the worse of the two: when it does not
   hold, the test runs no assertion and passes without having checked anything."
-  [loc]
+  [lint-as loc ns-info]
   (when-let [head (some-> loc z/down parser/sym-name)]
-    (when (and (contains? conditional-heads head) (holds-assertion? loc))
+    (when (and (contains? conditional-heads head) (holds-assertion? lint-as loc ns-info))
       (if (contains? branch-heads head) :picks :skips))))
 
 (def ^:private conditional-hints
@@ -621,8 +627,8 @@
                  (hint-unread? hint-loc ns-info))
         (js-hint-finding hint-loc (parser/enclosing-definition-name hint-loc) file)))))
 
-(defn- leading-article-finding [loc file]
-  (when-let [name-loc (parser/test-name-loc loc)]
+(defn- leading-article-finding [lint-as loc ns-info file]
+  (when-let [name-loc (when (contains? #{"deftest" "deftest-"} (test-head lint-as loc ns-info)) (parser/declared-name-loc loc))]
     (when-let [test-name (parser/sym-name name-loc)]
       (when-let [article (leading-article test-name)]
         {:kw (symbol test-name)
@@ -707,18 +713,18 @@
        :hint (str (name var-kw) " is defined as this same string, so the assertion repeats its definition. "
                   "Assert on what the code does with it.")})))
 
-(defn- find-list-finding [paths loc ns-info file]
-  (or (leading-article-finding loc file)
-      (when-let [message (inline-assertion-message loc)] (assertion-finding loc message file))
-      (when-let [conditional (conditional-in-assertion loc)]
+(defn- find-list-finding [paths lint-as loc ns-info file]
+  (or (leading-article-finding lint-as loc ns-info file)
+      (when-let [message (inline-assertion-message lint-as loc ns-info)] (assertion-finding loc message file))
+      (when-let [conditional (conditional-in-assertion lint-as loc ns-info)]
         (conditional-finding conditional :computes (parser/sym-name (z/down conditional)) file))
-      (when-let [kind (conditional-around-assertion loc)]
+      (when-let [kind (conditional-around-assertion lint-as loc ns-info)]
         (conditional-finding loc kind (parser/sym-name (z/down loc)) file))
       (var-deref-in-test paths loc ns-info file)))
 
-(defn- handle-list [paths loc ns-info file]
+(defn- handle-list [paths lint-as loc ns-info file]
   (when-not (hiccup/inside-unrendered-form? loc)
-    (let [finding (find-list-finding paths loc ns-info file)
+    (let [finding (find-list-finding paths lint-as loc ns-info file)
           usage (or (string-constant-usage loc ns-info)
                     (literal-constant-usage paths loc ns-info file))]
       (when (or finding usage)
@@ -761,11 +767,11 @@
   ;; wants any of these enforced opts in with --fail-on.
   false)
 
-(defrecord TestsGroup [paths extensions]
+(defrecord TestsGroup [paths lint-as extensions]
   group/RuleGroup
   (group-id [_] :tests)
   (group-name [_] "Tests")
-  (parse-handlers [_] {:handle-list (fn [loc ns-info file] (handle-list paths loc ns-info file))
+  (parse-handlers [_] {:handle-list (fn [loc ns-info file] (handle-list paths lint-as loc ns-info file))
                        :handle-token (fn [loc ns-info file]
                                        (when-let [finding (or (var-deref-in-test paths loc ns-info file)
                                                               (js-hint-in-test paths loc ns-info file))]
@@ -820,13 +826,24 @@
       code whatever its namespace is called. One path may be written on its own rather
       than in a vector. With none set, a namespace whose name ends in `-test` is taken as
       the test, which is what the group does out of the box.
+    :lint-as {my.test/is clojure.test/is …} — fully qualified wrapper symbols mapped to
+      clojure.test or cljs.test vars: deftest, deftest-, is or testing.
 
   `clj?` is the experimental `.clj` mode. It is a separate argument rather than a key in
   the map because the map comes straight from the config file and may be anything the
   user wrote there."
   ([] (make-group nil false))
   ([config] (make-group config false))
-  ([{:keys [paths]} clj?]
-   (->TestsGroup (normalize-paths paths) (group/extensions-for clj?))))
+  ([{:keys [paths lint-as]
+     :as config} clj?]
+   (when (and (map? config) (contains? config :lint-as))
+     (when-not (and (map? lint-as)
+                    (every? qualified-symbol? (keys lint-as))
+                    (every? test-heads (vals lint-as)))
+       (throw (ex-info (str ":tests :lint-as must be a map from qualified symbols to "
+                            "clojure.test or cljs.test vars (deftest, deftest-, is, testing), got "
+                            (pr-str lint-as))
+                       {:tests config}))))
+   (->TestsGroup (normalize-paths paths) lint-as (group/extensions-for clj?))))
 
 (def group (make-group))

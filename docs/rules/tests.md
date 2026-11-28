@@ -30,10 +30,18 @@ Run this group alone with `--only tests`. Its settings live under `:tests` in `.
 ;; an article inside the name is fine
 (deftest escape-closes-the-modal
   (is (closed? (modal))))
+
+;; a project's wrapper is not clojure.test or cljs.test
+(my.test/deftest the-panel-opens)
 ```
 
 <details>
 <summary>Details</summary>
+
+The head must resolve to `clojure.test/deftest` or `cljs.test/deftest` (including `deftest-`). Aliases, explicit refers,
+`:refer :all`, `:use` and macro requires count. A local binding or a var defined in the file shadows an unqualified
+head. Project wrappers such as `my.test/deftest` are left alone unless `:lint-as` maps them; matching the name alone is
+not enough.
 
 A test var whose name opens with `a-`, `an-` or `the-`. A test named after the claim it makes is a sentence, and the
 article at the front of one carries nothing an identifier needs: the reader is scanning for the subject, and the first
@@ -62,8 +70,21 @@ checks.
       "two items add up"))
 ```
 
+**Left alone:**
+
+```clojure
+;; a local validation helper is not a test assertion
+(let [is validate]
+  (is (pos? n) "n must be positive"))
+```
+
 <details>
 <summary>Details</summary>
+
+The head must resolve to `clojure.test/is` or `cljs.test/is`, through an alias, a refer (`:refer :all` and `:use`
+included), a macro require or a fully qualified name. Local bindings and file-defined vars shadow unqualified heads.
+Assertions in helpers and fixtures count too; an enclosing `deftest` is not required. Project wrappers are left alone
+unless `:lint-as` maps them.
 
 An `(is …)` whose message shares a line with the expression it describes. The two say different things — one is what
 ran, the other why the answer matters — and a reader scanning a test body for either has to read past the other to find
@@ -90,8 +111,21 @@ convention is about, and an assertion with no message says nothing either way.
     (is (= expected (label owner?)))))
 ```
 
+**Left alone:**
+
+```clojure
+;; a project's assertion wrapper is not clojure.test or cljs.test
+(when ready
+  (my.test/is (= expected actual)))
+```
+
 <details>
 <summary>Details</summary>
+
+Only assertions whose head resolves to `clojure.test/is` or `cljs.test/is` count. Aliases, refers (`:refer :all` and
+`:use` included), macro requires and fully qualified heads work, including in helpers and fixtures. Local bindings and
+file-defined vars shadow unqualified heads. Project wrappers are left alone unless `:lint-as` maps them. The group reads
+both written branches in `.cljc` files, including test requires behind reader conditionals.
 
 A test that decides what to assert while it runs. Three shapes, one defect: the test does not state what it expects, it
 works it out.
@@ -300,9 +334,9 @@ Left alone:
 
 ## Test paths
 
-The `tests` group only reads test code: its rules are anchored so that pointing the tool at a source tree reports
-nothing, since the group runs by default. Out of the box the anchor is the namespace name — one ending in `-test` is
-taken as test code. Where that convention does not hold, name the directories instead, in `.cljs-patrol/config.edn`:
+`var-deref-in-test`, `js-hint-in-test` and `literal-constant-assertion` need to identify test code. Out of the box, a
+namespace whose name ends in `-test` is taken as test code. Where that convention does not hold, name the directories
+instead, in `.cljs-patrol/config.edn`:
 
 ```clojure
 {:tests {:paths ["test" "spec"]}}
@@ -312,3 +346,21 @@ A file under any of them is test code whatever its namespace is called, and a co
 convention rather than adding to it. Paths match a whole segment at a time, so `test` does not match `src/latest/`, and
 a path written as several segments (`src/spec`) matches that run wherever it appears. One path may be written on its own
 rather than in a vector.
+
+### Wrapper macros (`:lint-as`)
+
+Map project wrappers to test vars to apply `deftest-leading-article`, `assertion-message-inline` and
+`conditional-assertion` to them:
+
+```clojure
+{:tests {:lint-as {my.test/deftest clojure.test/deftest
+                   my.test/is      clojure.test/is
+                   my.test/testing clojure.test/testing}}}
+```
+
+Like clj-kondo's `:lint-as`, the target determines how the wrapper is checked. Keys must be qualified symbols. Values
+must be `clojure.test` or `cljs.test` vars named `deftest`, `deftest-`, `is` or `testing`. A non-map or an invalid entry
+stops the run with a config error.
+
+Aliases, explicit refers, `:refer :all`, `:use` and macro requires resolve wrappers just as they resolve test vars.
+Local bindings and file-defined vars shadow unqualified wrapper heads. Unmapped wrappers are left alone.

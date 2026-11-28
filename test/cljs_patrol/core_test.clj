@@ -659,3 +659,42 @@
           :idioms #{:clj :cljs}
           :comments #{:clj :cljs}}
          (into {} (map (juxt group/group-id group/platforms)) default-groups))))
+
+(deftest tests-lint-as-config-reaches-rules
+  (temp-dir/with-dir "cljs-patrol-tests-lint-as"
+    (fn [dir]
+      (let [src (str dir "/src")
+            config-path (str dir "/.cljs-patrol/config.edn")]
+        (disk/write! (disk/path src "app/check.cljs")
+                     "(ns app.check (:require [my.test :as mt]))
+(mt/deftest the-check (mt/is ok \"m\") (when ready (mt/is ok)))")
+        (disk/write! (disk/path config-path)
+                     "{:tests {:lint-as {my.test/deftest clojure.test/deftest my.test/is clojure.test/is}}}")
+        (with-redefs [baseline/default-config-path config-path]
+          (let [{:keys [exit out]} (run-main "--only" "tests" "--fail-on" "cleanup" src)]
+            (is (= 1 exit))
+            (is (str/includes? out "deftest-leading-article"))
+            (is (str/includes? out "assertion-message-inline"))
+            (is (str/includes? out "conditional-assertion"))))))))
+
+(deftest invalid-tests-lint-as-target-stops-run
+  (temp-dir/with-dir "cljs-patrol-tests-lint-as"
+    (fn [dir]
+      (let [config-path (str dir "/.cljs-patrol/config.edn")]
+        (disk/write! (disk/path config-path) "{:tests {:lint-as {my.test/is clojure.test/are}}}")
+        (with-redefs [baseline/default-config-path config-path
+                      core/exit! (fn [_ code] (throw (AssertionError. (str "Unexpected exit: " code))))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #":tests :lint-as must be a map from qualified symbols.*clojure.test/are"
+                                (core/-main "--only" "tests" (str dir)))))))))
+
+(deftest non-map-tests-lint-as-stops-run
+  (temp-dir/with-dir "cljs-patrol-tests-lint-as"
+    (fn [dir]
+      (let [config-path (str dir "/.cljs-patrol/config.edn")]
+        (disk/write! (disk/path config-path) "{:tests {:lint-as []}}")
+        (with-redefs [baseline/default-config-path config-path
+                      core/exit! (fn [_ code] (throw (AssertionError. (str "Unexpected exit: " code))))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #":tests :lint-as must be a map.*\[\]"
+                                (core/-main "--only" "tests" (str dir)))))))))

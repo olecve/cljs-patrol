@@ -656,3 +656,64 @@
             "next file starts afresh"))))
   (is (not (identical? (parser/file-state ::probe 0) (parser/file-state ::probe 0)))
       "fresh atom per call outside file"))
+
+(deftest ns-info-records-wildcard-refers-and-use-only
+  (let [info (parser/find-ns-info
+              (z/of-string "(ns app.check
+  (:require [clojure.test :refer :all :exclude [testing]] [\"react\" :as react])
+  (:use [cljs.test :only [is deftest]])
+  (:require-macros [my.macros :refer :all]))"))]
+    (is (= {"is" "cljs.test"
+            "deftest" "cljs.test"}
+           (:refers info)))
+    (is (= [{:ns "clojure.test"
+             :excludes #{"testing"}}
+            {:ns "my.macros"
+             :excludes #{}}]
+           (:refer-alls info)))
+    (is (= {"react" "react"} (:aliases info))
+        "JavaScript module aliases remain available")))
+
+(deftest ns-info-skips-prefix-list-and-keeps-other-libspecs
+  (is (= {"is" "cljs.test"}
+         (:refers (parser/find-ns-info
+                   (z/of-string "(ns app.check (:require (clojure [string :as str]) [cljs.test :refer [is]]))"))))))
+
+(deftest ns-info-ignores-trailing-libspec-flag
+  (let [info (parser/find-ns-info
+              (z/of-string "(ns app.check (:require [cljs.test :refer [is] :reload] [re-frame.core :as rf]))"))]
+    (is (= {"is" "cljs.test"} (:refers info)))
+    (is (= {"rf" "re-frame.core"} (:aliases info)))))
+
+(deftest ns-info-records-file-definitions-separately-from-ns-shadowing
+  (let [info (parser/find-ns-info
+              (z/of-string "(ns app.check (:require [clojure.test :refer [is]]))
+(defn is [x] x) (defprotocol Check (testing [x])) (declare deftest)"))]
+    (is (= #{"is" "Check" "testing" "deftest"} (:defined-vars info)))
+    (is (= {"is" "clojure.test"} (:refers info))
+        "referring a name alone does not mean this file defines it")))
+
+(deftest ns-info-expands-reader-conditional-clauses-and-splices
+  (let [info (parser/find-ns-info
+              (z/of-string "(ns app.check
+ #?@(:clj [(:require [clojure.test :as ct])]
+     :cljs [(:require-macros [cljs.test :as st])]))"))]
+    (is (= "app.check" (:ns-name info)))
+    (is (= {"ct" "clojure.test"} (:aliases info)))
+    (is (= {"st" "cljs.test"} (:macro-aliases info)))))
+
+(deftest namespace-changes-in-reader-conditionals-shadow-core
+  (is (= :all
+         (:shadowed-core
+          (parser/find-ns-info
+           (z/of-string "(ns app.check) #?(:clj (require '[my.macros :refer :all]) :cljs (def x 1))"))))
+      "a written require may bring any core name into scope"))
+
+(deftest first-ns-form-supplies-namespace-info
+  (let [info (parser/find-ns-info
+              (z/of-string "(ns app.first (:require [clojure.test :refer [is]]))
+(ns app.second (:require [my.validation :refer [is]]))"))]
+    (is (= "app.first" (:ns-name info)))
+    (is (= {"is" "clojure.test"} (:refers info)))
+    (is (= :all (:shadowed-core info))
+        "the later ns form may replace any core name")))

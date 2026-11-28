@@ -317,40 +317,42 @@
         {:kw nil
          :dynamic? true}))))
 
-(defn- parse-require [req-vec]
-  (when (vector? req-vec)
-    (when-let [ns-sym (first req-vec)]
-      (loop [pairs (rest req-vec)
-             as-alias nil
-             refers []
-             macro-refers []]
-        (if (< (count pairs) 2)
-          {:full-ns (str ns-sym)
-           :as as-alias
-           :refers refers
-           :macro-refers macro-refers}
-          (let [k (first pairs)
-                v (second pairs)]
-            (cond
-              (= :as k) (recur (drop 2 pairs) (str v) refers macro-refers)
-              (and (= :refer k) (sequential? v))
-              (recur (drop 2 pairs) as-alias (into refers (map str) v) macro-refers)
-              (and (= :refer-macros k) (sequential? v))
-              (recur (drop 2 pairs) as-alias refers (into macro-refers (map str) v))
-              :else (recur (drop 2 pairs) as-alias refers macro-refers))))))))
+(defn- parse-require
+  "Read one libspec: a symbol, or a vector of a namespace and its options.
+
+  Options are read in pairs, so a trailing flag such as `:reload` is ignored. A prefix list,
+  such as `(clojure [string :as str])`, gives nil, as it did before `:use` was read."
+  [libspec use?]
+  (let [[ns-sym & options] (cond
+                             (symbol? libspec) [libspec]
+                             (vector? libspec) libspec)]
+    (when (or (symbol? ns-sym) (string? ns-sym))
+      (let [opts (->> options
+                      (partition-all 2)
+                      (filter #(= 2 (count %)))
+                      (map vec)
+                      (into {}))
+            refers (or (:only opts) (:refer opts))]
+        {:full-ns (str ns-sym)
+         :as (some-> (:as opts) str)
+         :refers (when (sequential? refers) (map str refers))
+         :macro-refers (map str (:refer-macros opts))
+         :refer-all? (or (= :all refers) (and use? (nil? refers)))
+         :excludes (->> opts :exclude (map str) set)}))))
 
 (defn- parse-ns-form
-  "Return the ns name, and the aliases and refers its `:require` and `:require-macros` clauses write.
+  "Return the ns name, aliases and refers from `:require`, `:require-macros` and `:use` clauses.
 
   {:ns-name str :aliases {alias-str full-ns-str} :refers {refer-name-str full-ns-str}
-   :macro-aliases {…} :macro-refers {…}}. Macro aliases and refers are kept apart, so a
+   :macro-aliases {…} :macro-refers {…} :refer-alls [{:ns str :excludes #{str …}} …]}.
+  Macro aliases and refers are kept apart, so a
   `:require-macros` alias never replaces the `:require` alias of the same name."
   [ns-sexpr]
   (let [requires-in (fn [clause-key]
                       (for [clause (rest ns-sexpr)
                             :when (and (seq? clause) (= clause-key (first clause)))
                             req (rest clause)
-                            :let [parsed (parse-require req)]
+                            :let [parsed (parse-require req (= :use clause-key))]
                             :when parsed]
                         parsed))
         aliases-of (fn [requires]
@@ -364,14 +366,18 @@
                                         :as parsed}]
                                     (map (fn [r] [r full-ns]) (get parsed refers-key))))
                           requires))
-        requires (requires-in :require)
+        requires (concat (requires-in :require) (requires-in :use))
         macro-requires (requires-in :require-macros)]
     {:ns-name (str (second ns-sexpr))
      :aliases (aliases-of requires)
      :refers (refers-of requires :refers)
      :macro-aliases (aliases-of macro-requires)
      :macro-refers (merge (refers-of macro-requires :refers)
-                          (refers-of requires :macro-refers))}))
+                          (refers-of requires :macro-refers))
+     :refer-alls (vec (for [{:keys [full-ns refer-all? excludes]} (concat requires macro-requires)
+                            :when refer-all?]
+                        {:ns full-ns
+                         :excludes excludes}))}))
 
 (def ^:private empty-ns-info {:ns-name "unknown"
                               :aliases {}
@@ -432,6 +438,12 @@
      (when (some-> head (str/starts-with? "def"))
        (keep written-name [(first arguments)])))))
 
+(defn- defined-vars [nodes]
+  (->> (mapcat #(tree-seq n/inner? n/children %) nodes)
+       (filter #(= :list (n/tag %)))
+       (mapcat defined-names)
+       set))
+
 (defn- shadowed-by-other-forms
   "Return the core names the top-level forms besides the ns form may shadow, or :all.
 
@@ -447,10 +459,7 @@
         lists (mapcat inner-lists top-level-nodes)]
     (if (some #(contains? namespace-changing-heads (list-head-name %)) lists)
       :all
-      (->> (mapcat #(tree-seq n/inner? n/children %) top-level-nodes)
-           (filter #(= :list (n/tag %)))
-           (mapcat defined-names)
-           set))))
+      (defined-vars top-level-nodes))))
 
 (defn- shadowed-core
   "Return the core names a file may shadow, or :all when it may shadow any."
@@ -475,20 +484,36 @@
     (try (parse-ns-form (cljs-ns-form ns-loc))
          (catch Exception _ nil))))
 
+(defn- written-ns-form
+  "Read all written ns branches, including spliced libspecs and clauses."
+  [loc]
+  (letfn [(forms [child]
+            (case (reader-conditional-kind child)
+              "?" (mapcat (comp forms second) (reader-conditional-branches child))
+              "?@" (mapcat #(->> % second written-child-locs (mapcat forms))
+                           (reader-conditional-branches child))
+              [(written-ns-form child)]))]
+    (case (z/tag loc)
+      :list (apply list (mapcat forms (written-child-locs loc)))
+      :vector (->> loc written-child-locs (mapcat forms) vec)
+      (z/sexpr loc))))
+
 (defn find-ns-info
   "Find and parse the ns form from a rewrite-clj zip.
 
   rewrite-clj positions at the first top-level form (not a :forms wrapper).
   Walk top-level siblings with z/right until the ns form is found."
   [zloc]
+  ; mutate: skip and: z/right yields siblings or nil; siblings are never traversal end markers.
   (let [top-level (take-while #(and % (not (z/end? %))) (iterate z/right zloc))]
     (when-let [ns-loc (first (filter #(and (= :list (z/tag %)) (= "ns" (sym-name (z/down %)))) top-level))]
-      (try (assoc (parse-ns-form (z/sexpr ns-loc))
-                  :shadowed-core (shadowed-core (z/node ns-loc)
-                                                (->> top-level
-                                                     (remove #(identical? (z/node %) (z/node ns-loc)))
-                                                     (map z/node))))
-           (catch Exception _ empty-ns-info)))))
+      (let [other-nodes (->> top-level
+                             (remove #(identical? (z/node %) (z/node ns-loc)))
+                             (map z/node))]
+        (try (-> ns-loc written-ns-form parse-ns-form
+                 (assoc :defined-vars (defined-vars other-nodes)
+                        :shadowed-core (shadowed-core (z/node ns-loc) other-nodes)))
+             (catch Exception _ empty-ns-info))))))
 
 (def ^:private empty-result {:decls []
                              :usages []

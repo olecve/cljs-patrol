@@ -147,3 +147,38 @@
 (deftest defmethod-parameters-skip-discarded-dispatch
   (is (heads/locally-bound? (token-at "(defmethod render #_:old [:a :b] [x] [:span x])" "x") "x")
       "dispatch vector after discarded form is no parameter list"))
+
+(deftest locals-shadow-library-refers-in-both-resolution-arities
+  (let [source "(let [with-let f] (with-let [a 1] a))"
+        path [z/down z/right z/right]
+        info {:refers {"with-let" "reagent.core"}}]
+    (is (= 'with-let (resolve-in info source path))
+        "the general resolver keeps a local as written")
+    (is (nil? (resolve-among info #{'reagent.core/with-let} source path))
+        "candidate resolution rejects the shadowed library var")))
+
+(deftest file-defined-vars-shadow-library-refers-in-both-resolution-arities
+  (let [info {:refers {"with-let" "reagent.core"}
+              :defined-vars #{"with-let"}}]
+    (is (= 'with-let (resolve-in info "(with-let [] x)" [])))
+    (is (nil? (resolve-among info #{'reagent.core/with-let} "(with-let [] x)" [])))
+    (is (= 'reagent.core/with-let (resolve-among info #{'reagent.core/with-let} "(reagent.core/with-let [] x)" []))
+        "a qualified var cannot be shadowed by a bare name")))
+
+(deftest wildcard-refers-match-only-library-candidates
+  (let [info {:refer-alls [{:ns "reagent.core"
+                            :excludes #{"with-let"}}]}]
+    (is (= 'reagent.core/atom (resolve-among info #{'reagent.core/atom} "(atom x)" [])))
+    (is (nil? (resolve-among info #{'reagent.core/with-let} "(with-let [] x)" []))
+        "excluded exports stay unresolved")
+    (is (nil? (resolve-among info #{'other/atom} "(atom x)" []))
+        "a wildcard does not refer another namespace's exports")
+    (is (= 'other/atom (resolve-among info #{'other/atom} "(other/atom x)" []))
+        "wildcards do not override qualified heads")
+    (is (nil? (resolve-among info #{'reagent.core/atom} "(:atom x)" [])))))
+
+(deftest explicit-refers-win-over-wildcard-candidates
+  (is (nil? (resolve-among {:refers {"is" "app.validation"}
+                            :refer-alls [{:ns "clojure.test"
+                                          :excludes #{}}]}
+                           #{'clojure.test/is} "(is x)" []))))
