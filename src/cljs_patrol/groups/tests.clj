@@ -57,8 +57,9 @@
 (defn- test-head
   "Return a test role unless the file clearly gives the head another meaning.
 
-  Unknown bare names and aliases stay eligible because the shared ns reader does not
-  read every import. A dotted prefix is treated as a full namespace when no alias matches."
+  Bare names stay eligible unless defined in the file: local bindings and imports are
+  not reliable enough to hide findings. Unknown aliases also stay eligible. A dotted
+  prefix is treated as a full namespace when no alias matches."
   [lint-as loc {:keys [aliases refers macro-aliases macro-refers]}]
   (when-let [head-name (some-> loc z/down parser/sym-name)]
     (let [written (symbol (parser/raw (z/down loc)))
@@ -68,14 +69,13 @@
           role (fn [full]
                  (some-> (or (get lint-as full) (test-heads full)) name))]
       (when-not (and (nil? prefix)
-                     (or (contains? (defined-test-names loc) head-name)
-                         (heads/locally-bound? loc head-name)))
-        (if (seq namespaces)
-          (some #(role (symbol % head-name)) namespaces)
-          (or (role written)
-              (when (and (or (nil? prefix) (not (str/includes? prefix ".")))
-                         (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
-                head-name)))))))
+                     (contains? (defined-test-names loc) head-name))
+        (or (some #(role (symbol % head-name)) namespaces)
+            (when (or (nil? prefix) (empty? namespaces))
+              (or (role written)
+                  (when (and (or (nil? prefix) (not (str/includes? prefix ".")))
+                             (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
+                    head-name))))))))
 
 (defn- inline-assertion-message
   "Return the message loc of an `(is expr \"…\")` that shares a line with the expression.

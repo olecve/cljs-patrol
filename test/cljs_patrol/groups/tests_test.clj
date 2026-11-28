@@ -2,6 +2,7 @@
   (:require
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.tests :as tests]
+   [cljs-patrol.heads :as heads]
    [cljs-patrol.parser :as parser]
    [cljs-patrol.temp-project :as temp-project]
    [clojure.string :as str]
@@ -40,7 +41,7 @@
 (defn is [x message] (when-not x (throw (ex-info message {}))))
 (is (if ready ok false) \"message\")
 (when ready (is ok \"message\"))"))
-      "a validation function supplies neither test declarations nor assertions"))
+      "validation function supplies neither test declarations nor assertions"))
 
 (deftest own-deftest-is-left-alone
   (is (= [0 0 0]
@@ -72,12 +73,12 @@
 (when ready (clojure.test/is ok)) (if ready (cljs.test/is ok) nil)
 (clojure.test/is (if ready ok false)) (cljs.test/is (if ready ok false))"))))
 
-(deftest local-is-shadows-referred-assertion
-  (is (= [0 0 0]
+(deftest local-is-keeps-referred-assertion-findings
+  (is (= [0 1 1]
          (counts (str referred-ns "(let [is check] (is (if ready ok false) \"m\") (when ready (is ok)))")))))
 
-(deftest local-deftest-shadows-referred-macro
-  (is (= [0 0 0] (counts (str referred-ns "(let [deftest check] (deftest the-check))")))))
+(deftest local-deftest-keeps-referred-macro-findings
+  (is (= [1 0 0] (counts (str referred-ns "(let [deftest check] (deftest the-check))")))))
 
 (deftest defined-vars-shadow-referred-test-heads
   (is (= [0 0 0]
@@ -91,8 +92,8 @@
 (def is check) (def deftest check)
 (let [is check deftest check] (t/deftest the-check) (t/is ok \"m\") (when ready (t/is ok)))"))))
 
-(deftest unrelated-refers-are-left-alone
-  (is (= [0 0 0]
+(deftest unrelated-refers-keep-findings
+  (is (= [1 1 2]
          (counts (str "(ns app.check (:require [my.validation :refer [is deftest testing]]))" bad-test)))))
 
 (deftest wrapper-macros-are-left-alone
@@ -210,8 +211,8 @@
   (is (= [1 1 2]
          (counts (str "(ns app.check (:use my.test))" bad-test) wrapper-config))))
 
-(deftest local-bindings-shadow-mapped-wrappers
-  (is (= [0 0 0]
+(deftest local-bindings-keep-mapped-wrapper-findings
+  (is (= [1 1 2]
          (counts (str "(ns app.check (:require [my.test :refer [deftest is]]))"
                       "(let [deftest check is validate]" bad-test ")") wrapper-config))))
 
@@ -344,8 +345,8 @@
   (is (= [0 0 0]
          (counts (str referred-ns bad-test "(def is check) (def deftest check)")))))
 
-(deftest macro-refers-from-non-test-namespace-are-left-alone
-  (is (= [0 0 0]
+(deftest macro-refers-from-non-test-namespace-keep-findings
+  (is (= [1 1 2]
          (counts (str "(ns app.check (:require-macros [my.validation :refer [deftest is]]))" bad-test)))))
 
 (deftest test-macro-refer-beside-regular-refer-keeps-findings
@@ -388,3 +389,34 @@
 
 (deftest non-symbol-heads-are-left-alone
   (is (= [0 0 0] (counts "(:is ok \"m\") (\"is\" ok \"m\") ((factory) ok \"m\")"))))
+
+(deftest parameter-in-another-arity-keeps-assertion-finding
+  (is (= [0 1 0]
+         (counts (str referred-ns "(defn helper ([] (is true \"m\")) ([is] is))")))
+      "parameter in another arity does not hide an assertion"))
+
+(deftest later-binding-keeps-initializer-assertion-finding
+  (is (= [0 1 0]
+         (counts (str referred-ns "(let [result (is true \"m\") is validate] result)")))
+      "binding does not hide an assertion before its scope begins"))
+
+(deftest renamed-non-test-refer-keeps-assertion-finding
+  (is (= [0 1 0]
+         (counts "(ns app.check (:require [my.validation :refer [is] :rename {is validate}]
+                                       [clojure.test :refer :all]))
+(is true \"m\")"))
+      "renamed validation refer does not hide the test assertion"))
+
+(deftest many-assertions-do-not-scan-local-bindings
+  (let [calls (atom 0)
+        source (str referred-ns "(deftest bulk-check " (str/join " " (repeat 2000 "(is (= 1 1))")) ")")
+        {:keys [results errors]}
+        (with-redefs [heads/locally-bound? (fn [& _] (swap! calls inc) false)]
+          (temp-project/run-group tests/group {"app/check.cljs" source}))]
+    (is (= [0 0 0] (mapv #(count (get results %))
+                         [:deftest-leading-article :assertion-message-inline :conditional-assertion]))
+        "bulk test has no findings")
+    (is (not (str/includes? errors "WARN"))
+        "bulk test analyzes without errors")
+    (is (zero? @calls)
+        "2,000 assertions require no local-binding resolver calls")))
