@@ -101,6 +101,14 @@
 (deftest cljs-view-ignores-discarded-branches
   (is (= 'script (view-form "#?(; choices\n #_:cljs #_discarded :clj jvm :cljs script)"))))
 
+(deftest cljs-view-keeps-discarded-form-as-written
+  (is (= "#_#?(:clj [:img]) [:img]" (-> "#_#?(:clj [:img]) [:img]" z/of-string parser/cljs-view z/root-string))))
+
+(deftest cljs-view-drops-wrapper-whose-form-disappears
+  (doseq [source ["['#?(:clj a) b]" "[^:m #?(:clj x) b]" "[@#?(:clj a) b]" "[#'#?(:clj a) b]"]]
+    (is (= '[b] (view-form source))
+        source)))
+
 (deftest cljs-view-keeps-node-positions
   (let [source "[before\n #?(:clj [:img] :cljs [:img #?(:cljs x)])\n #?@(:cljs [y z])\n after]"
         original (z/of-string source)
@@ -131,6 +139,19 @@
      (let [path (memory-fs/path file-system (str "/work/" file))]
        (memory-fs/write! path source)
        (parser/analyze-file path groups recorder)))))
+
+(deftest cljc-discarded-conditional-does-not-stop-analysis
+  (let [parsed (analyze-source "views.cljc" "(ns app)\n#_#?(:clj [:img])\n[:img]" [a11y/group])]
+    (is (= [3] (map :row (:img-alt-missing (group/analyze a11y/group parsed)))))))
+
+(deftest cljc-view-failure-falls-back-to-written-source
+  (let [err (java.io.StringWriter.)
+        parsed (binding [*err* err]
+                 (with-redefs [parser/cljs-view (fn [_] (throw (ex-info "boom" {})))]
+                   (analyze-source "views.cljc" "#?(:clj [:img]\n   :cljs [:img])" [a11y/group])))]
+    (is (= [1 2] (map :row (:img-alt-missing (group/analyze a11y/group parsed))))
+        "both branches read, as before the view")
+    (is (str/includes? (str err) "could not read the ClojureScript branches of"))))
 
 (deftest cljc-img-is-reported-once
   (let [parsed (analyze-source "views.cljc" "#?(:clj [:img]\n   :cljs [:img])" [a11y/group])

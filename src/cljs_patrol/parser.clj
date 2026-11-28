@@ -187,6 +187,13 @@
     (recur (last (source-children node)))
     (n/children node)))
 
+(def ^:private collection-tags
+  "The node tags that hold any number of forms.
+
+  Any other inner node, such as a quote, a deref or metadata, holds a fixed number, and goes
+  away when a conditional among them does."
+  #{:forms :list :vector :map :set :fn})
+
 (defn- cljs-nodes [node]
   (let [marker (when (= :reader-macro (n/tag node)) (some-> node source-children first n/string))]
     (if (contains? #{"?" "?@"} marker)
@@ -195,15 +202,28 @@
                        (some (fn [[feature branch]] (when (= ":default" (n/string feature)) branch)) branches))
             projected (when branch (cljs-nodes branch))]
         (if (= "?@" marker) (mapcat splice-children projected) projected))
-      [(if (n/inner? node)
-         (n/replace-children node (mapcat cljs-nodes (n/children node)))
-         node)])))
+      (cond
+        (= :uneval (n/tag node))
+        [node]
+
+        (n/inner? node)
+        (let [children (n/children node)
+              projected (mapcat cljs-nodes children)]
+          (if (or (contains? collection-tags (n/tag node))
+                  (= (count (remove n/whitespace-or-comment? children))
+                     (count (remove n/whitespace-or-comment? projected))))
+            [(n/replace-children node projected)]
+            []))
+
+        :else
+        [node]))))
 
 (defn cljs-view
   "Project a file zipper to its ClojureScript forms without reparsing or changing node positions.
 
   The :cljs branch wins over :default. A conditional with neither branch disappears,
-  and a splicing conditional contributes the selected collection's children."
+  and a splicing conditional contributes the selected collection's children. A `#_` form
+  stays as written, and a quote, deref or metadata whose form disappears goes with it."
   [loc]
   (z/of-node (first (cljs-nodes (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
 
@@ -613,16 +633,28 @@
           (recur (z/next loc)
                  (merge-result result (call-handlers handlers tag loc ns-info file-path))))))))
 
-(defn- file-views [parsed applicable ext]
+(defn- cljs-parsed
+  "Return the ClojureScript view of `parsed` with its ns info.
+
+  When the view cannot be built, warn and return `parsed`, so one odd file does not stop the run."
+  [parsed file-path]
+  (try
+    (let [loc (cljs-view (:zloc parsed))]
+      {:zloc loc
+       :ns-info (or (find-ns-info loc) empty-ns-info)})
+    (catch Throwable e
+      (binding [*out* *err*]
+        (println "WARN: could not read the ClojureScript branches of" file-path ":" (str e)
+                 "- reading the written source instead"))
+      parsed)))
+
+(defn- file-views [parsed file-path applicable ext]
   (if (= ".cljc" ext)
     (let [{cljs-groups true
            source-groups false} (group-by #(= #{:cljs} (group/platforms %)) applicable)]
       (cond-> []
         (seq source-groups) (conj [parsed source-groups])
-        (seq cljs-groups) (conj [(let [loc (cljs-view (:zloc parsed))]
-                                   {:zloc loc
-                                    :ns-info (or (find-ns-info loc) empty-ns-info)})
-                                 cljs-groups])))
+        (seq cljs-groups) (conj [(cljs-parsed parsed file-path) cljs-groups])))
     [[parsed applicable]]))
 
 (defn- walk-file-timed
@@ -655,7 +687,7 @@
      (when (seq applicable)
        (if recorder
          (let [started (timings/now recorder)
-               parsed (some-> (parse-file file file-path) (file-views applicable ext))
+               parsed (some-> (parse-file file file-path) (file-views file-path applicable ext))
                parse-nanos (- (timings/now recorder) started)]
            (if parsed
              (walk-file-timed parsed file-path recorder parse-nanos)
@@ -666,7 +698,7 @@
                                                :walk 0})
                nil)))
          (some-> (parse-file file file-path)
-                 (file-views applicable ext)
+                 (file-views file-path applicable ext)
                  (->> (map (fn [[parsed groups]] (walk-file parsed file-path (collect-handlers groups))))
                       (apply merge-with into))))))))
 
