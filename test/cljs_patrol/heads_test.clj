@@ -182,3 +182,18 @@
                             :refer-alls [{:ns "clojure.test"
                                           :excludes #{}}]}
                            #{'clojure.test/is} "(is x)" []))))
+
+(deftest candidate-resolution-reads-alias-alternatives-only
+  (let [info {:aliases {"t" "my.test"}
+              :alias-alternatives {"t" #{"clojure.test" "my.test"}}
+              :defined-vars #{"is"}}]
+    (is (= 'clojure.test/is (resolve-among info #{'clojure.test/is} "(t/is true)" [])))
+    (is (= 'my.test/is (resolve-in info "(t/is true)" []))
+        "the general resolver still uses the existing alias map")
+    (is (= 'my.test/is (resolve-among info #{'my.test/is 'clojure.test/is} "(t/is true)" []))
+        "the existing alias takes precedence when both are candidates")
+    (is (nil? (resolve-among info #{'other/is} "(t/is true)" [])))
+    (is (nil? (resolve-among info #{'clojure.test/is} "(t/deftest check)" [])))
+    (is (nil? (resolve-among info #{'clojure.test/is} "(unknown/is true)" [])))
+    (is (nil? (resolve-among info #{'clojure.test/is} "(:t/is true)" [])))
+    (is (nil? (resolve-among info #{'clojure.test/is} "()" [])))))

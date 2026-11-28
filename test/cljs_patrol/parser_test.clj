@@ -717,3 +717,31 @@
     (is (= {"is" "clojure.test"} (:refers info)))
     (is (= :all (:shadowed-core info))
         "the later ns form may replace any core name")))
+
+(deftest unexecuted-definitions-do-not-shadow-core
+  (doseq [source ["#_(defn atom [x] x)" "'(defn atom [x] x)" "`(defn atom [x] x)"
+                  "(quote (defn atom [x] x))" "(comment (defn atom [x] x))"
+                  "#?(:clj (comment (defn atom [x] x)) :cljs #_(defn atom [x] x) nil)"]]
+    (let [info (parser/find-ns-info (z/of-string (str "(ns app.check) " source)))]
+      (is (= #{} (:defined-vars info)) source)
+      (is (not (contains? (:shadowed-core info) "atom")) source))))
+
+(deftest conditional-alias-alternatives-preserve-existing-alias-map
+  (let [root (z/of-string "(ns app.check
+  (:require #?(:clj [clojure.test :as t] :cljs [my.test :as t])))")
+        written (parser/find-ns-info root)
+        projected (parser/cljs-ns-info root)]
+    (is (= {"t" "my.test"} (:aliases written)))
+    (is (= {"t" #{"clojure.test" "my.test"}} (:alias-alternatives written)))
+    (is (= {"t" "my.test"} (:aliases projected)))
+    (is (= {"t" #{"my.test"}} (:alias-alternatives projected)))))
+
+(deftest use-macros-only-keeps-macro-refers-separate
+  (let [info (parser/find-ns-info
+              (z/of-string "(ns app.check (:use-macros [cljs.test :only [is deftest testing]]))"))]
+    (is (= {"is" "cljs.test"
+            "deftest" "cljs.test"
+            "testing" "cljs.test"}
+           (:macro-refers info)))
+    (is (= {} (:refers info)))
+    (is (= [] (:refer-alls info)))))

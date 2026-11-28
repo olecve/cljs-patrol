@@ -279,3 +279,42 @@
     (is (= 1 (count found))
         "wrapper config keeps the default ClojureScript scope")
     (is (str/ends-with? (:file (first found)) "/app/check.cljs"))))
+
+(deftest unexecuted-definitions-do-not-shadow-referred-test-heads
+  (doseq [definition ["#_(defn is [x] x)"
+                      "'(defn is [x] x)"
+                      "`(defn is [x] x)"
+                      "(quote (defn is [x] x))"
+                      "(clojure.core/quote (defn is [x] x))"
+                      "(comment (defn is [x] x))"
+                      "(clojure.core/comment (defn is [x] x))"]]
+    (is (= [0 1 0]
+           (counts (str "(ns app.check (:require [clojure.test :refer [is]]))"
+                        definition " (is true \"m\")")))
+        definition)))
+
+(deftest conditional-namespace-slot-keeps-libspec-options
+  (is (= [1 1 0]
+         (counts "(ns app.check (:require [#?(:clj clojure.test :cljs cljs.test) :as t]))
+(t/deftest the-check (t/is true \"m\"))"))))
+
+(deftest conditional-option-value-keeps-libspec-options
+  (is (= [2 2 0]
+         (counts "(ns app.check (:require [clojure.test :as #?(:clj ct :cljs st)]))
+(ct/deftest the-clj (ct/is true \"m\"))
+(st/deftest the-cljs (st/is true \"m\"))"))))
+
+(deftest conditional-alias-matches-every-written-namespace
+  (let [{:keys [results errors]}
+        (temp-project/run-group tests/group
+                                {"app/check.cljc" "(ns app.check
+  (:require #?(:clj [clojure.test :as t] :cljs [my.test :as t])))
+(t/deftest the-check (t/is true \"m\"))"})]
+    (is (= [1 1] (mapv #(count (get results %))
+                       [:deftest-leading-article :assertion-message-inline])))
+    (is (not (str/includes? errors "WARN")))))
+
+(deftest use-macros-only-resolves-test-heads
+  (is (= [1 1 1]
+         (counts "(ns app.check (:use-macros [cljs.test :only [deftest is testing]]))
+(deftest the-check (is true \"m\") (when ready (is true)))"))))

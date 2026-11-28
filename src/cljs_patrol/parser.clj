@@ -341,7 +341,7 @@
          :excludes (->> opts :exclude (map str) set)}))))
 
 (defn- parse-ns-form
-  "Return the ns name, aliases and refers from `:require`, `:require-macros` and `:use` clauses.
+  "Return the ns name, aliases and refers from require and use clauses, including macro imports.
 
   {:ns-name str :aliases {alias-str full-ns-str} :refers {refer-name-str full-ns-str}
    :macro-aliases {…} :macro-refers {…} :refer-alls [{:ns str :excludes #{str …}} …]}.
@@ -367,9 +367,12 @@
                                     (map (fn [r] [r full-ns]) (get parsed refers-key))))
                           requires))
         requires (concat (requires-in :require) (requires-in :use))
-        macro-requires (requires-in :require-macros)]
+        macro-requires (concat (requires-in :require-macros) (requires-in :use-macros))]
     {:ns-name (str (second ns-sexpr))
      :aliases (aliases-of requires)
+     :alias-alternatives (reduce (fn [acc {:keys [as full-ns]}]
+                                   (if as (update acc as (fnil conj #{}) full-ns) acc))
+                                 {} requires)
      :refers (refers-of requires :refers)
      :macro-aliases (aliases-of macro-requires)
      :macro-refers (merge (refers-of macro-requires :refers)
@@ -439,10 +442,13 @@
        (keep written-name [(first arguments)])))))
 
 (defn- defined-vars [nodes]
-  (->> (mapcat #(tree-seq n/inner? n/children %) nodes)
-       (filter #(= :list (n/tag %)))
-       (mapcat defined-names)
-       set))
+  (let [descend? #(and (n/inner? %)
+                       (not (contains? #{:uneval :quote :syntax-quote} (n/tag %)))
+                       (not (contains? #{"quote" "comment"} (list-head-name %))))]
+    (->> (mapcat #(tree-seq descend? n/children %) nodes)
+         (filter #(= :list (n/tag %)))
+         (mapcat defined-names)
+         set)))
 
 (defn- shadowed-by-other-forms
   "Return the core names the top-level forms besides the ns form may shadow, or :all.
@@ -485,18 +491,24 @@
          (catch Exception _ nil))))
 
 (defn- written-ns-form
-  "Read all written ns branches, including spliced libspecs and clauses."
+  "Read all written ns branches, keeping each alternative libspec's options together."
   [loc]
-  (letfn [(forms [child]
+  (letfn [(combinations [children]
+            (reduce (fn [prefixes child]
+                      (for [prefix prefixes
+                            suffix (forms child)]
+                        (into prefix suffix)))
+                    [[]] children))
+          (forms [child]
             (case (reader-conditional-kind child)
               "?" (mapcat (comp forms second) (reader-conditional-branches child))
-              "?@" (mapcat #(->> % second written-child-locs (mapcat forms))
+              "?@" (mapcat #(combinations (written-child-locs (second %)))
                            (reader-conditional-branches child))
-              [(written-ns-form child)]))]
-    (case (z/tag loc)
-      :list (apply list (mapcat forms (written-child-locs loc)))
-      :vector (->> loc written-child-locs (mapcat forms) vec)
-      (z/sexpr loc))))
+              (case (z/tag child)
+                :vector (map #(vector (vec %)) (combinations (written-child-locs child)))
+                :list [[(apply list (mapcat #(mapcat identity (forms %)) (written-child-locs child)))]]
+                [[(z/sexpr child)]])))]
+    (-> loc forms first first))) ; mutate: skip first: forms gives one list holding only the ns form
 
 (defn find-ns-info
   "Find and parse the ns form from a rewrite-clj zip.

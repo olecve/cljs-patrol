@@ -309,6 +309,15 @@
          (not (contains? special-forms head))
          (or (contains? (:defined-vars ns-info) head) (bound? head)))))
 
+(defn- alias-candidate [loc ns-info candidates]
+  (let [head (some-> loc z/down)
+        written (when (parser/sym-name head) (symbol (parser/raw head)))]
+    (when-let [prefix (some-> written namespace)]
+      (some (fn [full-ns]
+              (let [candidate (symbol full-ns (name written))]
+                (when (contains? candidates candidate) candidate)))
+            (get (:alias-alternatives ns-info) prefix)))))
+
 (defn resolve-head
   "Return the fully qualified symbol the form at `loc` opens with, core's read as `cljs.core`.
 
@@ -325,7 +334,8 @@
   matching a few forms. Pass `bound?` when the caller already knows how to test whether a
   bare name is in scope at this call. Wildcard refers (`:refer :all` and `:use`) match
   exported vars from `candidates`, respecting `:exclude`. File-defined vars and local bindings
-  shadow unqualified library heads too."
+  shadow unqualified library heads too. A written reader conditional's alias matches when
+  any of its alternative namespaces supplies a candidate."
   ([loc ns-info]
    (let [resolved (resolve-head-with loc ns-info (constantly true))]
      (if (shadowed-head? loc ns-info resolved (partial locally-bound? loc))
@@ -335,7 +345,10 @@
    (resolve-head loc ns-info candidates (partial locally-bound? loc)))
   ([loc ns-info candidates bound?]
    (let [head (resolve-head-with loc ns-info #(contains? candidates (symbol "cljs.core" %)))
-         resolved (or (wildcard-head head ns-info candidates) head)]
+         resolved (or (when (contains? candidates head) head)
+                      (alias-candidate loc ns-info candidates)
+                      (wildcard-head head ns-info candidates)
+                      head)]
      (when (and (contains? candidates resolved)
                 (not (shadowed-head? loc ns-info resolved bound?)))
        resolved))))
