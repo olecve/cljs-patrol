@@ -1,6 +1,6 @@
 ---
 id: CP-0079
-title: "Clojure mode: drop experimental from the flag"
+title: "Clojure support: drop experimental from the flag"
 status: Idea
 labels: ["core", "docs"]
 milestone: m-1

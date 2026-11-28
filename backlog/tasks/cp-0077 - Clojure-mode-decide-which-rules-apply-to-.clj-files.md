@@ -1,6 +1,6 @@
 ---
 id: CP-0077
-title: "Clojure mode: decide which rules apply to .clj files"
+title: "Clojure support: decide which rules apply to .clj files"
 status: Next
 labels: ["core", "docs"]
 milestone: m-1

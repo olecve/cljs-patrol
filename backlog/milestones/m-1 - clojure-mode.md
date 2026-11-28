@@ -1,8 +1,10 @@
 ---
 id: m-1
-title: "Clojure mode"
+title: "Clojure support"
 ---
 
 ## Description
 
-Make reading .clj files a supported mode: decide which rules apply, fit their wording, and drop the experimental flag.
+Make cljs-patrol a supported linter for .clj and .cljc code, not only .cljs. Tag each rule with the platforms it applies
+to, read each .cljc branch for its own platform, keep cross-file evidence apart per platform, let a namespace say which
+platform it is for, and drop the experimental flag.
