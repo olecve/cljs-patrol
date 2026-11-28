@@ -76,23 +76,24 @@
                   "(defn tint #?(:cljs {:doc \"#abc\" :example \"#fff\"}) [x] x)"]]
     (is (= ["#fff"] (mapv :literal (run config nil {"app.cljc" source}))) source)))
 
-(deftest combined-custom-features-can-make-a-docstring-executable
+(deftest custom-features-do-not-make-default-comment-executable
   (let [source "(#?(:a def :default comment) tint \"#fff\" #?@(:b [] :default [1]))"]
-    (is (= ["#fff"] (mapv :literal (run config nil {"app.cljc" source}))))))
+    (is (empty? (run config nil {"app.cljc" source})))))
 
 (deftest combined-custom-features-can-preserve-a-docstring
   (let [source "(#?(:a def :default comment) tint \"#fff\" #?(:b 2 :default 1))"]
     (is (empty? (run config nil {"app.cljc" source})))))
 
-(deftest forms-with-more-custom-features-retain-uncertain-findings
+(deftest custom-features-leave-default-comment-skipped
   (let [source (str "(defn mix \"Mix #abc with white.\" [x] x) "
                     "(#?(:a def :default comment) tint \"#fff\" #?@(:b [] :default [1]) #?(:c 2))")]
-    (is (= ["#fff"] (mapv :literal (run config nil {"app.cljc" source}))))))
+    (is (empty? (run config nil {"app.cljc" source})))))
 
-(deftest nested-head-features-can-change-documentation-roles
+(deftest nested-custom-features-leave-default-comment-skipped
   (doseq [source ["(#?(:a #?(:b def :default comment) :default comment) tint \"#fff\" #?@(:c [] :default [1]))"
                   "(^:example #?(:a def :default comment) tint \"#fff\" #?@(:b [] :default [1]))"]]
-    (is (= ["#fff"] (mapv :literal (run config nil {"app.cljc" source}))) source)))
+    (is (empty? (run config nil {"app.cljc" source}))
+        source)))
 
 (deftest body-features-do-not-change-definite-documentation
   (doseq [source ["(defn tint \"#fff\" [] [#?(:a 1) #?(:b 2) #?(:c 3)])"
@@ -119,8 +120,8 @@
                     "#?(:cljs nil :clj nil :default (def #?(:cljs other :default portable) \"#fff\"))")
         findings (run config nil {"app.cljc" source})
         identities (map #(baseline/issue->identity :color-literal %) findings)]
-    (is (= ["first-color" "second-color" "only-clj" "portable"] (mapv :name identities)))
-    (is (= 4 (count (set identities))))))
+    (is (= ["first-color" "second-color"] (mapv :name identities)))
+    (is (= 2 (count (set identities))))))
 
 (deftest all-expression-positions
   (doseq [source ["(def warning \"#fff\")" "[:circle {:fill \"#fff\"}]"
@@ -219,14 +220,14 @@
                                   "#?(:clj (def shared \"#fff\") :cljs (def shared \"#abc\")) "
                                   "(def tint #?(:clj \"#fff\" :cljs \"#123\")) "
                                   "(do #?@(:clj [(def absent \"#fff\")] :cljs [(def spliced \"#456\")])) "
-                                  "#?(:default (def first-match \"#789\") :cljs (def unreachable \"#fff\")) "
+                                  "#?(:default (def fallback \"#789\") :cljs (def preferred \"#fff\")) "
                                   "#?(:cljs (def cljs-first \"#def\") :default (def late-default \"#fff\")) "
                                   "#?(:cljs #?(:clj (def nested-clj \"#fff\") :cljs (def nested \"#999\"))) "
                                   "(#?(:cljs def :clj defonce) headed \"#fed\") "
                                   "(#?(:cljs comment :clj identity) (def hidden \"#fff\"))")
                "app.cljs" "(ns app) [\"#fff\" \"#abc\" \"#123\" \"#456\" \"#789\" \"#def\" \"#999\" \"#fed\"]"}]
-    (is (= ["Use a token from app.tokens." "Use app.tokens/shared." "Use app.tokens/tint."
-            "Use app.tokens/spliced." "Use app.tokens/first-match." "Use app.tokens/cljs-first."
+    (is (= ["Use app.tokens/preferred." "Use app.tokens/shared." "Use app.tokens/tint."
+            "Use app.tokens/spliced." "Use a token from app.tokens." "Use app.tokens/cljs-first."
             "Use app.tokens/nested." "Use app.tokens/headed."]
            (mapv :hint (run config nil files))))))
 

@@ -370,6 +370,7 @@
   (rule->tier [_]
     {:form-after-split-map :cleanup
      :split-map-after-sibling :cleanup})
+  (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 
 (defn make-group

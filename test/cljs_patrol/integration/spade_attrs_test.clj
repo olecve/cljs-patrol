@@ -75,9 +75,8 @@
           "a parameter, a let binding, a letfn binding"))
 
     (testing "does not flag a call in a step spliced into a thread-first form"
-      (is (not-any? flagged? ["spliced-step-attrs" "spliced-cond-step-attrs" "nested-spliced-step-attrs"
-                              "spliced-cond-test-attrs"])
-          "a `#?@` splice hides which argument the step takes, and whether a form is a test or a step"))
+      (is (not-any? flagged? ["spliced-step-attrs" "spliced-cond-step-attrs" "nested-spliced-step-attrs"])
+          "projected steps still take the style call after the threaded value"))
 
     (testing "does not flag a call spliced into an argument of a function that reads one position"
       (is (not (flagged? "spliced-key-attrs"))
@@ -96,7 +95,7 @@
       (is (not (flagged? "merged-class"))))
 
     (testing "flags nothing else"
-      (is (= 29 (count flagged))))))
+      (is (= 30 (count flagged))))))
 
 (deftest defattrs-as-data-fix-test
   (let [[spade-result reagent-result] (:group-results (core/run (disk/typed-path fixture-dir) [spade/group reagent/group]))]
@@ -133,3 +132,9 @@
         "defattrs declared in a reader conditional")
     (is (not (contains? flagged :webapp.attrs-styles/conditional-attrs))
         "referred defattrs of the same name as one in a reader conditional")))
+
+(deftest selected-cond-thread-test-is-read-as-data
+  (let [flagged (->> (core/run (disk/typed-path fixture-dir) [spade/group])
+                     :group-results first :defattrs-as-data (map :kw) set)]
+    (is (contains? flagged :webapp.attrs-styles/spliced-cond-test-attrs)
+        "projection exposes a keyword lookup in the test position of cond->")))

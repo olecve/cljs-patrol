@@ -179,6 +179,34 @@
               [form]))
           (written-child-locs loc)))
 
+(defn- source-children [node]
+  (remove #(or (n/whitespace-or-comment? %) (= :uneval (n/tag %))) (n/children node)))
+
+(defn- splice-children [node]
+  (if (= :meta (n/tag node))
+    (recur (last (source-children node)))
+    (n/children node)))
+
+(defn- cljs-nodes [node]
+  (let [marker (when (= :reader-macro (n/tag node)) (some-> node source-children first n/string))]
+    (if (contains? #{"?" "?@"} marker)
+      (let [branches (->> node source-children second source-children (partition 2))
+            branch (or (some (fn [[feature branch]] (when (= ":cljs" (n/string feature)) branch)) branches)
+                       (some (fn [[feature branch]] (when (= ":default" (n/string feature)) branch)) branches))
+            projected (when branch (cljs-nodes branch))]
+        (if (= "?@" marker) (mapcat splice-children projected) projected))
+      [(if (n/inner? node)
+         (n/replace-children node (mapcat cljs-nodes (n/children node)))
+         node)])))
+
+(defn cljs-view
+  "Project a file zipper to its ClojureScript forms without reparsing or changing node positions.
+
+  The :cljs branch wins over :default. A conditional with neither branch disappears,
+  and a splicing conditional contributes the selected collection's children."
+  [loc]
+  (z/of-node (first (cljs-nodes (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
+
 (defn right-siblings
   "Return the locs to the right of loc, loc itself excluded."
   [loc]
@@ -503,7 +531,8 @@
   "A map [[analyze-file]] binds afresh for each file, or nil outside one.
 
   A helper that answers the same question about a file's nodes over and over keeps its
-  answers here under its own key, and they go when the file is done."
+  answers here under its own key, and they go when the walk is done. Each platform view
+  gets its own map, so answers from the written source do not leak into the projected tree."
   nil)
 
 (defn file-state
@@ -584,18 +613,35 @@
           (recur (z/next loc)
                  (merge-result result (call-handlers handlers tag loc ns-info file-path))))))))
 
+(defn- file-views [parsed applicable ext]
+  (if (= ".cljc" ext)
+    (let [{cljs-groups true
+           source-groups false} (group-by #(= #{:cljs} (group/platforms %)) applicable)]
+      (cond-> []
+        (seq source-groups) (conj [parsed source-groups])
+        (seq cljs-groups) (conj [(let [loc (cljs-view (:zloc parsed))]
+                                   {:zloc loc
+                                    :ns-info (or (find-ns-info loc) empty-ns-info)})
+                                 cljs-groups])))
+    [[parsed applicable]]))
+
 (defn- walk-file-timed
-  "Walk the parsed file as [[walk-file]] does, adding what it took to `recorder` along with `parse-nanos`."
-  [parsed file-path applicable recorder parse-nanos]
-  (let [started (timings/now recorder)
-        nanos (long-array (count applicable))
-        handlers (collect-handlers applicable #(timings/timed-handler recorder nanos %1 %2))
-        result (walk-file parsed file-path handlers)]
+  "Walk each view as [[walk-file]] does, recording both walks as one file with `parse-nanos`."
+  [views file-path recorder parse-nanos]
+  (let [walks (mapv (fn [[parsed applicable]]
+                      (let [started (timings/now recorder)
+                            nanos (long-array (count applicable))
+                            handlers (collect-handlers applicable #(timings/timed-handler recorder nanos %1 %2))
+                            result (walk-file parsed file-path handlers)]
+                        {:result result
+                         :handlers (zipmap (map group/group-id applicable) nanos)
+                         :walk (- (timings/now recorder) started)}))
+                    views)]
     (timings/record-file! recorder {:file file-path
-                                    :handlers (zipmap (map group/group-id applicable) nanos)
+                                    :handlers (apply merge (map :handlers walks))
                                     :parse parse-nanos
-                                    :walk (- (timings/now recorder) started)})
-    result))
+                                    :walk (reduce + (map :walk walks))})
+    (apply merge-with into (map :result walks))))
 
 (defn analyze-file
   "Parse the source file at the `Path` `file` and return {:declarations :usages :dynamic-sites}.
@@ -604,14 +650,15 @@
   ([file enabled-groups] (analyze-file file enabled-groups nil))
   ([^Path file enabled-groups recorder]
    (let [file-path (str file)
-         applicable (groups-for-extension enabled-groups (file-extension file-path))]
+         ext (file-extension file-path)
+         applicable (groups-for-extension enabled-groups ext)]
      (when (seq applicable)
        (if recorder
          (let [started (timings/now recorder)
-               parsed (parse-file file file-path)
+               parsed (some-> (parse-file file file-path) (file-views applicable ext))
                parse-nanos (- (timings/now recorder) started)]
            (if parsed
-             (walk-file-timed parsed file-path applicable recorder parse-nanos)
+             (walk-file-timed parsed file-path recorder parse-nanos)
              (do
                (timings/record-file! recorder {:file file-path
                                                :handlers {}
@@ -619,7 +666,9 @@
                                                :walk 0})
                nil)))
          (some-> (parse-file file file-path)
-                 (walk-file file-path (collect-handlers applicable))))))))
+                 (file-views applicable ext)
+                 (->> (map (fn [[parsed groups]] (walk-file parsed file-path (collect-handlers groups))))
+                      (apply merge-with into))))))))
 
 (defn enabled-extensions
   "Union of the extensions `enabled-groups` declare, so a file is opened only when some enabled group can read it."

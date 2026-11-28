@@ -270,6 +270,7 @@
      :docstring-indentation :cleanup
      :docstring-leading-trailing-whitespace :cleanup
      :docstring-repeats-name :cleanup})
+  (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 
 (defn make-group

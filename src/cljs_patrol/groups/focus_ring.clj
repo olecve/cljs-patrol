@@ -581,6 +581,7 @@
   (rule->tier [_]
     {:focus-ring-missing-outline :bugs
      :focus-ring-raw-shadow :deprecations})
+  (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 
 (defn- state-pattern

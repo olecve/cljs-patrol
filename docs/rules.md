@@ -71,14 +71,14 @@ The Malli type keywords that Hiccup or Garden also use, namely `:symbol`, `:>`, 
 written out does. A `#_` form is no element. Metadata on a vector is looked through, and every vector in that metadata
 must be clearly data too. Any other vector is markup, as before: an element with a string, a component, a Garden rule,
 or a pair such as `[:title "asc"]`. So is a value with metadata of its own, a map, a call, and a `def` inside another
-form or a reader conditional.
+form. In `.cljc` files, a top-level `def` selected by a reader conditional is a data `def` when its value meets these
+rules.
 
 The forms under a `#(…)` in the value are markup again, so the `[:img :src]` of `item-schema` keeps its findings. So are
 the forms under any form that holds a symbol named `as-element` anywhere inside it, from any namespace: as a head, a
 thread step such as `(-> [:img :src] r/as-element)`, an argument such as `(apply r/as-element …)`, or inside a reader
-conditional or a nested call. A symbol inside a `#_` form does not count. The name is not resolved, because a `.cljc`
-file can require Reagent inside a reader conditional. A `fn` cannot be in a data `def`, because its parameter vector is
-not clearly data.
+conditional or a nested call. A symbol inside a `#_` form does not count. The name is not resolved, so a wrapper from
+another namespace also counts. A `fn` cannot be in a data `def`, because its parameter vector is not clearly data.
 
 A Hiccup vector of keywords only, such as `(def greeting [:p :hello])`, is read as data, and the rules lose its
 findings. An HTML image map or an SVG `<set>` that is also a Malli schema all through, such as
@@ -111,6 +111,15 @@ replace, such as a whole entry with a computed key, gets no note. A finding insi
 part stays markup. The `a11y` and `forbid-props` groups add the note to their findings in the schema, and `reagent` adds
 it to its fragment findings. The `react-testing-library-cljs` group adds it to a `test-id-query-on-role` finding when
 the one element it counts sits in such a schema.
+
+## Reading `.cljc` files
+
+ClojureScript groups read the `:cljs` branch of each reader conditional. If it is absent, they read `:default`. If
+neither branch exists, they skip the conditional. Splicing conditionals insert the selected forms into their parent.
+Nested conditionals follow the same rules.
+
+The language groups, `docstrings`, `tests`, `layout`, `idioms`, and `comments`, read the written source once. They keep
+reading all branches. This behavior does not depend on `--experimental-clj`.
 
 ## Experimental: reading `.clj` files
 

@@ -293,6 +293,7 @@
                      :restating-comment "restating-comment"})
   (rule->tier [_] {:commented-out-code :cleanup
                    :restating-comment :cleanup})
+  (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 
 (defn make-group

@@ -27,7 +27,7 @@
       "cljc file read")
   (is (contains? (flagged-keys) :webapp.fx/build-request)
       "defn returning map literal flagged, map is body not attr-map")
-  (is (= 6 (count @findings))
+  (is (= 8 (count @findings))
       "nothing else flagged"))
 
 (deftest reg-fx-public-fn-hint-test
@@ -65,11 +65,7 @@
   (is (not (contains? (flagged-keys) :webapp.multi-a/shared))
       "file with two ns forms left alone, symbol may come from either")
   (is (not (contains? (flagged-keys) :webapp.in-ns/hello))
-      "file with in-ns left alone")
-  (is (not (contains? (flagged-keys) :webapp.platform/conditional-defn))
-      "defn behind reader conditional left alone")
-  (is (not (contains? (flagged-keys) :webapp.platform/conditional-reg))
-      "reg-fx behind reader conditional left alone"))
+      "file with in-ns left alone"))
 
 (deftest reg-fx-public-fn-baseline-identity-test
   (is (= {:rule :reg-fx-public-fn
@@ -78,3 +74,11 @@
                                                       :file "src/webapp/fx.cljs"
                                                       :row 9}))
       "keyed by fx keyword"))
+
+(deftest selected-public-defn-counts-as-top-level
+  (is (contains? (flagged-keys) :webapp.platform/conditional-defn)
+      "selected defn is visible to whole-file handler"))
+
+(deftest selected-reg-fx-counts-as-top-level
+  (is (contains? (flagged-keys) :webapp.platform/conditional-reg)
+      "selected registration is visible to whole-file handler"))

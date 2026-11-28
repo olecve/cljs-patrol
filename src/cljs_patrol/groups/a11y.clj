@@ -2582,6 +2582,7 @@
      :non-focusable-tooltip-trigger :bugs
      :label-not-associated :bugs
      :aria-label-beside-visible-label :bugs})
+  (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
 (defn- alias-key

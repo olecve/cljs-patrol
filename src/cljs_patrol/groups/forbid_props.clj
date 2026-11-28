@@ -103,6 +103,7 @@
     {:forbidden-prop "forbidden-prop"})
   (rule->tier [_]
     {:forbidden-prop :deprecations})
+  (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 
 (defn- invalid-config [message value]

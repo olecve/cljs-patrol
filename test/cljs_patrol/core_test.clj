@@ -540,6 +540,7 @@
     (suggestions [_] {})
     (docs-anchors [_] {})
     (rule->tier [_] {})
+    (platforms [_] #{:cljs})
     (file-extensions [_] #{".cljs"})
     (parse-handlers [_]
       {:handle-file (fn [_ _ _]
@@ -640,3 +641,21 @@
           (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                 #":a11y :role-value must be :string, :keyword or :mixed"
                                 (core/-main "--only" "a11y" src))))))))
+
+(deftest groups-declare-platform-defaults
+  (is (= {:a11y #{:cljs}
+          :reagent #{:cljs}
+          :re-frame #{:cljs}
+          :spade #{:cljs}
+          :focus-ring #{:cljs}
+          :forbid-props #{:cljs}
+          :colors #{:cljs}
+          :css-order #{:cljs}
+          :typography #{:cljs}
+          :react-testing-library-cljs #{:cljs}
+          :docstrings #{:clj :cljs}
+          :tests #{:clj :cljs}
+          :layout #{:clj :cljs}
+          :idioms #{:clj :cljs}
+          :comments #{:clj :cljs}}
+         (into {} (map (juxt group/group-id group/platforms)) default-groups))))

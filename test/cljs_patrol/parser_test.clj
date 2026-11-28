@@ -3,12 +3,15 @@
    [cljs-patrol.disk :as disk]
    [cljs-patrol.fs :as fs]
    [cljs-patrol.group :as group]
+   [cljs-patrol.groups.a11y :as a11y]
+   [cljs-patrol.groups.idioms :as idioms]
    [cljs-patrol.groups.re-frame :as re-frame]
    [cljs-patrol.hiccup :as hiccup]
    [cljs-patrol.memory-fs :as memory-fs]
    [cljs-patrol.parser :as parser]
    [cljs-patrol.temp-dir :as temp-dir]
    [cljs-patrol.temp-project :as temp-project]
+   [cljs-patrol.timings :as timings]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [rewrite-clj.zip :as z])
@@ -18,7 +21,9 @@
     OpenOption
     Path)
    (java.nio.file.attribute
-    FileAttribute)))
+    FileAttribute)
+   (java.util.function
+    LongSupplier)))
 
 (deftest resolve-kw-test
   (testing "plain keyword"
@@ -55,6 +60,168 @@
                              ["#js [:cljs script]" nil]]]
     (is (= expected (some-> source z/of-string (parser/reader-conditional-branch #{":cljs"}) z/sexpr))
         source)))
+
+(defn- view-form [source]
+  (-> source z/of-string parser/cljs-view z/sexpr))
+
+(deftest cljs-view-selects-cljs-branch
+  (is (= 'script (view-form "#?(:clj jvm :cljs script :default fallback)"))))
+
+(deftest cljs-view-prefers-cljs-over-default
+  (is (= 'script (view-form "#?(:default fallback :cljs script)"))))
+
+(deftest cljs-view-falls-back-to-default
+  (is (= 'fallback (view-form "#?(:clj jvm :default fallback)"))))
+
+(deftest cljs-view-removes-unmatched-conditional
+  (is (= '[before after] (view-form "[before #?(:clj jvm :bb babashka) after]")))
+  (is (= "" (-> "#?(:clj jvm)" z/of-string parser/cljs-view z/root-string))
+      "file can lose its only form"))
+
+(deftest cljs-view-splices-vector
+  (is (= '[before x y after] (view-form "[before #?@(:clj [jvm] :cljs [x y]) after]"))))
+
+(deftest cljs-view-splices-list
+  (is (= '(f x y z) (view-form "(f #?@(:default (x y)) z)"))))
+
+(deftest cljs-view-splices-collection-under-metadata
+  (is (= '[x y] (view-form "[#?@(:cljs ^:outer ^:inner [x y])]"))))
+
+(deftest cljs-view-projects-nested-conditionals
+  (is (= '[x y z]
+         (view-form "#?(:cljs [#?(:clj a :cljs x) #?@(:cljs [#?(:cljs y) #?(:default z)])])"))))
+
+(deftest cljs-view-keeps-other-reader-macros
+  (is (= "#js [x]" (-> "#js [#?(:cljs x)]" z/of-string parser/cljs-view z/root-string))))
+
+(deftest cljs-view-keeps-comments-and-discards
+  (is (= "[; note\n #_dropped kept]"
+         (-> "[; note\n #_dropped #?(:cljs kept)]" z/of-string parser/cljs-view z/root-string))))
+
+(deftest cljs-view-ignores-discarded-branches
+  (is (= 'script (view-form "#?(; choices\n #_:cljs #_discarded :clj jvm :cljs script)"))))
+
+(deftest cljs-view-keeps-node-positions
+  (let [source "[before\n #?(:clj [:img] :cljs [:img #?(:cljs x)])\n #?@(:cljs [y z])\n after]"
+        original (z/of-string source)
+        view (parser/cljs-view original)
+        original-nodes (->> (iterate z/next original)
+                            (take-while (complement z/end?))
+                            (map z/node)
+                            (group-by meta))
+        retained (cons view (parser/descendant-locs view))]
+    (is (= '[before [:img x] y z after] (z/sexpr view)))
+    (is (= [[[1 1] [4 8]]
+            [[1 2] [1 8]]
+            [[2 23] [2 41]]
+            [[2 24] [2 28]]
+            [[2 38] [2 39]]
+            [[3 13] [3 14]]
+            [[3 15] [3 16]]
+            [[4 2] [4 7]]]
+           (map parser/position-span retained))
+        "parents, selected branches, nested forms, spliced children and siblings keep source spans")
+    (is (every? #(contains? original-nodes (meta (z/node %))) retained)
+        "all four position keys come from the original node metadata")))
+
+(defn- analyze-source
+  ([file source groups] (analyze-source file source groups nil))
+  ([file source groups recorder]
+   (with-open [file-system (memory-fs/unix)]
+     (let [path (memory-fs/path file-system (str "/work/" file))]
+       (memory-fs/write! path source)
+       (parser/analyze-file path groups recorder)))))
+
+(deftest cljc-img-is-reported-once
+  (let [parsed (analyze-source "views.cljc" "#?(:clj [:img]\n   :cljs [:img])" [a11y/group])
+        findings (:img-alt-missing (group/analyze a11y/group parsed))]
+    (is (= [2] (map :row findings))
+        "only the ClojureScript image is reported at its original line")))
+
+(deftest cljc-subscription-in-each-platform-is-not-duplicate
+  (let [parsed (analyze-source "subs.cljc"
+                               "(ns app.subs (:require [re-frame.core :refer [reg-sub]]))
+#?(:clj (reg-sub :same (fn [_] 1)) :cljs (reg-sub :same (fn [_] 2)))"
+                               [re-frame/group])]
+    (is (= [:same] (map :kw (:declarations parsed)))
+        "only one registration reaches cross-file analysis")
+    (is (empty? (:duplicate-subs (group/analyze re-frame/group parsed))))))
+
+(deftest cljc-conditional-require-resolves-dispatch-alias
+  (let [parsed (analyze-source "views.cljc"
+                               "(ns app.views
+  (:require #?(:clj [server.events :as e] :cljs [app.events :as e])
+            #?@(:cljs [[re-frame.core :as rf]])))
+(rf/dispatch [::e/save])"
+                               [re-frame/group])]
+    (is (= [{:kw :app.events/save
+             :type :event
+             :file "/work/views.cljc"
+             :row 4}]
+           (filter #(= :event (:type %)) (:usages parsed)))
+        "generic namespace reader gets aliases from both conditional require shapes")))
+
+(deftest cljc-language-group-reads-written-branches
+  (let [parsed (analyze-source "shared.cljc"
+                               "(ns app.shared)
+#?(:clj (not (= x y)) :cljs (not (= a b)))
+#?(:clj [:img] :cljs [:img])"
+                               [idioms/group a11y/group])]
+    (is (= 2 (count (:negated-equality (group/analyze idioms/group parsed))))
+        "language group still reads both written branches alongside a ClojureScript group")
+    (is (= 1 (count (:img-alt-missing (group/analyze a11y/group parsed)))))))
+
+(deftest cljc-language-only-skips-projection
+  (with-redefs [parser/cljs-view (fn [_] (throw (ex-info "unexpected projection" {})))]
+    (let [parsed (analyze-source "shared.cljc" "(ns shared) #?(:clj (not (= x y)) :cljs (not (= a b)))"
+                                 [idioms/group])]
+      (is (= 2 (count (:negated-equality (group/analyze idioms/group parsed))))))))
+
+(deftest cljc-views-parse-and-project-once
+  (let [reads (atom 0)
+        projections (atom 0)
+        read-text fs/read-text
+        project parser/cljs-view]
+    (with-redefs [fs/read-text (fn [path] (swap! reads inc) (read-text path))
+                  parser/cljs-view (fn [loc] (swap! projections inc) (project loc))]
+      (analyze-source "shared.cljc" "(ns shared) #?(:cljs [:img])"
+                      [a11y/group re-frame/group idioms/group]))
+    (is (= 1 @reads))
+    (is (= 1 @projections))))
+
+(deftest cljc-timed-walks-keep-both-views
+  (let [source "(ns shared) #?(:clj (not (= x y)) :cljs (not (= a b))) #?(:clj [:img] :cljs [:img])"
+        groups [idioms/group a11y/group]
+        ticks (atom 0)
+        recorder (timings/recorder (reify LongSupplier (getAsLong [_] (swap! ticks inc))))
+        untimed (analyze-source "shared.cljc" source groups)
+        timed (analyze-source "shared.cljc" source groups recorder)
+        files (:files @(:state recorder))]
+    (is (= untimed timed))
+    (is (= 2 (count (:negated-equality (group/analyze idioms/group timed)))))
+    (is (= 1 (count (:img-alt-missing (group/analyze a11y/group timed)))))
+    (is (= 1 (count files))
+        "both walks contribute to one file record")
+    (is (= #{:idioms :a11y} (-> files first :handlers keys set)))
+    (is (every? pos? (-> files first :handlers vals))
+        "handlers in each view are timed")
+    (is (= 1 (:parse (first files)))
+        "parse and projection are recorded once")
+    (is (= (+ 2 (* 2 (reduce + (-> files first :handlers vals)))) (:walk (first files)))
+        "both walk boundaries and every handler call contribute to walk time")))
+
+(deftest cljc-without-cljs-forms-has-no-ui-findings
+  (let [parsed (analyze-source "views.cljc" "#?(:clj [:img])" [a11y/group re-frame/group] (timings/recorder))]
+    (is (= {:declarations []
+            :usages []
+            :dynamic-sites []}
+           parsed)
+        "empty view still walks safely with whole-file and node handlers")))
+
+(deftest cljs-files-keep-written-source
+  (with-redefs [parser/cljs-view (fn [_] (throw (ex-info "unexpected projection" {})))]
+    (let [parsed (analyze-source "views.cljs" "#?(:clj [:img] :cljs [:img])" [a11y/group])]
+      (is (= 2 (count (:img-alt-missing (group/analyze a11y/group parsed))))))))
 
 (deftest position-reads-node-metadata
   (let [loc (-> (z/of-string "(ns a)\n\n  (f\n   x)") z/right)]
@@ -155,6 +322,7 @@
     (suggestions [_] {})
     (docs-anchors [_] {})
     (rule->tier [_] {})
+    (platforms [_] #{:cljs})
     (file-extensions [_] #{".cljs"})
     (parse-handlers [_]
       {:handle-vector (fn [loc _ file]
@@ -197,6 +365,7 @@
     (suggestions [_] {})
     (docs-anchors [_] {})
     (rule->tier [_] {})
+    (platforms [_] #{:cljs})
     (file-extensions [_] #{".cljs"})
     (parse-handlers [_]
       {:handle-file (fn [_ _ file]
@@ -219,6 +388,7 @@
     (suggestions [_] {})
     (docs-anchors [_] {})
     (rule->tier [_] {})
+    (platforms [_] #{:cljs})
     (file-extensions [_] #{".cljs"})
     (parse-handlers [_]
       {:handle-file (fn [zloc _ _]

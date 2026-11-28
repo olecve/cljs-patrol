@@ -18,6 +18,7 @@
   (suggestions [g] "Map of issue-key -> fix suggestion string.")
   (docs-anchors [g] "Map of issue-key -> anchor of the rule's heading on its docs page, docs/rules/<group-id>.md.")
   (rule->tier [g] "Map of rule->tier (:bugs, :deprecations, :cleanup). Rules absent are info-only.")
+  (platforms [g] "Default platform set for the group; per-rule tags (CP-0078) will refine it later.")
   (file-extensions [g] "Set of file extensions (e.g. #{\".cljs\" \".cljc\"}) this group applies to."))
 
 (def cljs-extensions

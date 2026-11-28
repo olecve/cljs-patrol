@@ -121,9 +121,10 @@ matches `:div`, while `:div>button` is not a recognized tag.
 
 A prop counts when the element's props are a literal map, or a symbol bound to one, and the prop's value reaches the
 element. Reagent drops a prop whose value is `false` or `nil`, so `{:aria-disabled false}` is left alone, and so is a
-reader conditional whose every branch is one. Props built by a call are read when every part of it is:
-`(assoc {:type "button"} :aria-disabled true)` sets the prop and is reported. Props built on a map the file cannot see,
-`(merge attrs {…})` or `(assoc attrs …)`, are not read, so a prop in them is never reported.
+reader conditional whose every branch is one. In `.cljc` files, only the selected branch's value matters. Props built by
+a call are read when every part of it is: `(assoc {:type "button"} :aria-disabled true)` sets the prop and is reported.
+Props built on a map the file cannot see, `(merge attrs {…})` or `(assoc attrs …)`, are not read, so a prop in them is
+never reported.
 
 The example config forbids `:aria-disabled` on buttons, a pattern coding agents copy from blog posts to keep a disabled
 button focusable for a tooltip. On a native button it only announces the state: click, Enter and Space still fire, so

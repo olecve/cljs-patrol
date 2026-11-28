@@ -390,6 +390,7 @@
      :consecutive-self-selectors :bugs
      :spade-ampersand-not-at-start :bugs
      :spade-keyword-combinator-selector :bugs})
+  (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
 (def group (->SpadeGroup))

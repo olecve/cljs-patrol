@@ -569,6 +569,7 @@
      :unused-events :cleanup
      :phantom-subs :cleanup
      :phantom-events :cleanup})
+  (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
 (def group (->ReFrameGroup))

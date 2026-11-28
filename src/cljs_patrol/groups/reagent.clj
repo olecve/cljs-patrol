@@ -790,6 +790,7 @@
      :discarded-hiccup :bugs
      :remounting-branch :bugs
      :controlled-input-dispatch :bugs})
+  (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
 (def group (->ReagentGroup))
