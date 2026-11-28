@@ -1,13 +1,14 @@
 ---
 id: CP-0088
 title: "Read each .cljc branch for its own platform"
-status: Idea
+status: Done
 labels: ["core"]
 priority: high
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"
-references: []
+references:
+  - https://github.com/olecve/cljs-patrol/pull/196
 ---
 
 ## Description
