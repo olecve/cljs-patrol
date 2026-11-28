@@ -420,3 +420,20 @@
         "bulk test analyzes without errors")
     (is (zero? @calls)
         "2,000 assertions require no local-binding resolver calls")))
+
+(deftest conditional-alias-namespace-stays-checked
+  (is (= [1 1 2]
+         (counts (str "(ns app.check-test (:require [#?(:clj clojure.test :cljs cljs.test) :as t]))\n"
+                      "(t/deftest the-check (t/is true \"m\") (when ready (t/is true)) (t/is (if ready ok false)))")
+                 {}))
+      "an alias the reader could not read is unknown, so its heads are checked"))
+
+(deftest qualified-definition-does-not-hide-bare-test-name
+  (doseq [definition ["(defmethod validation/is :ready [x] true)" "(s/def my.validation/is boolean?)"]]
+    (is (= [0 1 1]
+           (counts (str "(ns app.check-test (:require [cljs.test :refer-macros [is]]))\n"
+                        definition "\n"
+                        "(is true \"m\")\n(when ready (is true))")
+                   {}))
+        definition)))
+

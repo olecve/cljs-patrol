@@ -36,8 +36,17 @@
   #{'clojure.test/is 'cljs.test/is 'clojure.test/deftest 'cljs.test/deftest
     'clojure.test/deftest- 'cljs.test/deftest- 'clojure.test/testing 'cljs.test/testing})
 
+(defn- unqualified-name
+  "Return the name of the symbol at `loc` when it has no namespace, or nil.
+
+  `(defmethod other/is …)` extends another namespace's var, so it defines no bare name here."
+  [loc]
+  (when-let [written (some-> loc parser/raw)]
+    (when-not (namespace (symbol written))
+      (parser/sym-name loc))))
+
 (defn- defined-test-names
-  "Return names defined at the file's top level, excluding quoted and discarded forms."
+  "Return the unqualified names defined at the file's top level, excluding quoted and discarded forms."
   [loc]
   @(deref
     (parser/file-state
@@ -50,9 +59,17 @@
                (let [form (heads/unwrap-meta form)
                      head (when (= :list (z/tag form)) (some-> form z/down parser/sym-name))]
                  (cond
-                   (= "declare" head) (keep parser/sym-name (parser/right-siblings (z/down form)))
-                   (some-> head (str/starts-with? "def")) [(some-> form parser/declared-name-loc heads/unwrap-meta parser/sym-name)]))))
+                   (= "declare" head) (keep unqualified-name (parser/right-siblings (z/down form)))
+                   (some-> head (str/starts-with? "def")) [(some-> form parser/declared-name-loc heads/unwrap-meta unqualified-name)]))))
             set)))))
+
+(defn- namespace-name?
+  "True when `ns` reads as a namespace name.
+
+  The shared reader keeps the text of a namespace it could not read, such as one written
+  behind a reader conditional, and that tells nothing."
+  [ns]
+  (boolean (re-matches #"[^\s()\[\]{}\"'@^`~\\;]+" ns)))
 
 (defn- test-head
   "Return a test role unless the file clearly gives the head another meaning.
@@ -64,8 +81,9 @@
   (when-let [head-name (some-> loc z/down parser/sym-name)]
     (let [written (symbol (parser/raw (z/down loc)))
           prefix (namespace written)
-          namespaces (keep #(get % (or prefix head-name))
-                           (if prefix [aliases macro-aliases] [refers macro-refers]))
+          namespaces (->> (if prefix [aliases macro-aliases] [refers macro-refers])
+                          (keep #(get % (or prefix head-name)))
+                          (filter namespace-name?))
           role (fn [full]
                  (some-> (or (get lint-as full) (test-heads full)) name))]
       (when-not (and (nil? prefix)
