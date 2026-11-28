@@ -159,6 +159,13 @@ left-alone one must not, every chunk must parse, every rule the group declares n
 must hit a heading. A fix is only checked against its own rule, so it may still trip a sibling rule if copied as is. A
 rule PR leads with the same kind of examples.
 
+Add `clj`, `cljs` or `cljc` after the fence language to choose the example's file type, such as ` ```clojure clj `.
+Without a file type, examples run as `.cljs`. The file type applies to every example in the block; labels and
+`;; config` lines work as before. A `clj` block enables `--experimental-clj` reading and runs only the page's groups
+that read `.clj`. If none do, the test fails with the page name and example code. A `cljc` block runs as `.cljc`, so
+groups with `platforms #{:cljs}` read only its `:cljs` branch. Keep the language as `clojure` for examples and `edn` for
+config blocks.
+
 Two things that keep the split honest: every page links back to the README, and a cross-reference between pages is a
 relative link with an anchor (`[Property-order tables](rules/css-order.md#property-order-tables)`), never a bare
 `#anchor`, which silently resolves to the wrong page.
