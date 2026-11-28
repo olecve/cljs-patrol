@@ -437,3 +437,24 @@
                    {}))
         definition)))
 
+(deftest alias-beside-conditional-macro-import-stays-checked
+  (is (= [1 1 1]
+         (counts (str "(ns app.check-test (:require [app.helpers :as t]) #?(:cljs (:require-macros [cljs.test :as t])))\n"
+                      "#?(:cljs (t/deftest the-check (t/is true \"m\") (when ready (t/is true))))")
+                 {}))
+      "a known alias cannot show what t/ means while the ns form hides imports"))
+
+(deftest known-non-test-alias-without-conditional-is-left-alone
+  (is (= [0 0 0]
+         (counts (str "(ns app.check-test (:require [app.helpers :as t]))\n"
+                      "(t/deftest the-check (t/is true \"m\") (when ready (t/is true)))")
+                 {}))))
+
+(deftest conditional-outside-ns-form-keeps-known-alias
+  (is (= [0 0 0]
+         (counts (str "(set! *warn-on-reflection* #?(:clj true :cljs false))\n"
+                      "(ns app.check-test (:require [app.helpers :as t]))\n"
+                      "(t/deftest the-check (t/is true \"m\") (when ready (t/is true)))")
+                 {}))
+      "only a conditional inside the ns form hides imports"))
+

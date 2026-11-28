@@ -71,12 +71,30 @@
   [ns]
   (boolean (re-matches #"[^\s()\[\]{}\"'@^`~\\;]+" ns)))
 
+(defn- ns-form-conditional?
+  "True when the file's ns form holds a reader conditional.
+
+  The shared reader leaves the imports behind one unread, so an alias it does read cannot
+  show what a call through that alias means: a macro alias of the same name may be unread."
+  [loc]
+  @(deref
+    (parser/file-state
+     ::ns-form-conditional
+     (delay
+       (boolean
+        (some->> (iterate z/right (-> loc parser/top-level-loc z/leftmost))
+                 (take-while some?)
+                 (some #(when (and (= :list (z/tag %)) (= "ns" (some-> % z/down parser/sym-name))) %))
+                 parser/descendant-locs
+                 (some parser/reader-conditional-kind)))))))
+
 (defn- test-head
   "Return a test role unless the file clearly gives the head another meaning.
 
   Bare names stay eligible unless defined in the file: local bindings and imports are
-  not reliable enough to hide findings. Unknown aliases also stay eligible. A dotted
-  prefix is treated as a full namespace when no alias matches."
+  not reliable enough to hide findings. Unknown aliases also stay eligible, and so does a
+  known alias when the ns form has a reader conditional. A dotted prefix is treated as a
+  full namespace when no alias matches."
   [lint-as loc {:keys [aliases refers macro-aliases macro-refers]}]
   (when-let [head-name (some-> loc z/down parser/sym-name)]
     (let [written (symbol (parser/raw (z/down loc)))
@@ -89,7 +107,7 @@
       (when-not (and (nil? prefix)
                      (contains? (defined-test-names loc) head-name))
         (or (some #(role (symbol % head-name)) namespaces)
-            (when (or (nil? prefix) (empty? namespaces))
+            (when (or (nil? prefix) (empty? namespaces) (ns-form-conditional? loc))
               (or (role written)
                   (when (and (or (nil? prefix) (not (str/includes? prefix ".")))
                              (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
