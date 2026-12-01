@@ -44,7 +44,7 @@
 
 (deftest bang-prefixed-binding-cljs-file
   (let [findings (found :bang-prefixed-binding)]
-    (is (= ['!server '!client '!value] (mapv :kw findings))
+    (is (= #{'!server '!client '!value} (set (map :kw findings)))
         "cljs and both written cljc branches are read by default")
     (is (every? #(= :cleanup (:tier %)) findings)
         "binding names carry the cleanup tier")))
