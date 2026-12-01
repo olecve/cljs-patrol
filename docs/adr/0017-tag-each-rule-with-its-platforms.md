@@ -2,7 +2,15 @@
 
 ## Status
 
-Proposed, 2026-12-01
+Accepted, 2026-12-01 (proposed 2026-12-01)
+
+## Outcome
+
+2026-12-01: the per-rule platform sets, the gate, the validation, the `--list-rules` column, the docs and the `.clj`
+examples are in [PR #199](https://github.com/olecve/cljs-patrol/pull/199). Its Confirmation holds: validation rejects an
+invalid group default and every invalid override, `js-hint-in-test` reports on `.cljs` and `.cljc` files and not on
+`.clj` files, the other 21 language rules report on `.clj` files, and the two Clojure projects in More Information give
+the same 115 findings before and after.
 
 ## Context
 

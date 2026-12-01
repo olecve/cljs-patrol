@@ -20,7 +20,7 @@ Each record states one decision, the options that were considered, and the condi
 | [0014](0014-flag-color-literals-outside-token-namespaces.md)      | Flag Color Literals Outside The Token Namespaces                               | Accepted                               | 2026-11-25 |
 | [0015](0015-replace-prefer-tab-index-with-forbid-props-config.md) | Replace Prefer Tab Index With Forbid Props Config                              | Accepted                               | 2026-11-26 |
 | [0016](0016-extract-the-mutation-runner.md)                       | Move The Mutation Runner To A Project Of Its Own                               | Accepted                               | 2026-11-28 |
-| [0017](0017-tag-each-rule-with-its-platforms.md)                  | Tag Each Rule With The Platforms It Applies To                                 | Proposed                               | 2026-12-01 |
+| [0017](0017-tag-each-rule-with-its-platforms.md)                  | Tag Each Rule With The Platforms It Applies To                                 | Accepted                               | 2026-12-01 |
 
 ## Format
 
