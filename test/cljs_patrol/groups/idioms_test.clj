@@ -1584,8 +1584,8 @@
       "or destructuring reports only binding sites"))
 
 (deftest bang-prefixed-or-only-destructuring
-  (is (= 1 (count (bang-bindings "(let [{:or {!open false}} m] nil)")))
-      "or only destructuring reports only binding sites"))
+  (is (empty? (bang-bindings "(let [{:or {!open false}} m] nil)"))
+      "or key alone binds nothing"))
 
 (deftest bang-prefixed-explicit-destructuring
   (is (= 1 (count (bang-bindings "(let [{!open :open} m] !open)")))
@@ -1838,9 +1838,24 @@
       "every explicit map entry contributes its binding"))
 
 (deftest bang-prefixed-multiple-default-keys
-  (is (= #{'!first '!second}
-         (set (map :kw (bang-bindings "(let [{:or {!first false !second true}} m] nil)"))))
-      "every default key contributes its binding once"))
+  (is (= ['!first '!second]
+         (mapv :kw (bang-bindings "(let [{:keys [!first !second] :or {!first false !second true}} m] nil)")))
+      "default keys add no finding to their bindings"))
+
+(deftest bang-prefixed-conditional-default-keeps-binding-site
+  (is (= [[1 15]]
+         (mapv (juxt :row :col) (bang-bindings "(let [{:keys [!x] :or #?(:clj {!x 0} :cljs {!x 1})} {}] !x)")))
+      "conditional default reports binding token once"))
+
+(deftest bang-prefixed-merge-keeps-platform-clash
+  (is (= ["`open` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn [!open #?(:clj open :cljs other)] @!open)")))
+      "clash on one platform keeps clash hint"))
+
+(deftest bang-prefixed-merge-keeps-later-platform-clash
+  (is (= ["`open` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn [!open #?(:clj other :cljs open)] @!open)")))
+      "clash on later platform keeps clash hint"))
 
 (deftest bang-prefixed-keys-symbol-is-a-local
   (is (empty? (bang-bindings "(fn [{keys [!lookup]}] keys)"))

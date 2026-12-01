@@ -819,7 +819,7 @@
     (when (or (symbol? value) (keyword? value)) (name value))))
 
 (defn- binding-sites
-  "Return binding tokens, keeping a destructured name once even when `:or` repeats it."
+  "Return binding tokens. An `:or` key binds nothing, so it is never one."
   [loc]
   (let [loc (heads/unwrap-meta loc)]
     (case (some-> loc z/tag)
@@ -831,12 +831,10 @@
                           (let [key (heads/token-value (z/node k))]
                             (cond
                               (= :as key) (binding-sites v)
-                              (= :or key) (mapcat binding-sites (take-nth 2 (binding-children v)))
+                              (= :or key) nil
                               (and (keyword? key) (contains? #{"keys" "syms" "strs"} (name key)))
                               (->> v binding-children (map heads/unwrap-meta) (filter binding-site-name))
-                              :else (binding-sites k)))))
-                (reduce (fn [sites site] (assoc sites (binding-site-name site) site)) {})
-                vals)
+                              :else (binding-sites k))))))
       nil)))
 
 (defn- paired-binding-sites [loc]
@@ -938,6 +936,9 @@
                          (str "Name it `" plain "`."))}
           (parser/top-level-name form) (assoc :test (parser/top-level-name form)))))))
 
+(defn- clash-finding? [finding]
+  (str/includes? (:hint finding) "already bound"))
+
 (defn- bang-binding-findings [loc ns-info file]
   (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
                              (not (case-constant? loc)))
@@ -951,7 +952,9 @@
                                (keep #(bang-binding-finding loc file sites %) sites)))
                            forms)]
       (->> findings
-           (parser/distinct-by (juxt :row :col :kw))
+           (group-by (juxt :row :col :kw))
+           vals
+           (map (fn [same] (or (first (filter clash-finding? same)) (first same)))) ; mutate: skip first: one site's findings differ only in hint
            (sort-by (juxt :row :col))))))
 
 (defn- handle [min-calls loc ns-info file]

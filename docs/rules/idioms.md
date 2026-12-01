@@ -757,8 +757,8 @@ already shows the dereference.
 Reports names in `let`, `letfn`, `loop`, `binding`, `when-let`, `if-let`, `when-some`, `if-some`, `when-first`, `doseq`,
 `for`, `dotimes`, Reagent's `with-let`, `fn`, `defn`, `defn-`, `def` and `defonce`. This includes the optional name of a
 `fn`, the name of a `defn` or `defn-`, and bindings in `#(...)` bodies. Parameters in every arity and nested
-destructuring count, including `:keys`, `:as`, vectors and `:or` keys. Each binding is reported once; a repeated `:or`
-key adds no finding.
+destructuring count, including `:keys`, `:as` and vectors. Each binding is reported once; an `:or` key binds nothing, so
+it adds no finding.
 
 The hint says, for example, "Name it `open`." If `open` is already bound in the same binding form or a visible enclosing
 one, it asks for another name. A simple `atom` or `use-ref` initializer adds a suggestion such as `open-ref`. Scope
