@@ -8,6 +8,9 @@ that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
 Run this group alone with `--only idioms`. Its settings live under `:idioms` in `.cljs-patrol/config.edn`; see
 [Idioms options](#idioms-options).
 
+Rules apply to Clojure and ClojureScript. Reading `.clj` requires
+[`--experimental-clj`](../rules.md#experimental-reading-clj-files).
+
 ## Rules
 
 ### Nested call chain
@@ -102,6 +105,16 @@ above `(request-to "/qa")` rather than three, unless it is the collection of a `
 `(->> [3 1 2] (map inc) sort vec)`; the list a reader conditional holds; and anything quoted, discarded or inside
 `(comment …)`.
 
+```clojure clj
+;; flagged
+(defn normalized-name [^String name]
+  (.toLowerCase (.trim (.substring name 1)) java.util.Locale/ROOT))
+
+;; fix
+(defn normalized-name [^String name]
+  (-> name (.substring 1) .trim (.toLowerCase java.util.Locale/ROOT)))
+```
+
 </details>
 
 ### Cond else nil
@@ -169,6 +182,16 @@ Left alone, since the scan cannot vouch that it is core's `cond` or that it is c
 
 </details>
 
+```clojure clj
+;; flagged: cond already returns nil when nothing matches
+(defn discount [member?]
+  (cond member? 10 :else nil))
+
+;; fix
+(defn discount [member?]
+  (cond member? 10))
+```
+
 ### Negated test
 
 `negated-test` · cleanup — An `if` or `when` whose test is a `not`.
@@ -232,6 +255,18 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
   included), or defined by the namespace, and every case the [`cond-else-nil`](#cond-else-nil) rule leaves alone for
   `cond`
 - anything quoted, discarded or inside `(comment …)`
+
+```clojure clj
+;; flagged
+(defn require-file! [path]
+  (when (not (.exists (clojure.java.io/file path)))
+    (throw (ex-info "File missing" {:path path}))))
+
+;; fix
+(defn require-file! [path]
+  (when-not (.exists (clojure.java.io/file path))
+    (throw (ex-info "File missing" {:path path}))))
+```
 
 </details>
 
@@ -301,6 +336,16 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
   as a local, or defined by the namespace, and every case the [`cond-else-nil`](#cond-else-nil) rule leaves alone for
   `cond`
 - anything quoted, discarded or inside `(comment …)`
+
+```clojure clj
+;; flagged
+(defn file-names [files]
+  (into [] (map #(.getName ^java.io.File %) files)))
+
+;; fix
+(defn file-names [files]
+  (mapv #(.getName ^java.io.File %) files))
+```
 
 </details>
 
@@ -453,6 +498,16 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
   defined by the namespace, and every case the [`cond-else-nil`](#cond-else-nil) rule leaves alone for `cond`
 - anything quoted, discarded or inside `(comment …)`
 
+```clojure clj
+;; flagged
+(defn moved? [^java.io.File before ^java.io.File after]
+  (not (= (.getCanonicalPath before) (.getCanonicalPath after))))
+
+;; fix
+(defn moved? [^java.io.File before ^java.io.File after]
+  (not= (.getCanonicalPath before) (.getCanonicalPath after)))
+```
+
 </details>
 
 ### Unconditional cond threading
@@ -527,6 +582,19 @@ Left alone, since the scan cannot vouch that the clause always runs or that the 
   local, or defined by the namespace at the top level, and every case the [`cond-else-nil`](#cond-else-nil) rule leaves
   alone for `cond`
 - anything quoted, discarded or inside `(comment …)`
+
+```clojure clj
+;; flagged
+(defn file-info [^java.io.File file]
+  (cond-> {:name (.getName file)}
+    true (assoc :bytes (.length file))
+    (.isDirectory file) (assoc :directory? true)))
+
+;; fix
+(defn file-info [^java.io.File file]
+  (cond-> {:name (.getName file) :bytes (.length file)}
+    (.isDirectory file) (assoc :directory? true)))
+```
 
 </details>
 
@@ -612,6 +680,16 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
   form, bound as a local, or defined by the namespace, and every case the [`cond-else-nil`](#cond-else-nil) rule leaves
   alone for `cond`
 - anything quoted, discarded or inside `(comment …)`
+
+```clojure clj
+;; flagged
+(defn directories [files]
+  (vec (filter #(.isDirectory ^java.io.File %) files)))
+
+;; fix
+(defn directories [files]
+  (filterv #(.isDirectory ^java.io.File %) files))
+```
 
 </details>
 

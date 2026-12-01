@@ -1,11 +1,11 @@
 ---
 id: CP-0078
 title: "Clojure support: tag each rule with the platforms it applies to"
-status: Idea
+status: Done
 labels: ["core", "tests"]
 milestone: m-1
 created_date: "2026-11-27"
-updated_date: "2026-11-28"
+updated_date: "2026-12-01"
 references: []
 ---
 

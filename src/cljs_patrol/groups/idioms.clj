@@ -1292,7 +1292,7 @@
 
 (def ^:private plus-minus-one-suggestion
   (str "(+ x 1) or (- x 1) adds or subtracts a literal 1. Write (inc x) or (dec x), which name "
-       "the step, and, in ClojureScript, inc or dec for #(+ % 1)."))
+       "the step. The finding shows when an anonymous function can become bare inc or dec."))
 
 (def ^:private negated-equality-suggestion
   "(not (= a b)) negates an equality. Write (not= a b), which says it in one name.")

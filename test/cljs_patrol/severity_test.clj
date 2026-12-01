@@ -250,10 +250,10 @@
     (testing "info-only contains rules without a tier"
       (is (contains? (->> tiered :info-only (map :rule) set) :dynamic-sites)))
 
-    (testing "every entry has rule, group, tier, and suggestion"
+    (testing "every entry has rule, group, platforms, tier, and suggestion"
       (doseq [tier [:bugs :deprecations :cleanup :info-only]
               entry (get tiered tier)]
-        (is (every? entry [:rule :group :tier :suggestion])
+        (is (every? entry [:rule :group :platforms :tier :suggestion])
             (str "entry under " tier " missing keys"))))))
 
 (deftest format-rules-links-docs-test
@@ -275,6 +275,18 @@
     (is (re-find #"info-only" output))
     (is (re-find #":duplicate-subs" output))
     (is (re-find #":dynamic-sites" output))))
+
+(deftest format-rules-keeps-platforms-aligned-and-truncates-suggestions
+  (let [suggestion (str (apply str (repeat 80 "x")) "hidden")
+        tiered {:cleanup [{:rule :probe
+                           :group :sample
+                           :platforms #{:cljs :clj}
+                           :suggestion suggestion
+                           :docs "https://example.org/rule"}]}]
+    (is (= (str "\ncleanup:\n  :probe                    (sample)  [clj, cljs]  "
+                (apply str (repeat 80 "x")) "...\n      https://example.org/rule")
+           (severity/format-rules tiered))
+        "platform column preserves tier layout, suggestion limit and docs link")))
 
 (deftest count-by-fail-on-test
   (let [results [{:duplicate-subs [{:kw :app/a}]

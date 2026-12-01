@@ -8,6 +8,9 @@ that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
 Run this group alone with `--only tests`. Its settings live under `:tests` in `.cljs-patrol/config.edn`; see
 [Test paths](#test-paths).
 
+Rules apply to Clojure and ClojureScript, except `js-hint-in-test`, which is **ClojureScript-only**. Reading `.clj`
+requires [`--experimental-clj`](../rules.md#experimental-reading-clj-files).
+
 ## Rules
 
 ### `deftest` leading article
@@ -57,6 +60,16 @@ article: the hyphen is what tells them apart. The name is read through metadata 
 `(deftest ^:async the-panel-loads-lazily …)` counts. Point the tool at the test directory to use this group. On a
 codebase that predates the convention, `--baseline-write` snapshots what is there so only new names are reported.
 
+```clojure clj
+;; flagged
+(deftest the-file-name-is-preserved
+  (is (= "notes.txt" (.getName (clojure.java.io/file "notes.txt")))))
+
+;; fix
+(deftest file-name-is-preserved
+  (is (= "notes.txt" (.getName (clojure.java.io/file "notes.txt")))))
+```
+
 </details>
 
 ### Assertion message inline
@@ -101,6 +114,17 @@ message on the next line is not. Only a string written out is flagged; a message
 convention is about, and an assertion with no message says nothing either way.
 
 </details>
+
+```clojure clj
+;; flagged: assertion messages need their own line in JVM tests too
+(deftest empty-cart
+  (is (zero? (count [])) "cart starts empty"))
+
+;; fix
+(deftest empty-cart
+  (is (zero? (count []))
+      "cart starts empty"))
+```
 
 ### Conditional assertion
 
@@ -148,6 +172,18 @@ branches per element of a collection, not per assertion. Reported rather than bl
 defensible uses: a `when` narrowing a `doseq` to the combination under test reads as deliberate. Enforce it with
 `--fail-on` where a project wants it.
 
+```clojure clj
+;; flagged
+(deftest parses-boolean
+  (doseq [text ["true" "false"]]
+    (is (= (if (= text "true") true false) (Boolean/parseBoolean text)))))
+
+;; fix
+(deftest parses-boolean
+  (doseq [[text expected] [["true" true] ["false" false]]]
+    (is (= expected (Boolean/parseBoolean text)))))
+```
+
 </details>
 
 ### Var deref in test
@@ -163,6 +199,19 @@ defensible uses: a `when` narrowing a `doseq` to the combination under test read
 ;; the public fn that calls parse-count
 (deftest parses
   (is (= 1 (app.core/read-count "1"))))
+```
+
+The same holds in a Clojure test:
+
+```clojure clj
+;; flagged
+(deftest parses-size
+  (is (= 2 (@#'app.core/parse-size "2"))))
+
+;; fix
+;; the public fn that calls parse-size
+(deftest parses-size
+  (is (= 2 (app.core/read-size "2"))))
 ```
 
 <details>
@@ -188,8 +237,8 @@ reported too. That is deliberate: it is a var deref whichever it is, and the fix
 
 ### `^js` hint in test
 
-`js-hint-in-test` · cleanup · config [`:paths`](#test-paths) — A `^js` hint in test code on a value that no interop call
-reads.
+`js-hint-in-test` · cleanup · ClojureScript-only · config [`:paths`](#test-paths) — A `^js` hint in test code on a value
+that no interop call reads.
 
 ```clojure
 ;; flagged

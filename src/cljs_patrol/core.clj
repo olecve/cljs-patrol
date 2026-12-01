@@ -183,6 +183,7 @@
 (defn- analyze-group [group parsed-data]
   (->> parsed-data
        (group/analyze group)
+       (group/filter-platforms group)
        (severity/annotate-tiers group)))
 
 (defn- analyze-group-timed [recorder group parsed-data]
