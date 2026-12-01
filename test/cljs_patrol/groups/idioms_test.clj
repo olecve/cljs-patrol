@@ -3,6 +3,7 @@
    [cljs-patrol.baseline :as baseline]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.idioms :as idioms]
+   [cljs-patrol.parser :as parser]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]]
@@ -1863,3 +1864,135 @@
 (deftest bang-prefixed-trailing-bang-local
   (is (empty? (bang-bindings "(let [save-draft! persist] (save-draft! draft))"))
       "trailing bang on a local binding is left alone"))
+
+(deftest bang-prefixed-partial-reader-splice
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(let [#?@(:clj [!a] :cljs [!b]) 1 !c 2] nil)")))
+      "partial splice preserves following binding pairs"))
+
+(deftest bang-prefixed-spliced-map-lookup-values
+  (let [findings (bang-bindings "(fn [!key] (let [{#?@(:clj [a !key] :cljs [b !key])} {}] nil))")]
+    (is (= [['!key 1 6]] (mapv (juxt :kw :row :col) findings))
+        "parameter is reported once and map lookup values bind nothing")))
+
+(deftest bang-prefixed-metadata-binding-container
+  (is (= ['!x] (mapv :kw (bang-bindings "(let ^:marked [!x 1] !x)")))
+      "metadata on binding vector preserves its pairs"))
+
+(deftest bang-prefixed-metadata-keys-container
+  (is (= ['!x] (mapv :kw (bang-bindings "(let [{:keys ^:marked [!x]} {}] !x)")))
+      "metadata on keyed name vector preserves its names"))
+
+(deftest bang-prefixed-conditional-binding-container
+  (is (= ['!a '!b]
+         (mapv :kw (bang-bindings "(let #?(:clj [!a 1] :cljs [!b 2]) nil)")))
+      "conditional binding vector reports both written branches"))
+
+(deftest bang-prefixed-conditional-keyed-name-container
+  (doseq [entry [":keys" ":syms" ":strs"]]
+    (is (= ['!a '!b]
+           (mapv :kw (bang-bindings (str "(let [{" entry " #?(:clj [!a] :cljs [!b])} {}] nil)"))))
+        "conditional keyed name vector reports both written branches")))
+
+(deftest bang-prefixed-conditional-letfn-entry
+  (is (= ['!a '!x '!b '!y]
+         (mapv :kw (bang-bindings "(letfn [#?(:clj (!a [!x] !x) :cljs (!b [!y] !y))] nil)")))
+      "conditional letfn entry reports both names and their parameters"))
+
+(deftest bang-prefixed-conditional-function-name
+  (doseq [head ["fn" "defn" "defn-"]]
+    (is (= ['!foo '!bar '!x]
+           (mapv :kw (bang-bindings (str "(" head " #?(:clj !foo :cljs !bar) [!x] nil)"))))
+        "conditional function names preserve following parameters")))
+
+(deftest bang-prefixed-conditional-function-docstring
+  (is (= ['!x]
+         (mapv :kw (bang-bindings "(defn f #?(:clj \"Doc.\" :cljs \"Doc.\") [!x] nil)")))
+      "conditional docstring preserves following parameters once"))
+
+(deftest bang-prefixed-enclosing-metadata-key-clash
+  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+         (:hint (first (bang-bindings "(let [{:keys [^String open]} {}] (let [!open (atom open)] @!open))"))))
+      "enclosing metadata wrapped key prevents a conflicting suggestion"))
+
+(deftest bang-prefixed-conditional-function-attributes
+  (is (= ['!x]
+         (mapv :kw (bang-bindings "(defn f #?(:clj {:private true} :cljs {:export true}) [!x] nil)")))
+      "conditional attributes preserve following parameters once"))
+
+(deftest bang-prefixed-spliced-letfn-entries
+  (is (= ['!a '!x '!b '!y '!c '!z]
+         (mapv :kw (bang-bindings "(letfn [#?@(:clj [(!a [!x] !x)] :cljs [(!b [!y] !y)]) (!c [!z] !z)] nil)")))
+      "spliced declarations and following entry retain their names and parameters"))
+
+(deftest bang-prefixed-projection-preserves-positions
+  (let [findings (bang-bindings "(defn f\n  #?(:clj [!same] :cljs [!same])\n  nil)")]
+    (is (= [['!same 2 12] ['!same 2 26]] (mapv (juxt :kw :row :col) findings))
+        "same spelling at different written positions produces separate findings")
+    (is (= #{"(defn f #?(:clj [!same] :cljs [!same]) nil)"} (set (map :form findings)))
+        "finding retains original conditional source")))
+
+(deftest bang-prefixed-plain-bindings-skip-projection
+  (with-redefs [parser/clj-view (fn [_] (throw (ex-info "unexpected clj projection" {})))
+                parser/cljs-view (fn [_] (throw (ex-info "unexpected cljs projection" {})))]
+    (is (= ['!x] (mapv :kw (bang-bindings "(defn f [!x] #?(:clj 1 :cljs 2))")))
+        "conditional in function body does not project its bindings")))
+
+(deftest bang-prefixed-projected-enclosing-clash
+  (let [findings (bang-bindings "(let [open false] (fn #?(:clj [!open] :cljs [!other]) nil))")]
+    (is (= ["`open` is already bound; pick another name." "Name it `other`."] (mapv :hint findings))
+        "projected parameters retain enclosing scope")))
+
+(deftest metadata-keyed-locals-hide-core-idioms
+  (doseq [[rule local code]
+          [[:nested-call-chain "filter" "(set (filter g (map h xs)))"]
+           [:cond-else-nil "cond" "(cond ready :yes :else nil)"]
+           [:negated-test "not" "(if (not ready) :yes :no)"]
+           [:into-empty "into" "(into [] (map f xs))"]
+           [:plus-minus-one "inc" "(+ x 1)"]
+           [:negated-equality "not=" "(not (= x y))"]
+           [:unconditional-cond-threading "cond->" "(cond-> x true inc)"]
+           [:vec-of-map-filter "mapv" "(vec (map f xs))"]
+           [:bang-prefixed-binding "let" "(let [!x 1] !x)"]]]
+    (is (= 1 (count (get (parse [code]) rule)))
+        "unshadowed core call produces its finding")
+    (is (empty? (get (parse [(str "(fn [{:keys [^:outer ^String " local "]}] " code ")")]) rule))
+        "metadata wrapped keyed local prevents a core rewrite")))
+
+(deftest bang-prefixed-conditional-later-arity
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(fn ([!a] nil) #?(:clj ([!b x] nil) :cljs ([!c x] nil)))")))
+      "conditional after plain arity contributes parameters from both branches"))
+
+(deftest bang-prefixed-spliced-later-arities
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(fn ([!a] nil) #?@(:clj [([!b x] nil)] :cljs [([!c x] nil)]))")))
+      "spliced arities after plain arity contribute both branches"))
+
+(deftest bang-prefixed-conditional-def-name
+  (is (= ['!a '!b]
+         (mapv :kw (bang-bindings "(def #?(:clj !a :cljs !b) (atom false))")))
+      "conditional def name reports both written branches"))
+
+(deftest bang-prefixed-conditional-arity-parameters
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(fn ([#?(:clj !a :cljs !b)] nil) ([!c x] nil))")))
+      "conditional inside first arity parameters preserves later plain arity"))
+
+(deftest bang-prefixed-conditional-parameters-after-preamble
+  (doseq [preamble ["{:private true}" "\"Doc.\"" "\"Doc.\n\nMore.\""]]
+    (is (= ['!a '!b]
+           (mapv :kw (bang-bindings (str "(defn f " preamble " [#?(:clj !a :cljs !b)] nil)"))))
+        "plain attributes and docstrings allow conditional parameters after them")))
+
+(deftest bang-prefixed-plain-arities-skip-projection
+  (with-redefs [parser/clj-view (fn [_] (throw (ex-info "unexpected clj projection" {})))
+                parser/cljs-view (fn [_] (throw (ex-info "unexpected cljs projection" {})))]
+    (is (= ['!x '!y]
+           (mapv :kw (bang-bindings "(fn ([!x] #?(:clj 1 :cljs 2)) ([!y extra] nil))")))
+        "conditional in arity body does not project parameters")))
+
+(deftest bang-prefixed-metadata-arities
+  (is (= ['!x '!y]
+         (mapv :kw (bang-bindings "(fn ^:marked ([!x] nil) ^:marked ([!y extra] nil))")))
+      "metadata wrapped arities preserve their parameter containers"))

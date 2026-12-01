@@ -52,6 +52,13 @@
   (let [value (token-value node)]
     (and (keyword? value) (contains? #{"keys" "syms" "strs"} (name value)))))
 
+(defn- unwrap-meta-node
+  "Return the value a `:meta` node wraps, or node itself."
+  [node]
+  (if (= :meta (some-> node n/tag))
+    (recur (last (code-forms node)))
+    node))
+
 (defn binding-names
   "Return the names node binds when it sits on the binding side, at any depth.
 
@@ -60,7 +67,7 @@
   ([node] (binding-names node code-forms))
   ([node children]
    (letfn [(keyed-names [vector-node]
-             (keep #(let [value (token-value %)]
+             (keep #(let [value (token-value (unwrap-meta-node %))]
                       (when (or (symbol? value) (keyword? value)) (name value)))
                    (children vector-node)))
            (names [node]
@@ -108,13 +115,6 @@
     (if (= :meta (some-> current z/tag))
       (recur (some-> current z/down z/rightmost))
       current)))
-
-(defn- unwrap-meta-node
-  "Return the value a `:meta` node wraps, or node itself."
-  [node]
-  (if (= :meta (some-> node n/tag))
-    (recur (last (code-forms node)))
-    node))
 
 (defn- arity-list-node? [node]
   (and (= :list (n/tag node))

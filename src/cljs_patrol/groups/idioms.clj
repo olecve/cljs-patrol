@@ -812,23 +812,11 @@
                        :test (parser/top-level-name loc)))))))))
 
 (defn- binding-children [loc]
-  (parser/written-child-locs loc))
+  (parser/written-child-locs (heads/unwrap-meta loc)))
 
 (defn- binding-site-name [loc]
   (let [value (some-> loc heads/unwrap-meta z/node heads/token-value)]
     (when (or (symbol? value) (keyword? value)) (name value))))
-
-(defn- binding-alternatives
-  "Expand all written reader branches, retaining their source locations."
-  [loc]
-  (let [loc (heads/unwrap-meta loc)]
-    (if-let [kind (some-> loc parser/reader-conditional-kind)]
-      (mapcat (fn [[_ branch]]
-                (if (= "?@" kind)
-                  (mapcat binding-alternatives (binding-children branch))
-                  (binding-alternatives branch)))
-              (parser/reader-conditional-branches loc))
-      (when loc [loc]))))
 
 (defn- binding-sites
   "Return binding tokens, keeping a destructured name once even when `:or` repeats it."
@@ -837,7 +825,6 @@
     (case (some-> loc z/tag)
       :token (when (symbol? (heads/token-value (z/node loc))) [loc])
       :vector (mapcat binding-sites (binding-children loc))
-      :reader-macro (mapcat (comp binding-sites second) (parser/reader-conditional-branches loc))
       :namespaced-map (-> loc binding-children last binding-sites)
       :map (->> (partition-all 2 (binding-children loc))
                 (mapcat (fn [[k v]]
@@ -846,45 +833,34 @@
                               (= :as key) (binding-sites v)
                               (= :or key) (mapcat binding-sites (take-nth 2 (binding-children v)))
                               (and (keyword? key) (contains? #{"keys" "syms" "strs"} (name key)))
-                              (->> v binding-children (mapcat binding-alternatives) (filter binding-site-name))
+                              (->> v binding-children (map heads/unwrap-meta) (filter binding-site-name))
                               :else (binding-sites k)))))
                 (reduce (fn [sites site] (assoc sites (binding-site-name site) site)) {})
                 vals)
       nil)))
 
 (defn- paired-binding-sites [loc]
-  (loop [forms (seq (binding-children loc))
-         sites []]
-    (if-let [binding (first forms)]
-      (if (= "?@" (parser/reader-conditional-kind binding))
-        (recur (next forms)
-               (->> binding parser/reader-conditional-branches
-                    (mapcat (comp paired-binding-sites second))
-                    (into sites)))
-        (let [init (second forms)]
-          (recur (nnext forms)
-                 (into sites (if (= :let (heads/token-value (z/node binding)))
-                               (paired-binding-sites init)
-                               (map #(vector % init) (binding-sites binding)))))))
-      sites)))
+  (->> loc
+       binding-children
+       (partition-all 2)
+       (mapcat (fn [[binding init]]
+                 (if (= :let (heads/token-value (z/node binding)))
+                   (paired-binding-sites init)
+                   (map #(vector % init) (binding-sites binding)))))))
 
 (defn- binding-parameter-vectors
-  "Return written parameter vectors, stopping before any body vectors."
+  "Return parameter vectors, stopping before any body vectors."
   [forms]
-  (letfn [(arity-params [loc]
-            (when (= :list (some-> loc z/tag))
-              (->> loc binding-children first binding-alternatives
-                   (filter #(= :vector (z/tag %))))))]
-    (when-let [opening (first forms)]
-      (let [alternatives (binding-alternatives opening)
-            vectors (filter #(= :vector (z/tag %)) alternatives)
-            arities (mapcat arity-params alternatives)]
-        (cond
-          (seq vectors) vectors
-          (seq arities) (concat arities (mapcat #(mapcat arity-params (binding-alternatives %)) (rest forms)))
-          (or (contains? #{:map :multi-line} (z/tag opening))
-              (string? (heads/token-value (z/node opening))))
-          (recur (rest forms)))))))
+  (when-let [opening (some-> forms first heads/unwrap-meta)]
+    (case (z/tag opening)
+      :vector [opening]
+      :list (keep #(when (= :list (z/tag (heads/unwrap-meta %)))
+                     (let [params (some-> % binding-children first heads/unwrap-meta)]
+                       (when (= :vector (some-> params z/tag)) params)))
+                  forms)
+      (when (or (contains? #{:map :multi-line} (z/tag opening))
+                (string? (heads/token-value (z/node opening))))
+        (recur (rest forms))))))
 
 (def ^:private binding-form-heads
   (->> ["let" "loop" "binding" "when-let" "if-let" "when-some" "if-some" "when-first"
@@ -892,25 +868,53 @@
        (map #(symbol "cljs.core" %))
        (into #{'reagent.core/with-let})))
 
-(defn- form-binding-sites [loc ns-info]
-  (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
-                             (not (case-constant? loc)))
-                    (heads/resolve-head loc ns-info binding-form-heads))]
-    (let [[_ & args] (binding-children loc)
-          params (fn [forms] (for [vector (binding-parameter-vectors forms)
-                                   site (binding-sites vector)]
-                               [site nil]))
-          name-site (when (symbol? (some-> args first heads/unwrap-meta z/node heads/token-value))
-                      (first args))]
+(defn- conditional-binding-form?
+  "True when a reader conditional occurs in the form's binding containers or function preamble."
+  [loc head]
+  (letfn [(conditional? [loc]
+            (when loc
+              (some parser/reader-conditional-kind
+                    (tree-seq #(not= :uneval (z/tag %)) parser/written-child-locs loc))))
+          (function? [forms]
+            (when-let [opening (some-> forms first heads/unwrap-meta)]
+              (case (z/tag opening)
+                :vector (conditional? opening)
+                :list (some #(if (= :list (z/tag (heads/unwrap-meta %)))
+                               (conditional? (first (binding-children %)))
+                               (conditional? %))
+                            forms)
+                (or (conditional? opening)
+                    (when (or (= :map (z/tag opening))
+                              (= :multi-line (z/tag opening))
+                              (let [value (heads/token-value (z/node opening))]
+                                (or (symbol? value) (string? value))))
+                      (recur (rest forms)))))))]
+    (let [args (rest (binding-children loc))]
       (case (name head)
-        ("def" "defonce") (when (seq args) [[(first args) (last args)]])
-        ("fn" "defn" "defn-") (concat (when name-site [[name-site nil]])
-                                      (params (if name-site (rest args) args)))
-        "letfn" (->> args first binding-children
-                     (mapcat (fn [f]
-                               (let [[fn-name & arguments] (binding-children f)]
-                                 (cons [fn-name nil] (params arguments))))))
-        (paired-binding-sites (first args))))))
+        ("fn" "defn" "defn-") (function? args)
+        "letfn" (let [container (some-> args first heads/unwrap-meta)]
+                  (or (parser/reader-conditional-kind container)
+                      (some #(or (parser/reader-conditional-kind (heads/unwrap-meta %))
+                                 (function? (binding-children %)))
+                            (binding-children container))))
+        (some-> args first conditional?)))))
+
+(defn- form-binding-sites [loc head]
+  (let [[_ & args] (binding-children loc)
+        params (fn [forms] (for [vector (binding-parameter-vectors forms)
+                                 site (binding-sites vector)]
+                             [site nil]))
+        name-site (when (symbol? (some-> args first heads/unwrap-meta z/node heads/token-value))
+                    (first args))]
+    (case (name head)
+      ("def" "defonce") (when (seq args) [[(first args) (last args)]])
+      ("fn" "defn" "defn-") (concat (when name-site [[name-site nil]])
+                                    (params (if name-site (rest args) args)))
+      "letfn" (->> args first binding-children
+                   (mapcat (fn [f]
+                             (let [[fn-name & arguments] (binding-children f)]
+                               (cons [fn-name nil] (params arguments))))))
+      (paired-binding-sites (first args)))))
 
 (defn- bang-binding-finding [form file sites [site init]]
   (let [site (heads/unwrap-meta site)
@@ -935,8 +939,20 @@
           (parser/top-level-name form) (assoc :test (parser/top-level-name form)))))))
 
 (defn- bang-binding-findings [loc ns-info file]
-  (let [sites (vec (form-binding-sites loc ns-info))]
-    (keep #(bang-binding-finding loc file sites %) sites)))
+  (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
+                             (not (case-constant? loc)))
+                    (heads/resolve-head loc ns-info binding-form-heads))]
+    (let [forms (if (conditional-binding-form? loc head)
+                  (map #(z/replace loc (z/node (% (z/of-node (z/node loc)))))
+                       [parser/clj-view parser/cljs-view])
+                  [loc])
+          findings (mapcat (fn [form]
+                             (let [sites (vec (form-binding-sites form head))]
+                               (keep #(bang-binding-finding loc file sites %) sites)))
+                           forms)]
+      (->> findings
+           (parser/distinct-by (juxt :row :col :kw))
+           (sort-by (juxt :row :col))))))
 
 (defn- handle [min-calls loc ns-info file]
   (when-not (unevaluated? loc)

@@ -147,3 +147,24 @@
 (deftest defmethod-parameters-skip-discarded-dispatch
   (is (heads/locally-bound? (token-at "(defmethod render #_:old [:a :b] [x] [:span x])" "x") "x")
       "dispatch vector after discarded form is no parameter list"))
+
+(deftest keyed-binding-metadata-shadows-vars
+  (doseq [entry [":keys" ":syms" ":strs" ":app/keys"]
+          binding ["^String when" "^:outer ^:inner when" "^:marked app/when"]]
+    (is (heads/locally-bound? (token-at (str "(let [{" entry " [" binding "]} m] (when ready))") "ready") "when")
+        "metadata wrapped keyed name binds its unqualified local name"))
+  (is (= 'when (resolve-in {} "(let [{:keys [^String when]} m] (when ready))" [z/down z/right z/right]))
+      "metadata wrapped local hides core head")
+  (is (nil? (resolve-among #{'cljs.core/when} "(let [{:keys [^String when]} m] (when ready))" [z/down z/right z/right]))
+      "candidate resolution honors metadata wrapped local")
+  (is (= #{"value"} (heads/binding-names (z/node (z/of-string "{:keys [^:outer ^:inner value]}")) heads/code-forms))
+      "custom child reader preserves keyed name metadata handling"))
+
+(deftest keyed-binding-entries-retain-map-pairing
+  (is (= #{"a" "b" "c"}
+         (heads/binding-names (z/node (z/of-string "{:keys [^String a] :syms [^String b] :strs [^String c]}"))))
+      "each keyed entry contributes names from its own value"))
+
+(deftest explicit-map-lookup-vector-binds-no-names
+  (is (= #{"local"} (heads/binding-names (z/node (z/of-string "{local [lookup]}"))))
+      "lookup vector is data beside explicit binding name"))
