@@ -8,8 +8,8 @@ that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
 Run this group alone with `--only tests`. Its settings live under `:tests` in `.cljs-patrol/config.edn`; see
 [Test paths](#test-paths).
 
-Rules apply to Clojure and ClojureScript, except `js-hint-in-test` and `var-deref-in-test`, which are
-**ClojureScript-only**. Reading `.clj` requires [`--experimental-clj`](../rules.md#experimental-reading-clj-files).
+Rules apply to Clojure and ClojureScript, except `js-hint-in-test`, which is **ClojureScript-only**. Reading `.clj`
+requires [`--experimental-clj`](../rules.md#experimental-reading-clj-files).
 
 ## Rules
 
@@ -188,8 +188,7 @@ defensible uses: a `when` narrowing a `doseq` to the combination under test read
 
 ### Var deref in test
 
-`var-deref-in-test` · cleanup · ClojureScript-only · config [`:paths`](#test-paths) — A test reaching a var through its
-var quote.
+`var-deref-in-test` · cleanup · config [`:paths`](#test-paths) — A test reaching a var through its var quote.
 
 ```clojure
 ;; flagged
@@ -202,12 +201,17 @@ var quote.
   (is (= 1 (app.core/read-count "1"))))
 ```
 
-**Left alone:**
+The same holds in a Clojure test:
 
 ```clojure clj
-;; private var access is accepted in JVM tests
-(deftest parses-private-helper
-  (is (= 2 (@#'sample.core/parse-size "2"))))
+;; flagged
+(deftest parses-size
+  (is (= 2 (@#'app.core/parse-size "2"))))
+
+;; fix
+;; the public fn that calls parse-size
+(deftest parses-size
+  (is (= 2 (app.core/read-size "2"))))
 ```
 
 <details>

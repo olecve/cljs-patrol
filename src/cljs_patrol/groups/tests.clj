@@ -892,8 +892,7 @@
   (file-extensions [_] extensions)
   group/RulePlatforms
   (rule-platforms [_]
-    {:js-hint-in-test #{:cljs}
-     :var-deref-in-test #{:cljs}}))
+    {:js-hint-in-test #{:cljs}}))
 
 (defn make-group
   "Return a tests RuleGroup configured with the given map.

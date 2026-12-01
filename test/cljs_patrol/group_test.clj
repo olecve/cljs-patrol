@@ -34,13 +34,13 @@
       "language rule inherits both platforms"))
 
 (deftest test-rule-platform-overrides
-  (is (= {:js-hint-in-test #{:cljs}
-          :var-deref-in-test #{:cljs}}
+  (is (= {:js-hint-in-test #{:cljs}}
          (group/rule-platforms tests/group))
-      "only JVM-inapplicable test rules override default")
-  (doseq [rule [:js-hint-in-test :var-deref-in-test]]
-    (is (= #{:cljs} (group/platforms-for-rule tests/group rule))
-        (str rule " applies only to ClojureScript"))))
+      "only externs hint rule overrides default")
+  (is (= #{:cljs} (group/platforms-for-rule tests/group :js-hint-in-test))
+      "externs hint applies only to ClojureScript")
+  (is (= #{:clj :cljs} (group/platforms-for-rule tests/group :var-deref-in-test))
+      "var deref rule holds on both platforms"))
 
 (defn- platform-group [default overrides]
   (reify group/RuleGroup

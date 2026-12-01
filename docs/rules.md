@@ -121,9 +121,9 @@ The ten UI groups, `re-frame`, `spade`, `reagent`, `typography`, `colors`, `focu
 `react-testing-library-cljs` and `css-order`, apply only to ClojureScript.
 
 The five language groups, `docstrings`, `tests`, `layout`, `idioms` and `comments`, apply to both languages, except
-`js-hint-in-test` and `var-deref-in-test`, which apply only to ClojureScript. `^js` is an externs hint, and accessing a
-private var with `@#'private-fn` is an accepted JVM test idiom. These two rules keep their findings on `.cljs` and
-`.cljc`, and produce none on `.clj`. Rule ids, tiers and baseline identities are the same on every platform.
+`js-hint-in-test`, which applies only to ClojureScript: `^js` is an externs hint that only ClojureScript reads. It keeps
+its findings on `.cljs` and `.cljc`, and produces none on `.clj`. Rule ids, tiers and baseline identities are the same
+on every platform.
 
 ## Reading `.cljc` files
 
@@ -140,8 +140,8 @@ depend on `--experimental-clj`.
 The tool reads `.cljs` and `.cljc`. Five of its groups are not about ClojureScript at all: `docstrings` enforces the
 bbatsov style guide, `tests` enforces conventions on `clojure.test` code, `layout` reports what cljfmt's keypair split
 leaves behind, `idioms` reports code a core idiom says more plainly, and `comments` reports code left in comments. Their
-rules hold on `.clj` too, except the two ClojureScript-only test rules listed above. `--experimental-clj` lets these
-groups read `.clj` files:
+rules hold on `.clj` too, except the ClojureScript-only test rule listed above. `--experimental-clj` lets these groups
+read `.clj` files:
 
 ```bash
 clojure -M:run --experimental-clj --only docstrings,tests,layout,idioms,comments src test
