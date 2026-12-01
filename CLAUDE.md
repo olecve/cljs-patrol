@@ -220,9 +220,11 @@ a task.
 ## Adding a New Rule Group
 
 Each group is a record implementing the `RuleGroup` protocol in `group.clj`: `group-id`, `group-name`, `parse-handlers`,
-`analyze`, `summary-lines`, `failed?`, `suggestions`, `rule->tier`, `platforms` and `file-extensions`. Groups can
-implement `RulePlatforms` to override individual rules with `rule-platforms`; otherwise every rule inherits the group
-default. A group with config takes it through a `make-group` fn; see `layout.clj` for a small one.
+`analyze`, `summary-lines`, `failed?`, `suggestions`, `rule->tier`, `platforms` and `file-extensions`. A group is for
+ClojureScript (`#{:cljs}`), for Clojure (`#{:clj}`), or mixed (`#{:clj :cljs}`). Only a mixed group may implement
+`RulePlatforms` to narrow individual rules with `rule-platforms`; an override must be a smaller set than the group's,
+and `group/validate-platforms` rejects any other. Otherwise every rule inherits the group default. A group with config
+takes it through a `make-group` fn; see `layout.clj` for a small one.
 
 Register the group in `assemble-groups` in `core.clj`. Then, for every rule it adds:
 

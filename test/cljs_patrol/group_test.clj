@@ -69,6 +69,23 @@
                           (group/validate-platforms (platform-group supported {})))
         (str "rejects invalid group default " supported))))
 
+(deftest platform-validation-rejects-widening-override
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must narrow"
+                        (group/validate-platforms (platform-group #{:cljs} {:probe #{:clj}})))
+      "ClojureScript group cannot give a rule another platform")
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must narrow"
+                        (group/validate-platforms (platform-group #{:cljs} {:probe #{:clj :cljs}})))
+      "override cannot add a platform"))
+
+(deftest platform-validation-rejects-override-equal-to-group
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must narrow"
+                        (group/validate-platforms (platform-group #{:clj :cljs} {:probe #{:clj :cljs}})))
+      "override that repeats the group's platforms says nothing"))
+
+(deftest platform-validation-accepts-narrowing-override
+  (is (nil? (group/validate-platforms (platform-group #{:clj :cljs} {:probe #{:cljs}})))
+      "group for both platforms may narrow a rule"))
+
 (deftest platform-validation-rejects-invalid-override
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"non-empty set"
                         (group/validate-platforms (platform-group #{:clj :cljs} {:probe #{}})))

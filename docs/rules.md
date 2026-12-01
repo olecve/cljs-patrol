@@ -114,8 +114,9 @@ the one element it counts sits in such a schema.
 
 ## Rule platforms
 
-Each rule inherits its group's platforms unless it has an override. `--list-rules` shows the effective platforms of each
-rule. `clj` means Clojure and `cljs` means ClojureScript.
+A group is for ClojureScript, for Clojure, or mixed. Each rule inherits its group's platforms, and only a rule of a
+mixed group can narrow them to one platform. `--list-rules` shows the effective platforms of each rule. `clj` means
+Clojure and `cljs` means ClojureScript.
 
 The ten UI groups, `re-frame`, `spade`, `reagent`, `typography`, `colors`, `focus-ring`, `forbid-props`, `a11y`,
 `react-testing-library-cljs` and `css-order`, apply only to ClojureScript.

@@ -35,12 +35,17 @@ a side effect of a rule written for ClojureScript.
 Give each rule a set of platforms. A rule has its group's set unless the group overrides it for that rule. A finding is
 kept only on a file whose platform is in its rule's set.
 
+- **Three kinds of groups.** A group is for ClojureScript (`#{:cljs}`), for Clojure (`#{:clj}`), or mixed
+  (`#{:clj :cljs}`). Only a mixed group has overrides, and an override narrows a rule to one platform. An override that
+  widens a rule, or repeats its group's set, is an error. The ten UI groups are for ClojureScript, the five language
+  groups are mixed, and no group is for Clojure yet.
 - **Override now.** `js-hint-in-test` is `#{:cljs}`. Its id and its ClojureScript behavior do not change.
 - **Kept on both.** `var-deref-in-test` stays `#{:clj :cljs}`, because its reason holds in Clojure too. A project that
   accepts `@#'` in its tests can turn the rule off or keep the findings in its baseline.
 - **The gate.** A finding is kept for a `.cljs` file when its rule has `:cljs`, for a `.clj` file when it has `:clj`,
   and for a `.cljc` file when it has either. One shared step drops the other findings, not each rule.
-- **Validation.** Every rule with a tier has a platform set, and an override names a known rule.
+- **Validation.** Every rule with a tier has a platform set, and an override names a known rule and narrows its group's
+  set.
 - **Visible.** `--list-rules` and each rule page show the platforms of each rule.
 - **Wording.** A message or hint that names ClojureScript, in a rule that also holds for Clojure, uses neutral words.
 - **Unchanged.** Rule ids, tiers and baseline identities stay as they are. `--experimental-clj` stays until CP-0079.
@@ -61,6 +66,12 @@ kept only on a file whose platform is in its rule's set.
 - Bad, because the gate drops findings after the rule ran, so a ClojureScript-only rule still spends time on `.clj`
   files. The overridden rule is cheap, so this costs little now.
 
+### A platform set per rule, with no group default (rejected)
+
+- Good, because every rule states its platforms where it is defined.
+- Bad, because the ten UI groups would repeat `#{:cljs}` for each of their rules, and a new rule could forget it.
+- Bad, because a group's purpose, such as Reagent or Spade, already says its platform once.
+
 ### Infer the platforms from what a rule reads (rejected)
 
 Rejected because the code cannot tell the meaning of a rule from the forms it reads. A rule about ordinary maps can be
@@ -80,7 +91,8 @@ The rule pages of the five language groups say which rules hold on `.clj`, with 
 
 Before acceptance, confirm these results:
 
-- Every rule with a tier has a platform set, and a test fails when an override names an unknown rule.
+- Every rule with a tier has a platform set, and a test fails when an override names an unknown rule, widens its group's
+  set or repeats it.
 - `js-hint-in-test` reports on `.cljs` and `.cljc` files and not on `.clj` files.
 - The other 21 language rules report on `.clj` files, and each has at least one executable `.clj` example or a test.
 - A run on one or two open-source Clojure projects with `--experimental-clj` gives no finding that is false on JVM code,

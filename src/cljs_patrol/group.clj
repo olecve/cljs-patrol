@@ -2,6 +2,7 @@
   "Protocol defining the interface for cljs-patrol rule groups."
   (:require
    [clojure.java.io :as io]
+   [clojure.set :as set]
    [clojure.string :as str]))
 
 (defprotocol RuleGroup
@@ -33,11 +34,17 @@
 
 (defn validate-platforms [g]
   (let [rules (rule->tier g)]
-    (doseq [rule (keys (rule-platforms g))]
+    (doseq [[rule overridden] (rule-platforms g)]
       (when-not (contains? rules rule)
         (throw (ex-info "Platform override names an unknown rule."
                         {:group (group-id g)
-                         :rule rule}))))
+                         :rule rule})))
+      (when-not (and (set? overridden) (set/subset? overridden (platforms g)) (not= overridden (platforms g)))
+        (throw (ex-info "Platform override must narrow its group's platforms, so only a group for both platforms has one."
+                        {:group (group-id g)
+                         :rule rule
+                         :platforms overridden
+                         :group-platforms (platforms g)}))))
     (doseq [rule (keys rules)
             :let [supported (platforms-for-rule g rule)]]
       (when-not (and (set? supported) (seq supported) (every? #{:clj :cljs} supported))
