@@ -1735,8 +1735,89 @@
       "empty forms have no binding to report"))
 
 (deftest bang-prefixed-fn-literal
-  (is (empty? (bang-bindings "#(let [!open false] !open)"))
-      "fn literal head is a call rather than a binding form"))
+  (is (= ['!open] (mapv :kw (bang-bindings "#(let [!open false] !open)")))
+      "binding form directly inside fn literal reports its binding"))
+
+(deftest bang-prefixed-reader-conditional-keys
+  (doseq [entry [":keys" ":syms" ":strs"]]
+    (is (empty? (:bang-prefixed-binding
+                 (parse idioms/group ns-info "views.cljc"
+                        [(str "(let [{" entry " [#?(:clj a :cljs b)]} {}] nil)")])))
+        "plain names in both written branches are readable")
+    (is (= #{'!a '!b}
+           (->> (parse idioms/group ns-info "views.cljc"
+                       [(str "(let [{" entry " [#?(:clj !a :cljs !b)]} {}] nil)")])
+                :bang-prefixed-binding
+                (map :kw)
+                set))
+        "both written branches contribute destructured names")))
+
+(deftest bang-prefixed-unexpected-binding-shapes
+  (doseq [code ["(let [{:keys [nil 1 \"text\" [] #tag value]} {}] nil)"
+                "(let [{:as} {}] nil)"
+                "(let [{:or nil} {}] nil)"
+                "(let [#tag !value nil] nil)"
+                "(let [nil nil] nil)"
+                "(fn nil [!body])"
+                "(fn :unexpected [!body])"]]
+    (is (empty? (bang-bindings code))
+        "unreadable binding shapes are skipped")))
+
+(deftest bang-prefixed-fn-name
+  (is (= ['!go] (mapv :kw (bang-bindings "(fn !go [] !go)")))
+      "optional fn name is reported once"))
+
+(deftest bang-prefixed-defn-name
+  (is (= ['!go] (mapv :kw (bang-bindings "(defn !go [] true)")))
+      "defn name is reported"))
+
+(deftest bang-prefixed-defn-private-name
+  (is (= ['!go] (mapv :kw (bang-bindings "(defn- !go [] true)")))
+      "defn private name is reported"))
+
+(deftest bang-prefixed-function-preamble
+  (doseq [code ["(defn open \"Open.\" [!value] !value)"
+                "(defn open \"Open.\n\n  More.\" [!value] !value)"
+                "(defn open {:private true} [!value] !value)"
+                "(defn open \"Open.\" {:private true} ([!value] !value))"]]
+    (is (= ['!value] (mapv :kw (bang-bindings code)))
+        "docstrings and attribute maps before parameters bind nothing")))
+
+(deftest bang-prefixed-reader-conditional-parameter-vectors
+  (is (= ['!x '!y]
+         (mapv :kw (bang-bindings "(fn #?(:clj [!x] :cljs [!y]) nil)")))
+      "conditional parameter vectors contribute both written branches")
+  (is (empty? (bang-bindings "(fn #?(:clj [] :cljs []) [!body])"))
+      "body vector after conditional parameters binds nothing"))
+
+(deftest bang-prefixed-reader-conditional-arities
+  (is (= ['!x '!y '!z]
+         (mapv :kw (bang-bindings "(fn #?(:clj ([!x] nil) :cljs ([!y] nil)) ([!z extra] nil))")))
+      "conditional whole arities and following arities contribute parameters")
+  (is (empty? (bang-bindings "(fn #?(:clj ([] [!body]) :cljs ([] [!other])))"))
+      "body vectors inside conditional arities bind nothing"))
+
+(deftest bang-prefixed-namespaced-map-destructuring
+  (is (= ['!x] (mapv :kw (bang-bindings "(let [#:app{:keys [!x]} {:app/!x 1}] !x)")))
+      "namespaced map wrapper preserves destructured bindings"))
+
+(deftest bang-prefixed-spliced-binding-pairs
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(let [#?@(:clj [!a 1] :cljs [!b 2]) !c 3] nil)")))
+      "splice branches and following bindings retain their pairing"))
+
+(deftest bang-prefixed-spliced-initializer-uses
+  (is (empty? (bang-bindings "(let [#?@(:clj [a !source] :cljs [b !other])] nil)"))
+      "initializer uses inside splice branches bind nothing"))
+
+(deftest bang-prefixed-case-constant
+  (is (empty? (bang-bindings "(case (quote (let [!a 1])) ((let [!a 1])) true false)"))
+      "binding forms inside case constants are data"))
+
+(deftest bang-prefixed-metadata-keys-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(let [{:keys [^String open !open]} {}] [open !open])"))))
+      "metadata wrapped key name prevents a conflicting suggestion"))
 
 (deftest bang-prefixed-metadata-in-keys
   (is (= ['!open] (mapv :kw (bang-bindings "(fn [{:keys [^String !open]}] !open)")))

@@ -706,6 +706,10 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 (defn current [!value]
   @!value)
 
+;; a binding inside an anonymous function literal
+#(let [!open false]
+   !open)
+
 ;; fix
 (let [open (atom false)]
   @open)
@@ -751,7 +755,8 @@ A trailing `!` names a function with side effects, such as `reset!`. A reference
 already shows the dereference.
 
 Reports names in `let`, `letfn`, `loop`, `binding`, `when-let`, `if-let`, `when-some`, `if-some`, `when-first`, `doseq`,
-`for`, `dotimes`, Reagent's `with-let`, `fn`, `defn`, `defn-`, `def` and `defonce`. Parameters in every arity and nested
+`for`, `dotimes`, Reagent's `with-let`, `fn`, `defn`, `defn-`, `def` and `defonce`. This includes the optional name of a
+`fn`, the name of a `defn` or `defn-`, and bindings in `#(...)` bodies. Parameters in every arity and nested
 destructuring count, including `:keys`, `:as`, vectors and `:or` keys. Each binding is reported once; a repeated `:or`
 key adds no finding.
 
