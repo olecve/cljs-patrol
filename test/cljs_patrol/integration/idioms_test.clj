@@ -41,3 +41,16 @@
 (deftest vec-of-map-filter-fixture-test
   (is (= ["vec-of-map-filter-plain"] (map :test (found :vec-of-map-filter)))
       "a filterv the ns form excludes, or a mapv the namespace defines in another file, is no call to ask for"))
+
+(deftest bang-prefixed-binding-cljs-file
+  (let [findings (found :bang-prefixed-binding)]
+    (is (= ['!server '!client '!value] (mapv :kw findings))
+        "cljs and both written cljc branches are read by default")
+    (is (every? #(= :cleanup (:tier %)) findings)
+        "binding names carry the cleanup tier")))
+
+(deftest bang-prefixed-binding-clj-file
+  (let [findings (-> (core/run (disk/typed-path fixture-dir) [(idioms/make-group nil true)])
+                     :group-results first :bang-prefixed-binding)]
+    (is (= #{'!value '!server '!client '!ready} (set (map :kw findings)))
+        "experimental clj mode includes clj bindings alongside cljs and cljc")))

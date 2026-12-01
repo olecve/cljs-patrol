@@ -1471,6 +1471,314 @@
     (is (empty? (:vec-of-map-filter found))
         "thread of filterv leaves nothing to flag")))
 
+(defn- bang-bindings [code]
+  (:bang-prefixed-binding (parse [code])))
+
+(deftest bang-prefixed-let-binding
+  (is (= 1 (count (bang-bindings "(let [!open (atom false)] @!open)")))
+      "let binding reports only binding sites"))
+
+(deftest bang-prefixed-letfn-name
+  (is (= 1 (count (bang-bindings "(letfn [(!open [] true)] (!open))")))
+      "letfn name reports only binding sites"))
+
+(deftest bang-prefixed-letfn-parameter
+  (is (= 1 (count (bang-bindings "(letfn [(open [!value] !value)] (open true))")))
+      "letfn parameter reports only binding sites"))
+
+(deftest bang-prefixed-letfn-multi-arity
+  (is (= 2 (count (bang-bindings "(letfn [(open ([!x] !x) ([!x y] y))] (open 1))")))
+      "letfn multi arity reports only binding sites"))
+
+(deftest bang-prefixed-loop-binding
+  (is (= 1 (count (bang-bindings "(loop [!open false] !open)")))
+      "loop binding reports only binding sites"))
+
+(deftest bang-prefixed-dynamic-binding
+  (is (= 1 (count (bang-bindings "(binding [!open true] !open)")))
+      "dynamic binding reports only binding sites"))
+
+(deftest bang-prefixed-when-let-binding
+  (is (= 1 (count (bang-bindings "(when-let [!open (find m :open)] !open)")))
+      "when let binding reports only binding sites"))
+
+(deftest bang-prefixed-if-let-binding
+  (is (= 1 (count (bang-bindings "(if-let [!open (find m :open)] !open nil)")))
+      "if let binding reports only binding sites"))
+
+(deftest bang-prefixed-when-some-binding
+  (is (= 1 (count (bang-bindings "(when-some [!open (:open m)] !open)")))
+      "when some binding reports only binding sites"))
+
+(deftest bang-prefixed-if-some-binding
+  (is (= 1 (count (bang-bindings "(if-some [!open (:open m)] !open nil)")))
+      "if some binding reports only binding sites"))
+
+(deftest bang-prefixed-when-first-binding
+  (is (= 1 (count (bang-bindings "(when-first [!open xs] !open)")))
+      "when first binding reports only binding sites"))
+
+(deftest bang-prefixed-doseq-binding
+  (is (= 1 (count (bang-bindings "(doseq [!open xs] (println !open))")))
+      "doseq binding reports only binding sites"))
+
+(deftest bang-prefixed-for-binding
+  (is (= 1 (count (bang-bindings "(for [!open xs] !open)")))
+      "for binding reports only binding sites"))
+
+(deftest bang-prefixed-for-let-modifier
+  (is (= 1 (count (bang-bindings "(for [x xs :let [!open x] :when !open] !open)")))
+      "for let modifier reports only binding sites"))
+
+(deftest bang-prefixed-for-test-modifiers
+  (is (= 0 (count (bang-bindings "(for [x xs :when !open :while !ready] x)")))
+      "for test modifiers reports only binding sites"))
+
+(deftest bang-prefixed-dotimes-binding
+  (is (= 1 (count (bang-bindings "(dotimes [!open 3] (println !open))")))
+      "dotimes binding reports only binding sites"))
+
+(deftest bang-prefixed-reagent-with-let
+  (is (= 1 (count (bang-bindings "(reagent.core/with-let [!open (atom false)] @!open)")))
+      "reagent with let reports only binding sites"))
+
+(deftest bang-prefixed-aliased-reagent-with-let
+  (is (= 1 (count (:bang-prefixed-binding (parse idioms/group (assoc-in ns-info [:aliases "r"] "reagent.core") ["(r/with-let [!open (r/atom false)] @!open)"]))))
+      "aliased reagent with let reports only binding sites"))
+
+(deftest bang-prefixed-fn-parameter
+  (is (= 1 (count (bang-bindings "(fn [!open] !open)")))
+      "fn parameter reports only binding sites"))
+
+(deftest bang-prefixed-fn-multi-arity
+  (is (= 2 (count (bang-bindings "(fn ([!open] !open) ([!open value] value))")))
+      "fn multi arity reports only binding sites"))
+
+(deftest bang-prefixed-defn-parameter
+  (is (= 1 (count (bang-bindings "(defn open [!value] !value)")))
+      "defn parameter reports only binding sites"))
+
+(deftest bang-prefixed-defn-private-parameter
+  (is (= 1 (count (bang-bindings "(defn- open [!value] !value)")))
+      "defn private parameter reports only binding sites"))
+
+(deftest bang-prefixed-defn-multi-arity
+  (is (= 2 (count (bang-bindings "(defn open ([!x] !x) ([!x y] y))")))
+      "defn multi arity reports only binding sites"))
+
+(deftest bang-prefixed-keys-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:keys [!open]} m] !open)")))
+      "keys destructuring reports only binding sites"))
+
+(deftest bang-prefixed-as-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:as !open} m] !open)")))
+      "as destructuring reports only binding sites"))
+
+(deftest bang-prefixed-vector-destructuring
+  (is (= 3 (count (bang-bindings "(let [[!open & !rest :as !all] xs] !open)")))
+      "vector destructuring reports only binding sites"))
+
+(deftest bang-prefixed-or-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:keys [!open] :or {!open false}} m] !open)")))
+      "or destructuring reports only binding sites"))
+
+(deftest bang-prefixed-or-only-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:or {!open false}} m] nil)")))
+      "or only destructuring reports only binding sites"))
+
+(deftest bang-prefixed-explicit-destructuring
+  (is (= 1 (count (bang-bindings "(let [{!open :open} m] !open)")))
+      "explicit destructuring reports only binding sites"))
+
+(deftest bang-prefixed-nested-destructuring
+  (is (= 3 (count (bang-bindings "(fn [{:keys [items] :as !all} [!first {:keys [!last]}]] !all)")))
+      "nested destructuring reports only binding sites"))
+
+(deftest bang-prefixed-namespaced-keys-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:app/keys [!open]} m] !open)")))
+      "namespaced keys destructuring reports only binding sites"))
+
+(deftest bang-prefixed-keyword-keys-destructuring
+  (is (= 2 (count (bang-bindings "(let [{:keys [:!open :!ready]} m] !open)")))
+      "keyword keys destructuring reports only binding sites"))
+
+(deftest bang-prefixed-def-name
+  (is (= 1 (count (bang-bindings "(def !open (atom false))")))
+      "def name reports only binding sites"))
+
+(deftest bang-prefixed-defonce-name
+  (is (= 1 (count (bang-bindings "(defonce !open (atom false))")))
+      "defonce name reports only binding sites"))
+
+(deftest bang-prefixed-metadata-binding
+  (is (= 1 (count (bang-bindings "(let [^String !open value] !open)")))
+      "metadata binding reports only binding sites"))
+
+(deftest bang-prefixed-metadata-def-name
+  (is (= 1 (count (bang-bindings "(def ^:private !open (atom false))")))
+      "metadata def name reports only binding sites"))
+
+(deftest bang-prefixed-discarded-binding-entry
+  (is (= 1 (count (bang-bindings "(let [#_!ignored !open #_false true] !open)")))
+      "discarded binding entry reports only binding sites"))
+
+(deftest bang-prefixed-ending-bang
+  (is (= 0 (count (bang-bindings "(defn save-draft! [draft] draft)")))
+      "ending bang reports only binding sites"))
+
+(deftest bang-prefixed-bang-alone
+  (is (= 0 (count (bang-bindings "(let [! true] !)")))
+      "bang alone reports only binding sites"))
+
+(deftest bang-prefixed-internal-bang
+  (is (= 0 (count (bang-bindings "(let [not!= true] not!=)")))
+      "internal bang reports only binding sites"))
+
+(deftest bang-prefixed-keyword
+  (is (= 0 (count (bang-bindings "(let [open :!open] open)")))
+      "keyword reports only binding sites"))
+
+(deftest bang-prefixed-uses
+  (is (= 0 (count (bang-bindings "(do !open (!save value) @!value)")))
+      "uses reports only binding sites"))
+
+(deftest bang-prefixed-quoted
+  (is (= 0 (count (bang-bindings "'(let [!open false] !open)")))
+      "quoted reports only binding sites"))
+
+(deftest bang-prefixed-quote-form
+  (is (= 0 (count (bang-bindings "(quote (let [!open false] !open))")))
+      "quote form reports only binding sites"))
+
+(deftest bang-prefixed-syntax-quoted
+  (is (= 0 (count (bang-bindings "`(let [!open false] ~!open)")))
+      "syntax quoted reports only binding sites"))
+
+(deftest bang-prefixed-comment-form
+  (is (= 0 (count (bang-bindings "(comment (let [!open false] !open))")))
+      "comment form reports only binding sites"))
+
+(deftest bang-prefixed-discarded-form
+  (is (= 0 (count (bang-bindings "#_(let [!open false] !open) nil")))
+      "discarded form reports only binding sites"))
+
+(deftest bang-prefixed-foreign-with-let
+  (is (= 0 (count (bang-bindings "(lib/with-let [!open false] !open)")))
+      "foreign with let reports only binding sites"))
+
+(deftest bang-prefixed-foreign-let
+  (is (= 0 (count (bang-bindings "(lib/let [!open false] !open)")))
+      "foreign let reports only binding sites"))
+
+(deftest bang-prefixed-body-vector
+  (is (= 0 (count (bang-bindings "(fn [] [!open])")))
+      "body vector reports only binding sites"))
+
+(deftest bang-prefixed-initializer-keyword
+  (is (= 0 (count (bang-bindings "(let [open {:!open true}] open)")))
+      "initializer keyword reports only binding sites"))
+
+(deftest bang-prefixed-destructuring-lookup
+  (is (= 0 (count (bang-bindings "(let [{open !lookup} m] open)")))
+      "destructuring lookup reports only binding sites"))
+
+(deftest bang-prefixed-or-default-use
+  (is (= 0 (count (bang-bindings "(let [{:keys [open] :or {open !default}} m] open)")))
+      "or default use reports only binding sites"))
+
+(deftest bang-prefixed-plain-hint
+  (is (= "Name it `open`." (:hint (first (bang-bindings "(let [!open false] !open)"))))
+      "unbound plain name is the suggested name"))
+
+(deftest bang-prefixed-same-form-clash
+  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+         (:hint (first (bang-bindings "(let [open false !open (atom false)] !open)"))))
+      "atom initializer suggests a ref name on a clash"))
+
+(deftest bang-prefixed-use-ref-clash
+  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+         (:hint (first (bang-bindings "(fn [open] (let [!open (hooks/use-ref nil)] !open))"))))
+      "use-ref initializer suggests a ref name on an enclosing clash"))
+
+(deftest bang-prefixed-generic-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(fn [open !open] !open)"))))
+      "parameter clash asks for another name"))
+
+(deftest bang-prefixed-enclosing-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(let [open false] (let [!open true] !open))"))))
+      "enclosing binding prevents suggesting its name"))
+
+(deftest bang-prefixed-finding-location
+  (is (= {:type :bang-prefixed-binding
+          :kw '!open
+          :form "(let [!open false] !open)"
+          :file "views.cljs"
+          :row 2
+          :col 9
+          :hint "Name it `open`."
+          :test "widget"}
+         (first (bang-bindings "(defn widget []\n  (let [!open false] !open))")))
+      "finding points at the name and carries its enclosing definition"))
+
+(deftest bang-prefixed-no-test-name
+  (is (not (contains? (first (bang-bindings "(let [!open false] !open)")) :test))
+      "top-level expression has no test name"))
+
+(deftest bang-prefixed-multiple-binding-sites
+  (is (= ['!open '!ready] (mapv :kw (bang-bindings "(let [!open false !ready true] [!open !ready !open])")))
+      "each binding is reported once"))
+
+(deftest bang-prefixed-empty-binding-form
+  (is (empty? (bang-bindings "(let []) (fn []) (def)"))
+      "empty forms have no binding to report"))
+
+(deftest bang-prefixed-fn-literal
+  (is (empty? (bang-bindings "#(let [!open false] !open)"))
+      "fn literal head is a call rather than a binding form"))
+
+(deftest bang-prefixed-metadata-in-keys
+  (is (= ['!open] (mapv :kw (bang-bindings "(fn [{:keys [^String !open]}] !open)")))
+      "metadata in keys keeps the binding token"))
+
+(deftest bang-prefixed-reader-conditional-parameter
+  (is (= ['!server '!client] (mapv :kw (bang-bindings "(fn [#?(:clj !server :cljs !client)] nil)")))
+      "both written reader branches bind names"))
+
 (deftest discarded-case-result-is-left-alone
   (is (every? empty? (vals (parse ["(case x #_#_13 (when (not x) x) 27 :escape true)"])))
       "discarded case result never reaches the candidate checks"))
+
+(deftest bang-prefixed-multiple-map-bindings
+  (is (= #{'!first '!second '!third}
+         (set (map :kw (bang-bindings "(let [{!first :first !second :second !third :third} m] !first)"))))
+      "every explicit map entry contributes its binding"))
+
+(deftest bang-prefixed-multiple-default-keys
+  (is (= #{'!first '!second}
+         (set (map :kw (bang-bindings "(let [{:or {!first false !second true}} m] nil)"))))
+      "every default key contributes its binding once"))
+
+(deftest bang-prefixed-keys-symbol-is-a-local
+  (is (empty? (bang-bindings "(fn [{keys [!lookup]}] keys)"))
+      "symbol named keys binds a local and its lookup expression binds nothing"))
+
+(deftest bang-prefixed-def-initializer-clash
+  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+         (:hint (first (bang-bindings "(let [open false] (def !open \"State.\" (atom false)))"))))
+      "def initializer follows its name and optional docstring"))
+
+(deftest bang-prefixed-other-call-initializer-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(let [open false !open (load-value)] !open)"))))
+      "ordinary call initializer does not suggest a ref name"))
+
+(deftest bang-prefixed-vector-initializer-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(let [open false !open [atom false]] !open)"))))
+      "vector starting with atom does not suggest a ref name"))
+
+(deftest bang-prefixed-trailing-bang-local
+  (is (empty? (bang-bindings "(let [save-draft! persist] (save-draft! draft))"))
+      "trailing bang on a local binding is left alone"))

@@ -4,8 +4,8 @@
   Nested calls a threading macro would read top to bottom, a `cond` closing on an
   `:else nil` it returns anyway, an `if` or `when` testing a `not`, an `into` from a
   collection into an empty vector or set, a `+` or `-` of a literal `1`, a `not` of an
-  `=`, and a `vec` of a `map` or `filter`. Each rule reports only what it can rewrite
-  without a judgement call.
+  `=`, a `vec` of a `map` or `filter`, and a binding with a leading `!`. Each rule
+  reports only what it can rewrite without a judgement call.
 
   For a thread, every step passes the call below it in the slot a thread fills, the first
   argument for `->` or the last for `->>`, so the rewrite expands back to exactly the code
@@ -811,18 +811,95 @@
                        :file file
                        :test (parser/top-level-name loc)))))))))
 
+(defn- binding-children [loc]
+  (remove #(= :uneval (z/tag %))
+          (take-while some? (iterate z/right (z/down loc)))))
+
+(defn- binding-sites
+  "Return binding tokens, keeping a destructured name once even when `:or` repeats it."
+  [loc]
+  (let [loc (heads/unwrap-meta loc)]
+    (case (z/tag loc)
+      :token (when (symbol? (heads/token-value (z/node loc))) [loc])
+      (:vector :reader-macro :list) (mapcat binding-sites (binding-children loc))
+      :map (->> (partition-all 2 (binding-children loc))
+                (mapcat (fn [[k v]]
+                          (let [key (heads/token-value (z/node k))]
+                            (cond
+                              (= :as key) (binding-sites v)
+                              (= :or key) (mapcat binding-sites (take-nth 2 (binding-children v)))
+                              (and (keyword? key) (contains? #{"keys" "syms" "strs"} (name key)))
+                              (map heads/unwrap-meta (binding-children v))
+                              :else (binding-sites k)))))
+                (reduce (fn [sites site] (assoc sites (name (heads/token-value (z/node site))) site)) {})
+                vals)
+      nil)))
+
+(defn- paired-binding-sites [loc]
+  (->> loc
+       binding-children
+       (partition-all 2)
+       (mapcat (fn [[binding init]]
+                 (if (= :let (heads/token-value (z/node binding)))
+                   (paired-binding-sites init)
+                   (map #(vector % init) (binding-sites binding)))))))
+
+(def ^:private binding-form-heads
+  (->> ["let" "loop" "binding" "when-let" "if-let" "when-some" "if-some" "when-first"
+        "doseq" "for" "dotimes" "letfn" "fn" "defn" "defn-" "def" "defonce"]
+       (map #(symbol "cljs.core" %))
+       (into #{'reagent.core/with-let})))
+
+(defn- form-binding-sites [loc ns-info]
+  (when-let [head (when (= :list (z/tag loc)) (heads/resolve-head loc ns-info binding-form-heads))]
+    (let [[_ & args] (binding-children loc)
+          params (fn [start] (mapcat #(->> % :params binding-sites (map (fn [site] [site nil])))
+                                     (heads/arities start)))]
+      (case (name head)
+        ("def" "defonce") (when (seq args) [[(first args) (last args)]])
+        ("fn" "defn" "defn-") (params (first args))
+        "letfn" (->> args first binding-children
+                     (mapcat (fn [f]
+                               (let [[fn-name & arguments] (binding-children f)]
+                                 (cons [fn-name nil] (params (first arguments)))))))
+        (paired-binding-sites (first args))))))
+
+(defn- bang-binding-finding [form file [site init]]
+  (let [site (heads/unwrap-meta site)
+        value (heads/token-value (z/node site))
+        text (when (or (symbol? value) (keyword? value)) (name value))]
+    (when (and text (str/starts-with? text "!") (> (count text) 1))
+      (let [plain (subs text 1)
+            clash? (heads/locally-bound? site plain)
+            ref-init? (and (= :list (some-> init z/tag))
+                           (contains? #{"atom" "use-ref"} (some-> init z/down parser/sym-name)))
+            [row col] (parser/position site)]
+        (cond-> {:type :bang-prefixed-binding
+                 :kw (symbol text)
+                 :form (parser/normalize-form (z/string form))
+                 :file file
+                 :row row
+                 :col col
+                 :hint (if clash?
+                         (str "`" plain "` is already bound; pick another name"
+                              (if ref-init? (str ", such as `" plain "-ref`.") "."))
+                         (str "Name it `" plain "`."))}
+          (parser/top-level-name form) (assoc :test (parser/top-level-name form)))))))
+
 (defn- handle [min-calls loc ns-info file]
   (when-not (unevaluated? loc)
-    (let [found (keep identity [(when (= :list (z/tag loc)) (definition loc ns-info file))
-                                (chain-candidate min-calls loc ns-info file)
-                                (else-nil-candidate loc ns-info file)
-                                (negated-test-candidate loc ns-info file)
-                                (into-empty-candidate loc ns-info file)
-                                (plus-minus-one-candidate loc ns-info file)
-                                (true-clause-candidate loc ns-info file)
-                                (negated-equality-candidate loc ns-info file)
-                                (vec-of-map-filter-candidate loc ns-info file)
-                                (threaded-vec-of-map-filter-candidate loc ns-info file)])]
+    (let [found (concat
+                 (keep identity [(when (= :list (z/tag loc)) (definition loc ns-info file))
+                                 (chain-candidate min-calls loc ns-info file)
+                                 (else-nil-candidate loc ns-info file)
+                                 (negated-test-candidate loc ns-info file)
+                                 (into-empty-candidate loc ns-info file)
+                                 (plus-minus-one-candidate loc ns-info file)
+                                 (true-clause-candidate loc ns-info file)
+                                 (negated-equality-candidate loc ns-info file)
+                                 (vec-of-map-filter-candidate loc ns-info file)
+                                 (threaded-vec-of-map-filter-candidate loc ns-info file)])
+                 (keep #(bang-binding-finding loc file %) (form-binding-sites loc ns-info)))]
       (when (seq found)
         {:decls (vec found)
          :usages []
@@ -1265,6 +1342,7 @@
      (->> declarations
           (filter #(and (= ::true-clause (:type %)) (true-clause? % definitions)))
           (mapv true-clause-finding))
+     :bang-prefixed-binding (filterv #(= :bang-prefixed-binding (:type %)) declarations)
      :vec-of-map-filter
      (->> declarations
           (filter #(and (= ::vec-of-map-filter (:type %)) (vec-of-map-filter? % definitions)))
@@ -1309,7 +1387,7 @@
   (parse-handlers [_] {:handle-list (fn [loc ns-info file] (handle min-calls loc ns-info file))})
   (analyze [_ data] (analyze* min-calls data))
   (summary-lines [_ {:keys [nested-call-chain cond-else-nil negated-test into-empty plus-minus-one negated-equality
-                            unconditional-cond-threading vec-of-map-filter]}]
+                            unconditional-cond-threading vec-of-map-filter bang-prefixed-binding]}]
     [["Nested call chain:" (count nested-call-chain)]
      ["Cond else nil:" (count cond-else-nil)]
      ["Negated test:" (count negated-test)]
@@ -1317,7 +1395,8 @@
      ["Plus or minus one:" (count plus-minus-one)]
      ["Negated equality:" (count negated-equality)]
      ["Unconditional cond threading:" (count unconditional-cond-threading)]
-     ["Vec of map or filter:" (count vec-of-map-filter)]])
+     ["Vec of map or filter:" (count vec-of-map-filter)]
+     ["Bang-prefixed binding:" (count bang-prefixed-binding)]])
   (failed? [_ _] false)
   (suggestions [_] {:nested-call-chain (suggestion min-calls)
                     :cond-else-nil else-nil-suggestion
@@ -1326,7 +1405,8 @@
                     :plus-minus-one plus-minus-one-suggestion
                     :negated-equality negated-equality-suggestion
                     :unconditional-cond-threading unconditional-cond-threading-suggestion
-                    :vec-of-map-filter vec-of-map-filter-suggestion})
+                    :vec-of-map-filter vec-of-map-filter-suggestion
+                    :bang-prefixed-binding "Name a binding without a leading !; dereferencing already shows it holds a reference."})
   (docs-anchors [_]
     {:cond-else-nil "cond-else-nil"
      :into-empty "into-empty"
@@ -1335,7 +1415,8 @@
      :nested-call-chain "nested-call-chain"
      :plus-minus-one "plus-or-minus-one"
      :unconditional-cond-threading "unconditional-cond-threading"
-     :vec-of-map-filter "vec-of-map-or-filter"})
+     :vec-of-map-filter "vec-of-map-or-filter"
+     :bang-prefixed-binding "bang-prefixed-binding"})
   (rule->tier [_] {:nested-call-chain :cleanup
                    :cond-else-nil :cleanup
                    :negated-test :cleanup
@@ -1343,7 +1424,8 @@
                    :plus-minus-one :cleanup
                    :negated-equality :cleanup
                    :unconditional-cond-threading :cleanup
-                   :vec-of-map-filter :cleanup})
+                   :vec-of-map-filter :cleanup
+                   :bang-prefixed-binding :cleanup})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 
