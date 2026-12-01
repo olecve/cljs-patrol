@@ -35,6 +35,28 @@
 (def ^:private bad-test
   "(deftest the-check (is ok \"message\") (when ready (is ok)) (is (if ready ok false)))")
 
+(deftest literal-constant-assertion-resolves-clj-source-constant
+  (let [{:keys [results errors]}
+        (temp-project/run-group
+         (tests/make-group nil true)
+         {"app/messages.clj" "(ns app.messages)
+(def missing-file \"File missing\")
+
+(defn error-for [kind] {:message (when (= kind :missing) missing-file)})"
+          "app/messages_test.clj" "(ns app.messages-test
+  (:require [app.messages :as messages]
+            [clojure.test :refer [deftest is]]))
+(deftest missing-file-copy
+  (is (= \"File missing\" messages/missing-file)))
+
+(deftest missing-file-error
+  (is (= messages/missing-file (:message (messages/error-for :missing)))))"})
+        found (:literal-constant-assertion results)]
+    (is (not (str/includes? errors "WARN")))
+    (is (= ["(is (= \"File missing\" messages/missing-file))"] (mapv :form found))
+        "the repeated definition is flagged, while checking which message is picked is left alone")
+    (is (str/ends-with? (:file (first found)) "/app/messages_test.clj"))))
+
 (deftest own-is-is-left-alone-by-each-rule
   (is (= [0 0 0]
          (counts "(ns app.check)

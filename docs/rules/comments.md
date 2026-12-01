@@ -8,6 +8,9 @@ that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
 Run this group alone with `--only comments`. It has no settings of its own. Like `docstrings`, `tests`, `layout` and
 `idioms`, it reads `.clj` files too under [`--experimental-clj`](../rules.md#experimental-reading-clj-files).
 
+Rules apply to Clojure and ClojureScript. Reading `.clj` requires
+[`--experimental-clj`](../rules.md#experimental-reading-clj-files).
+
 ## Rules
 
 ### Commented-out code
@@ -79,6 +82,17 @@ A comment after code on the same line, `(inc x) ; (swap! x f)`, is not read.
 
 </details>
 
+```clojure clj
+;; flagged: disabled JVM code belongs in version control
+(defn archive [db]
+  ;; (assoc db :archived? false)
+  (assoc db :archived? true))
+
+;; fix
+(defn archive [db]
+  (assoc db :archived? true))
+```
+
 ### Restating comment
 
 `restating-comment` · cleanup — A one-line comment that says in words what the next line does.
@@ -126,5 +140,18 @@ It restates that line when:
 
 The finding's baseline identity is the comment and the line after it, so two `;; Create a project` comments in one file
 stay apart when the lines they sit on differ.
+
+```clojure clj
+;; flagged
+(defn read-settings [path]
+  ;; Create a reader
+  (with-open [reader (clojure.java.io/reader path)]
+    (read (java.io.PushbackReader. reader))))
+
+;; fix
+(defn read-settings [path]
+  (with-open [reader (clojure.java.io/reader path)]
+    (read (java.io.PushbackReader. reader))))
+```
 
 </details>

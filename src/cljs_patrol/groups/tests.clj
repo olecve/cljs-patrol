@@ -889,7 +889,11 @@
      :js-hint-in-test :cleanup
      :literal-constant-assertion :cleanup})
   (platforms [_] #{:clj :cljs})
-  (file-extensions [_] extensions))
+  (file-extensions [_] extensions)
+  group/RulePlatforms
+  (rule-platforms [_]
+    {:js-hint-in-test #{:cljs}
+     :var-deref-in-test #{:cljs}}))
 
 (defn make-group
   "Return a tests RuleGroup configured with the given map.

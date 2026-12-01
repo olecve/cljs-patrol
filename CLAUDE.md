@@ -220,8 +220,9 @@ a task.
 ## Adding a New Rule Group
 
 Each group is a record implementing the `RuleGroup` protocol in `group.clj`: `group-id`, `group-name`, `parse-handlers`,
-`analyze`, `summary-lines`, `failed?`, `suggestions`, `rule->tier`, `platforms` and `file-extensions`. A group with
-config takes it through a `make-group` fn; see `layout.clj` for a small one.
+`analyze`, `summary-lines`, `failed?`, `suggestions`, `rule->tier`, `platforms` and `file-extensions`. Groups can
+implement `RulePlatforms` to override individual rules with `rule-platforms`; otherwise every rule inherits the group
+default. A group with config takes it through a `make-group` fn; see `layout.clj` for a small one.
 
 Register the group in `assemble-groups` in `core.clj`. Then, for every rule it adds:
 

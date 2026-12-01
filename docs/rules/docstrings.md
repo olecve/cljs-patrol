@@ -7,6 +7,9 @@ key that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
 
 Run this group alone with `--only docstrings`.
 
+Rules apply to Clojure and ClojureScript. Reading `.clj` requires
+[`--experimental-clj`](../rules.md#experimental-reading-clj-files).
+
 ## Rules
 
 ### Docstring summary
@@ -39,6 +42,22 @@ further prose on the lines after it. See the
 
 </details>
 
+```clojure clj
+;; flagged: JVM docstrings need a complete summary too
+(defn subtotal
+  "Sum the prices, ignoring
+  entries without a price."
+  [entries]
+  (reduce + (keep :price entries)))
+
+;; fix
+(defn subtotal
+  "Sum the prices.
+  Ignore entries without a price."
+  [entries]
+  (reduce + (keep :price entries)))
+```
+
 ### Docstring indentation
 
 `docstring-indentation` · cleanup — A docstring line indented less than its opening quote.
@@ -65,6 +84,24 @@ Items without a price are skipped."
 Continuation lines of a multi-line docstring are indented at least to the column of the opening quote. See the
 [Clojure Style Guide](https://github.com/bbatsov/clojure-style-guide#docstring-indentation).
 
+```clojure clj
+;; flagged
+(defn read-lines
+  "Read all lines before closing the reader.
+No lazy sequence escapes."
+  [path]
+  (with-open [reader (clojure.java.io/reader path)]
+    (doall (line-seq reader))))
+
+;; fix
+(defn read-lines
+  "Read all lines before closing the reader.
+  No lazy sequence escapes."
+  [path]
+  (with-open [reader (clojure.java.io/reader path)]
+    (doall (line-seq reader))))
+```
+
 </details>
 
 ### Docstring leading/trailing whitespace
@@ -90,6 +127,20 @@ Continuation lines of a multi-line docstring are indented at least to the column
 
 A docstring that starts or ends with whitespace. See the
 [Clojure Style Guide](https://github.com/bbatsov/clojure-style-guide#docstring-leading-trailing-whitespace).
+
+```clojure clj
+;; flagged
+(defn file-size
+  " Return the size in bytes. "
+  [path]
+  (.length (clojure.java.io/file path)))
+
+;; fix
+(defn file-size
+  "Return the size in bytes."
+  [path]
+  (.length (clojure.java.io/file path)))
+```
 
 </details>
 
@@ -139,5 +190,19 @@ such as `<=` carries what the words do not, so either leaves the docstring alone
 with filler alone, `(defn enabled? "False when enabled.")`, is flagged too: it is wrong rather than informative. A
 docstring with nothing left once filler is dropped, such as `"Gets it."`, is left alone: it gives no evidence either
 way.
+
+```clojure clj
+;; flagged
+(defn file-size
+  "Gets the file size."
+  [path]
+  (.length (clojure.java.io/file path)))
+
+;; fix
+(defn file-size
+  "Return the size in bytes, or zero if the path does not exist."
+  [path]
+  (.length (clojure.java.io/file path)))
+```
 
 </details>

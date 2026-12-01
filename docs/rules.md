@@ -112,6 +112,19 @@ part stays markup. The `a11y` and `forbid-props` groups add the note to their fi
 it to its fragment findings. The `react-testing-library-cljs` group adds it to a `test-id-query-on-role` finding when
 the one element it counts sits in such a schema.
 
+## Rule platforms
+
+Each rule inherits its group's platforms unless it has an override. `--list-rules` shows the effective platforms of each
+rule. `clj` means Clojure and `cljs` means ClojureScript.
+
+The ten UI groups, `re-frame`, `spade`, `reagent`, `typography`, `colors`, `focus-ring`, `forbid-props`, `a11y`,
+`react-testing-library-cljs` and `css-order`, apply only to ClojureScript.
+
+The five language groups, `docstrings`, `tests`, `layout`, `idioms` and `comments`, apply to both languages, except
+`js-hint-in-test` and `var-deref-in-test`, which apply only to ClojureScript. `^js` is an externs hint, and accessing a
+private var with `@#'private-fn` is an accepted JVM test idiom. These two rules keep their findings on `.cljs` and
+`.cljc`, and produce none on `.clj`. Rule ids, tiers and baseline identities are the same on every platform.
+
 ## Reading `.cljc` files
 
 ClojureScript groups read the `:cljs` branch of each reader conditional. If it is absent, they read `:default`. If
@@ -119,14 +132,16 @@ neither branch exists, they skip the conditional. Splicing conditionals insert t
 Nested conditionals follow the same rules.
 
 The language groups, `docstrings`, `tests`, `layout`, `idioms`, and `comments`, read the written source once. They keep
-reading all branches. This behavior does not depend on `--experimental-clj`.
+reading all branches. A rule keeps a finding in a `.cljc` file when it supports either platform. This behavior does not
+depend on `--experimental-clj`.
 
 ## Experimental: reading `.clj` files
 
 The tool reads `.cljs` and `.cljc`. Five of its groups are not about ClojureScript at all: `docstrings` enforces the
 bbatsov style guide, `tests` enforces conventions on `clojure.test` code, `layout` reports what cljfmt's keypair split
-leaves behind, `idioms` reports code a core idiom says more plainly, and `comments` reports code left in comments. All
-five hold on `.clj` just as well, so `--experimental-clj` lets them read those files too:
+leaves behind, `idioms` reports code a core idiom says more plainly, and `comments` reports code left in comments. Their
+rules hold on `.clj` too, except the two ClojureScript-only test rules listed above. `--experimental-clj` lets these
+groups read `.clj` files:
 
 ```bash
 clojure -M:run --experimental-clj --only docstrings,tests,layout,idioms,comments src test
@@ -142,8 +157,5 @@ The flag widens discovery and nothing else. Every group that reads Hiccup, re-fr
 so a `.clj` file in the tree is read by `docstrings`, `tests`, `layout`, `idioms` and `comments` and skipped by the rest
 even with all groups enabled.
 
-It is marked experimental because the rules were written against ClojureScript code and their wording still assumes it
-in places: `js-hint-in-test` is about `^js` externs inference, which means nothing in Clojure, and `var-deref-in-test`
-flags `@#'private-fn`, which is a more established idiom on the JVM than it is in ClojureScript. Both are `:cleanup`, so
-neither blocks CI unless `--fail-on` names it. Narrow the run with `--only` or snapshot what is there with
-[`--baseline`](baseline.md) if a rule does not earn its keep on a particular tree.
+The mode remains experimental while its JVM coverage is checked on more codebases. Narrow a run with `--only` or
+snapshot existing findings with [`--baseline`](baseline.md).

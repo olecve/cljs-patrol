@@ -7,8 +7,10 @@
    [cljs-patrol.groups.a11y :as a11y]
    [cljs-patrol.groups.re-frame :as re-frame]
    [cljs-patrol.groups.spade :as spade]
+   [cljs-patrol.groups.tests :as tests]
    [cljs-patrol.memory-fs :as memory-fs]
    [cljs-patrol.temp-dir :as temp-dir]
+   [cljs-patrol.temp-project :as temp-project]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
@@ -659,6 +661,63 @@
           :idioms #{:clj :cljs}
           :comments #{:clj :cljs}}
          (into {} (map (juxt group/group-id group/platforms)) default-groups))))
+
+(deftest every-declared-rule-has-valid-platforms
+  (doseq [g default-groups]
+    (is (nil? (group/validate-platforms g))
+        (str (group/group-id g) " declares valid platforms for every rule"))))
+
+(deftest platform-gate-drops-cljs-only-test-rules-on-clj
+  (let [{:keys [results]} (temp-project/run-group
+                           (tests/make-group nil true)
+                           {"sample_test.clj" "(ns sample-test) (deftest sample (let [^js x (f)] (is x)) (@#'private-fn))"})]
+    (is (= [] (:js-hint-in-test results))
+        "externs hint rule excludes JVM files")
+    (is (= [] (:var-deref-in-test results))
+        "private var access is accepted in JVM tests")))
+
+(deftest platform-gate-keeps-cljs-only-test-rules-on-cljs
+  (let [{:keys [results]} (temp-project/run-group
+                           tests/group
+                           {"sample_test.cljs" "(ns sample-test) (deftest sample (let [^js x (f)] (is x)) (@#'private-fn))"})]
+    (doseq [rule [:js-hint-in-test :var-deref-in-test]]
+      (is (= 1 (count (get results rule)))
+          (str rule " keeps ClojureScript behavior")))))
+
+(deftest platform-gate-keeps-cljs-only-test-rules-on-cljc
+  (let [{:keys [results]} (temp-project/run-group
+                           tests/group
+                           {"sample_test.cljc"
+                            "(ns sample-test) #?(:cljs (deftest sample (let [^js x (f)] (is x)) (@#'private-fn)))"})]
+    (doseq [rule [:js-hint-in-test :var-deref-in-test]]
+      (is (= 1 (count (get results rule)))
+          (str rule " keeps shared-file finding")))))
+
+(deftest platform-gate-keeps-language-rule-on-clj
+  (let [{:keys [results]} (temp-project/run-group
+                           (tests/make-group nil true)
+                           {"sample_test.clj" "(ns sample-test) (deftest the-sample (is true))"})]
+    (is (= 1 (count (:deftest-leading-article results)))
+        "language rule still reports in JVM tests")))
+
+(deftest list-rules-shows-platforms
+  (let [{:keys [exit out]} (run-main "--only" "tests" "--list-rules")]
+    (is (= 0 exit)
+        "listing exits successfully")
+    (is (re-find #":conditional-assertion\s+\(tests\)\s+\[clj, cljs\]" out)
+        "language rule lists both platforms in stable order")
+    (is (re-find #":js-hint-in-test\s+\(tests\)\s+\[cljs\s*\]" out)
+        "externs hint rule lists only ClojureScript")
+    (is (re-find #":var-deref-in-test\s+\(tests\)\s+\[cljs\s*\]" out)
+        "var deref rule lists only ClojureScript")))
+
+(deftest fail-on-knows-platform-excluded-rules
+  (let [{:keys [exit out]} (run-main "--experimental-clj" "--only" "tests"
+                                     "--fail-on" "js-hint-in-test,var-deref-in-test" "test-projects/clj-app")]
+    (is (= 0 exit)
+        "excluded rules remain valid fail-on names")
+    (is (not (str/includes? out "Unknown --fail-on"))
+        "platform filtering does not change rule registry")))
 
 (deftest tests-lint-as-config-reaches-rules
   (temp-dir/with-dir "cljs-patrol-tests-lint-as"

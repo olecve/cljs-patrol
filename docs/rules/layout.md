@@ -8,6 +8,9 @@ that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
 Run this group alone with `--only layout`. Its settings live under `:layout` in `.cljs-patrol/config.edn`; see
 [Layout options](#layout-options).
 
+Rules apply to Clojure and ClojureScript. Reading `.clj` requires
+[`--experimental-clj`](../rules.md#experimental-reading-clj-files).
+
 ## Rules
 
 ### Form after split map
@@ -60,6 +63,21 @@ with the first.
 
 </details>
 
+```clojure clj
+;; flagged: JVM data maps form the same staircase
+(def coordinates
+  [{:x 1
+    :y 2} {:x 3
+           :y 4}])
+
+;; fix
+(def coordinates
+  [{:x 1
+    :y 2}
+   {:x 3
+    :y 4}])
+```
+
 ### Split map after sibling
 
 `split-map-after-sibling` · cleanup · config [`:split-map-after-symbol`](#layout-options) — A split map starting after a
@@ -97,6 +115,19 @@ sibling before it. The sibling has to be a map or a vector. Never a sibling: the
 and a path vector of plain tokens outside a binding form, `(assoc-in db [:a :b] {…})`, which is how a target and its
 value are passed. A plain symbol, `_` included, counts only inside a parameter list or binding and only when configured
 — see [Layout options](#layout-options).
+
+```clojure clj
+;; flagged
+(defn copy-plan [{:keys [source]} {:keys [target]
+                                  :as options}]
+  [source target options])
+
+;; fix
+(defn copy-plan [{:keys [source]}
+                {:keys [target]
+                 :as options}]
+  [source target options])
+```
 
 </details>
 

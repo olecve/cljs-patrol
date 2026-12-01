@@ -18,8 +18,54 @@
   (suggestions [g] "Map of issue-key -> fix suggestion string.")
   (docs-anchors [g] "Map of issue-key -> anchor of the rule's heading on its docs page, docs/rules/<group-id>.md.")
   (rule->tier [g] "Map of rule->tier (:bugs, :deprecations, :cleanup). Rules absent are info-only.")
-  (platforms [g] "Default platform set for the group; per-rule tags (CP-0078) will refine it later.")
+  (platforms [g] "Default platform set for the group's rules.")
   (file-extensions [g] "Set of file extensions (e.g. #{\".cljs\" \".cljc\"}) this group applies to."))
+
+(defprotocol RulePlatforms
+  (rule-platforms [g] "Map of known rule keys to platform sets that override the group default."))
+
+(extend-protocol RulePlatforms
+  Object
+  (rule-platforms [_] {}))
+
+(defn platforms-for-rule [g rule]
+  (get (rule-platforms g) rule (platforms g)))
+
+(defn validate-platforms [g]
+  (let [rules (rule->tier g)]
+    (doseq [rule (keys (rule-platforms g))]
+      (when-not (contains? rules rule)
+        (throw (ex-info "Platform override names an unknown rule."
+                        {:group (group-id g)
+                         :rule rule}))))
+    (doseq [rule (keys rules)
+            :let [supported (platforms-for-rule g rule)]]
+      (when-not (and (set? supported) (seq supported) (every? #{:clj :cljs} supported))
+        (throw (ex-info "Rule needs a non-empty set of clj/cljs platforms."
+                        {:group (group-id g)
+                         :rule rule
+                         :platforms supported}))))))
+
+(defn filter-platforms
+  "Keep findings supported on their file's platform, preserving result metadata and finding identities.
+
+  Language groups read all written branches of `.cljc`, so either platform keeps a finding there."
+  [g result]
+  (into {}
+        (map (fn [[rule items]]
+               (let [supported (platforms-for-rule g rule)]
+                 [rule (if (sequential? items)
+                         (filterv (fn [{:keys [file]}]
+                                    (or (nil? file)
+                                        (some supported
+                                              (case (re-find #"\.[^.]+$" file)
+                                                ".clj" [:clj]
+                                                ".cljs" [:cljs]
+                                                ".cljc" [:clj :cljs]
+                                                []))))
+                                  items)
+                         items)])))
+        result))
 
 (def cljs-extensions
   "What a group reads when it is a ClojureScript rule group, which is nearly all of them."
