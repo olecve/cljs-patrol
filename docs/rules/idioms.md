@@ -699,38 +699,48 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 
 ```clojure
 ;; flagged
-(let [!open (atom false)] @!open)
+(let [!open (atom false)]
+  @!open)
 
 ;; a function parameter
-(defn current [!value] @!value)
+(defn current [!value]
+  @!value)
 
 ;; fix
-(let [open (atom false)] @open)
+(let [open (atom false)]
+  @open)
 
 ;; a function parameter
-(defn current [value] @value)
+(defn current [value]
+  @value)
 ```
 
 **Left alone:**
 
 ```clojure
 ;; side-effecting function names end with !
-(defn save-draft! [draft] draft)
+(defn save-draft! [draft]
+  draft)
 
 ;; ! alone, inside a name, or in a keyword
-(let [! :!open not!= true] [! not!=])
+(let [! :!open
+      not!= true]
+  [! not!=])
 
 ;; uses do not repeat the binding's finding
 (reset! !open true)
 
 ;; quoted data
-'(let [!open false] !open)
+'(let [!open false]
+   !open)
 
 ;; syntax-quoted code
-`(let [!open false] ~!open)
+`(let [!open false]
+   ~!open)
 
 ;; commented or discarded code
-(comment (def !open false))
+(comment
+  (def !open false))
 #_(def !ready false)
 ```
 
@@ -751,10 +761,14 @@ checks are conservative, not a full compiler analysis.
 
 ```clojure
 ;; flagged: open is already bound, so the hint suggests open-ref
-(let [open false !open (atom open)] @!open)
+(let [open false
+      !open (atom open)]
+  @!open)
 
 ;; fix
-(let [open false open-ref (atom open)] @open-ref)
+(let [open false
+      open-ref (atom open)]
+  @open-ref)
 ```
 
 There is no general per-rule off-by-default mechanism. This rule runs in the cleanup tier and does not fail a normal
