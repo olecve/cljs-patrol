@@ -1470,3 +1470,7 @@
         "chain is threaded once filterv is written")
     (is (empty? (:vec-of-map-filter found))
         "thread of filterv leaves nothing to flag")))
+
+(deftest discarded-case-result-is-left-alone
+  (is (every? empty? (vals (parse ["(case x #_#_13 (when (not x) x) 27 :escape true)"])))
+      "discarded case result never reaches the candidate checks"))

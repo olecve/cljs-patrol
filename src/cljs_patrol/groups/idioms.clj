@@ -812,20 +812,21 @@
                        :test (parser/top-level-name loc)))))))))
 
 (defn- handle [min-calls loc ns-info file]
-  (let [found (keep identity [(when (= :list (z/tag loc)) (definition loc ns-info file))
-                              (chain-candidate min-calls loc ns-info file)
-                              (else-nil-candidate loc ns-info file)
-                              (negated-test-candidate loc ns-info file)
-                              (into-empty-candidate loc ns-info file)
-                              (plus-minus-one-candidate loc ns-info file)
-                              (true-clause-candidate loc ns-info file)
-                              (negated-equality-candidate loc ns-info file)
-                              (vec-of-map-filter-candidate loc ns-info file)
-                              (threaded-vec-of-map-filter-candidate loc ns-info file)])]
-    (when (seq found)
-      {:decls (vec found)
-       :usages []
-       :dynamics []})))
+  (when-not (unevaluated? loc)
+    (let [found (keep identity [(when (= :list (z/tag loc)) (definition loc ns-info file))
+                                (chain-candidate min-calls loc ns-info file)
+                                (else-nil-candidate loc ns-info file)
+                                (negated-test-candidate loc ns-info file)
+                                (into-empty-candidate loc ns-info file)
+                                (plus-minus-one-candidate loc ns-info file)
+                                (true-clause-candidate loc ns-info file)
+                                (negated-equality-candidate loc ns-info file)
+                                (vec-of-map-filter-candidate loc ns-info file)
+                                (threaded-vec-of-map-filter-candidate loc ns-info file)])]
+      (when (seq found)
+        {:decls (vec found)
+         :usages []
+         :dynamics []}))))
 
 (defn- settle-head
   "Settle what a head names now that every definition in the project is known."
