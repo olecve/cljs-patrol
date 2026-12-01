@@ -86,6 +86,11 @@
   (is (nil? (group/validate-platforms (platform-group #{:clj :cljs} {:probe #{:cljs}})))
       "group for both platforms may narrow a rule"))
 
+(deftest platform-validation-rejects-invalid-group-default-under-overrides
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Group needs a non-empty set"
+                        (group/validate-platforms (platform-group #{:clj :cljs :bb} {:probe #{:cljs}})))
+      "invalid group default is caught even when every rule overrides it"))
+
 (deftest platform-validation-rejects-invalid-override
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"non-empty set"
                         (group/validate-platforms (platform-group #{:clj :cljs} {:probe #{}})))

@@ -33,7 +33,12 @@
   (get (rule-platforms g) rule (platforms g)))
 
 (defn validate-platforms [g]
-  (let [rules (rule->tier g)]
+  (let [rules (rule->tier g)
+        default (platforms g)]
+    (when-not (and (set? default) (seq default) (every? #{:clj :cljs} default))
+      (throw (ex-info "Group needs a non-empty set of clj/cljs platforms."
+                      {:group (group-id g)
+                       :platforms default})))
     (doseq [[rule overridden] (rule-platforms g)]
       (when-not (contains? rules rule)
         (throw (ex-info "Platform override names an unknown rule."
@@ -47,7 +52,7 @@
                          :group-platforms (platforms g)}))))
     (doseq [rule (keys rules)
             :let [supported (platforms-for-rule g rule)]]
-      (when-not (and (set? supported) (seq supported) (every? #{:clj :cljs} supported))
+      (when-not (seq supported)
         (throw (ex-info "Rule needs a non-empty set of clj/cljs platforms."
                         {:group (group-id g)
                          :rule rule
