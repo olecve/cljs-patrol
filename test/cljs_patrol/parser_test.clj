@@ -64,6 +64,35 @@
 (defn- view-form [source]
   (-> source z/of-string parser/cljs-view z/sexpr))
 
+(deftest clj-view-selects-platform-branches
+  (doseq [[source expected]
+          [["#?(:clj jvm :cljs script :default fallback)" 'jvm]
+           ["#?(:default fallback :clj jvm)" 'jvm]
+           ["#?(:cljs script :default fallback)" 'fallback]
+           ["[before #?(:cljs script :bb other) after]" '[before after]]
+           ["[before #?@(:clj ^:outer ^:inner [x y] :cljs [script]) after]" '[before x y after]]
+           ["#?(:clj [#?(:clj x :cljs a) #?@(:clj [#?(:clj y) #?(:default z)])])" '[x y z]]
+           ["['#?(:cljs x) ^:m #?(:cljs y) @#?(:cljs z) #'#?(:cljs w) kept]" '[kept]]]]
+    (is (= expected (-> source z/of-string parser/clj-view z/sexpr))
+        "clj projection follows platform selection and splice semantics"))
+  (is (= "" (-> "#?(:cljs script)" z/of-string parser/clj-view z/root-string))
+      "unmatched only form disappears"))
+
+(deftest clj-view-preserves-written-source
+  (is (= "[; note\n #_#?(:clj ignored) #js [kept]]"
+         (-> "[; note\n #_#?(:clj ignored) #js [#?(#_:clj #_discarded :cljs script :clj kept)]]"
+             z/of-string parser/clj-view z/root-string))
+      "comments and discarded forms remain written while other reader macros retain their structure"))
+
+(deftest clj-view-keeps-node-positions
+  (let [view (-> "[before\n #?(:clj [x] :cljs [y])\n #?@(:clj [z])\n after]" z/of-string parser/clj-view)]
+    (is (= '[before [x] z after] (z/sexpr view))
+        "clj branch and splice contribute their forms")
+    (is (= [[[1 1] [4 8]] [[1 2] [1 8]] [[2 10] [2 13]]
+            [[2 11] [2 12]] [[3 12] [3 13]] [[4 2] [4 7]]]
+           (mapv parser/position-span (cons view (parser/descendant-locs view))))
+        "retained containers and tokens preserve original source spans")))
+
 (deftest cljs-view-selects-cljs-branch
   (is (= 'script (view-form "#?(:clj jvm :cljs script :default fallback)"))))
 

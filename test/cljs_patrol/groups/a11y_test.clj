@@ -835,3 +835,28 @@
             "four jobs find what one job finds"))
       (finally
         (temp-dir/delete-dir! dir)))))
+
+(deftest metadata-keyed-tooltip-hides-refer
+  (is (empty? (tooltip-findings tooltip-config "(fn [{:keys [^:local tooltip]}] [tooltip {} [:span \"Details\"]])"))
+      "metadata wrapped tooltip local hides configured referred wrapper"))
+
+(deftest metadata-keyed-style-props-are-unknown
+  (let [result (temp-project/run-group
+                a11y/group
+                {"app/view.cljs" "(ns app.view) (defattrs style [] {:color :gray}) (fn [{:keys [^:local style]}] [:button (style) \"Save\"])"})]
+    (is (empty? (get-in result [:results :button-missing-type]))
+        "metadata wrapped style local leaves button props unknown")))
+
+(deftest metadata-keyed-result-hides-file-value
+  (let [result (temp-project/run-group
+                a11y/group
+                {"app/view.cljs" "(ns app.view) (def content [:span]) (defn content-view [{:keys [^:local content]}] content) [:button {:type \"button\"} [content-view {}]]"})]
+    (is (empty? (get-in result [:results :empty-interactive-element]))
+        "metadata wrapped result local hides empty file value")))
+
+(deftest metadata-keyed-shell-use-is-local
+  (let [result (temp-project/run-group
+                a11y/group
+                {"app/view.cljs" "(ns app.view) (defn- shell [] [:button {:type \"button\"}]) (conj (shell) \"Save\") (fn [{:keys [^:local shell]}] (shell))"})]
+    (is (empty? (get-in result [:results :empty-interactive-element]))
+        "metadata wrapped local call does not count as live use of private shell")))

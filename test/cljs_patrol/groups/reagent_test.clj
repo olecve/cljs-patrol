@@ -778,3 +778,23 @@
                 "during CJK IME composition and lose characters. Keep the text in local state and commit on blur, "
                 "or use an uncontrolled input with :default-value.")
            (get (group/suggestions reagent/group) :controlled-input-dispatch)))))
+
+(deftest metadata-keyed-dispatch-is-local
+  (is (empty? (controlled-inputs "(fn [{:keys [^:local dispatch]}] [:input {:value text :on-change #(dispatch [::text %])}])"))
+      "metadata wrapped dispatch local is no re-frame dispatch"))
+
+(deftest metadata-keyed-handler-hides-file-function
+  (is (empty? (controlled-inputs "(defn changed [e] (events/dispatch [::text e])) (fn [{:keys [^:local changed]}] [:input {:value text :on-change changed}])"))
+      "metadata wrapped handler local hides same file dispatching function"))
+
+(deftest metadata-keyed-locals-hide-reagent-core-patterns
+  (doseq [[rule local code]
+          [[:redundant-into-hiccup "into" "(into [:ul] (for [x xs] ^{:key x} [:li x]))"]
+           [:inline-component "let" "(let [actions [:div [b {:on-click f}] [b {:on-click g}]]] actions)"]
+           [:discarded-hiccup "when" "(when ready [:p] [:span])"]
+           [:remounting-branch "if-not" "(if-not ready [:button \"Go\"] [tooltip [:button \"Go\"]])"]]]
+    (is (= 1 (count (list-findings rule :form library-aliases [(str "(defn view [] " code ")")])))
+        "unshadowed core pattern produces its finding")
+    (is (empty? (list-findings rule :form library-aliases
+                               [(str "(fn [{:keys [^:local " local "]}] " code ")")]))
+        "metadata wrapped keyed local prevents core pattern inference")))

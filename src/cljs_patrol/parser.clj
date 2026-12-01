@@ -194,13 +194,13 @@
   away when a conditional among them does."
   #{:forms :list :vector :map :set :fn})
 
-(defn- cljs-nodes [node]
+(defn- platform-nodes [platform node]
   (let [marker (when (= :reader-macro (n/tag node)) (some-> node source-children first n/string))]
     (if (contains? #{"?" "?@"} marker)
       (let [branches (->> node source-children second source-children (partition 2))
-            branch (or (some (fn [[feature branch]] (when (= ":cljs" (n/string feature)) branch)) branches)
+            branch (or (some (fn [[feature branch]] (when (= platform (n/string feature)) branch)) branches)
                        (some (fn [[feature branch]] (when (= ":default" (n/string feature)) branch)) branches))
-            projected (when branch (cljs-nodes branch))]
+            projected (when branch (platform-nodes platform branch))]
         (if (= "?@" marker) (mapcat splice-children projected) projected))
       (cond
         (= :uneval (n/tag node))
@@ -208,7 +208,7 @@
 
         (n/inner? node)
         (let [children (n/children node)
-              projected (mapcat cljs-nodes children)]
+              projected (mapcat #(platform-nodes platform %) children)]
           (if (or (contains? collection-tags (n/tag node))
                   (= (count (remove n/whitespace-or-comment? children))
                      (count (remove n/whitespace-or-comment? projected))))
@@ -225,7 +225,12 @@
   and a splicing conditional contributes the selected collection's children. A `#_` form
   stays as written, and a quote, deref or metadata whose form disappears goes with it."
   [loc]
-  (z/of-node (first (cljs-nodes (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
+  (z/of-node (first (platform-nodes ":cljs" (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
+
+(defn clj-view
+  "Project a file zipper to its Clojure forms, preserving node positions as [[cljs-view]] does."
+  [loc]
+  (z/of-node (first (platform-nodes ":clj" (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
 
 (defn right-siblings
   "Return the locs to the right of loc, loc itself excluded."

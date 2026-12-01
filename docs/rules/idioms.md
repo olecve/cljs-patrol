@@ -693,6 +693,103 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 
 </details>
 
+### Bang-prefixed binding
+
+`bang-prefixed-binding` · cleanup — Name a binding without a leading `!`.
+
+```clojure
+;; flagged
+(let [!open (atom false)]
+  @!open)
+
+;; a function parameter
+(defn current [!value]
+  @!value)
+
+;; a binding inside an anonymous function literal
+#(let [!open false]
+   !open)
+
+;; fix
+(let [open (atom false)]
+  @open)
+
+;; a function parameter
+(defn current [value]
+  @value)
+```
+
+**Left alone:**
+
+```clojure
+;; side-effecting function names end with !
+(defn save-draft! [draft]
+  draft)
+
+;; ! alone, inside a name, or in a keyword
+(let [! :!open
+      not!= true]
+  [! not!=])
+
+;; uses do not repeat the binding's finding
+(reset! !open true)
+
+;; quoted data
+'(let [!open false]
+   !open)
+
+;; syntax-quoted code
+`(let [!open false]
+   ~!open)
+
+;; commented or discarded code
+(comment
+  (def !open false))
+#_(def !ready false)
+```
+
+<details>
+<summary>Details</summary>
+
+A trailing `!` names a function with side effects, such as `reset!`. A reference does not need a leading `!`: `@open`
+already shows the dereference.
+
+Reports names in `let`, `letfn`, `loop`, `binding`, `when-let`, `if-let`, `when-some`, `if-some`, `when-first`, `doseq`,
+`for`, `dotimes`, Reagent's `with-let`, `fn`, `defn`, `defn-`, `def` and `defonce`. This includes the optional name of a
+`fn`, the name of a `defn` or `defn-`, and bindings in `#(...)` bodies. Parameters in every arity and nested
+destructuring count, including `:keys`, `:as` and vectors. Each binding is reported once; an `:or` key binds nothing, so
+it adds no finding.
+
+The hint says, for example, "Name it `open`." If `open` is already bound in the same binding form or a visible enclosing
+one, it asks for another name. A simple `atom` or `use-ref` initializer adds a suggestion such as `open-ref`. Scope
+checks are conservative, not a full compiler analysis.
+
+```clojure
+;; flagged: open is already bound, so the hint suggests open-ref
+(let [open false
+      !open (atom open)]
+  @!open)
+
+;; fix
+(let [open false
+      open-ref (atom open)]
+  @open-ref)
+```
+
+There is no general per-rule off-by-default mechanism. This rule runs in the cleanup tier and does not fail a normal
+run. Codebases that use the prefix on purpose can [baseline](../baseline.md) existing findings or choose which rules
+block with [`--fail-on`](../severity.md#fail-on). No new opt-in setting is needed.
+
+```clojure clj
+;; flagged
+(defonce !ready (atom false))
+
+;; fix
+(defonce ready (atom false))
+```
+
+</details>
+
 ## Idioms options
 
 The `idioms` group reads one key from `.cljs-patrol/config.edn`:

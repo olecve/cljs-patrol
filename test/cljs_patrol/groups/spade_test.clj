@@ -2,6 +2,7 @@
   (:require
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.spade :as spade]
+   [cljs-patrol.temp-project :as temp-project]
    [clojure.test :refer [deftest is testing]]))
 
 (def ^:private defclass-decl {:kw :webapp.styles/container
@@ -184,3 +185,10 @@
     (is (= 1 (second (nth lines 3))))
     (is (= 1 (second (nth lines 4))))
     (is (= 1 (second (nth lines 5))))))
+
+(deftest metadata-keyed-style-call-is-local
+  (let [result (temp-project/run-group
+                spade/group
+                {"app/view.cljs" "(ns app.view) (defattrs style [] {:color :gray}) (fn [{:keys [^:local style]}] (assoc (style) :title text))"})]
+    (is (empty? (get-in result [:results :defattrs-as-data]))
+        "metadata wrapped style local is no defattrs read as data")))

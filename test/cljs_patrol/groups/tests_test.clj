@@ -489,3 +489,14 @@
                  {}))
       "a dotted alias is an alias, not a full namespace name"))
 
+(deftest metadata-keyed-core-call-keeps-js-hint
+  (is (= 1 (count (get-in (temp-project/run-group
+                           tests/group
+                           {"app/check_test.cljs" "(ns app.check-test) (deftest check (let [^js value (load)] (count [value])))"})
+                          [:results :js-hint-in-test])))
+      "core call treats collection value as data and needs no js hint")
+  (let [result (temp-project/run-group
+                tests/group
+                {"app/check_test.cljs" "(ns app.check-test (:require [cljs.test :refer [deftest]])) (deftest check (fn [{:keys [^:local count]}] (let [^js value (load)] (count [value]))))"})]
+    (is (empty? (get-in result [:results :js-hint-in-test]))
+        "metadata wrapped local call may treat first vector as bindings")))

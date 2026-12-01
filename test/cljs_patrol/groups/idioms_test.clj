@@ -3,6 +3,7 @@
    [cljs-patrol.baseline :as baseline]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.idioms :as idioms]
+   [cljs-patrol.parser :as parser]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]]
@@ -1470,3 +1471,543 @@
         "chain is threaded once filterv is written")
     (is (empty? (:vec-of-map-filter found))
         "thread of filterv leaves nothing to flag")))
+
+(defn- bang-bindings [code]
+  (:bang-prefixed-binding (parse [code])))
+
+(deftest bang-prefixed-let-binding
+  (is (= 1 (count (bang-bindings "(let [!open (atom false)] @!open)")))
+      "let binding reports only binding sites"))
+
+(deftest bang-prefixed-letfn-name
+  (is (= 1 (count (bang-bindings "(letfn [(!open [] true)] (!open))")))
+      "letfn name reports only binding sites"))
+
+(deftest bang-prefixed-letfn-parameter
+  (is (= 1 (count (bang-bindings "(letfn [(open [!value] !value)] (open true))")))
+      "letfn parameter reports only binding sites"))
+
+(deftest bang-prefixed-letfn-multi-arity
+  (is (= 2 (count (bang-bindings "(letfn [(open ([!x] !x) ([!x y] y))] (open 1))")))
+      "letfn multi arity reports only binding sites"))
+
+(deftest bang-prefixed-loop-binding
+  (is (= 1 (count (bang-bindings "(loop [!open false] !open)")))
+      "loop binding reports only binding sites"))
+
+(deftest bang-prefixed-dynamic-binding
+  (is (= 1 (count (bang-bindings "(binding [!open true] !open)")))
+      "dynamic binding reports only binding sites"))
+
+(deftest bang-prefixed-when-let-binding
+  (is (= 1 (count (bang-bindings "(when-let [!open (find m :open)] !open)")))
+      "when let binding reports only binding sites"))
+
+(deftest bang-prefixed-if-let-binding
+  (is (= 1 (count (bang-bindings "(if-let [!open (find m :open)] !open nil)")))
+      "if let binding reports only binding sites"))
+
+(deftest bang-prefixed-when-some-binding
+  (is (= 1 (count (bang-bindings "(when-some [!open (:open m)] !open)")))
+      "when some binding reports only binding sites"))
+
+(deftest bang-prefixed-if-some-binding
+  (is (= 1 (count (bang-bindings "(if-some [!open (:open m)] !open nil)")))
+      "if some binding reports only binding sites"))
+
+(deftest bang-prefixed-when-first-binding
+  (is (= 1 (count (bang-bindings "(when-first [!open xs] !open)")))
+      "when first binding reports only binding sites"))
+
+(deftest bang-prefixed-doseq-binding
+  (is (= 1 (count (bang-bindings "(doseq [!open xs] (println !open))")))
+      "doseq binding reports only binding sites"))
+
+(deftest bang-prefixed-for-binding
+  (is (= 1 (count (bang-bindings "(for [!open xs] !open)")))
+      "for binding reports only binding sites"))
+
+(deftest bang-prefixed-for-let-modifier
+  (is (= 1 (count (bang-bindings "(for [x xs :let [!open x] :when !open] !open)")))
+      "for let modifier reports only binding sites"))
+
+(deftest bang-prefixed-for-test-modifiers
+  (is (= 0 (count (bang-bindings "(for [x xs :when !open :while !ready] x)")))
+      "for test modifiers reports only binding sites"))
+
+(deftest bang-prefixed-dotimes-binding
+  (is (= 1 (count (bang-bindings "(dotimes [!open 3] (println !open))")))
+      "dotimes binding reports only binding sites"))
+
+(deftest bang-prefixed-reagent-with-let
+  (is (= 1 (count (bang-bindings "(reagent.core/with-let [!open (atom false)] @!open)")))
+      "reagent with let reports only binding sites"))
+
+(deftest bang-prefixed-aliased-reagent-with-let
+  (is (= 1 (count (:bang-prefixed-binding (parse idioms/group (assoc-in ns-info [:aliases "r"] "reagent.core") ["(r/with-let [!open (r/atom false)] @!open)"]))))
+      "aliased reagent with let reports only binding sites"))
+
+(deftest bang-prefixed-fn-parameter
+  (is (= 1 (count (bang-bindings "(fn [!open] !open)")))
+      "fn parameter reports only binding sites"))
+
+(deftest bang-prefixed-fn-multi-arity
+  (is (= 2 (count (bang-bindings "(fn ([!open] !open) ([!open value] value))")))
+      "fn multi arity reports only binding sites"))
+
+(deftest bang-prefixed-defn-parameter
+  (is (= 1 (count (bang-bindings "(defn open [!value] !value)")))
+      "defn parameter reports only binding sites"))
+
+(deftest bang-prefixed-defn-private-parameter
+  (is (= 1 (count (bang-bindings "(defn- open [!value] !value)")))
+      "defn private parameter reports only binding sites"))
+
+(deftest bang-prefixed-defn-multi-arity
+  (is (= 2 (count (bang-bindings "(defn open ([!x] !x) ([!x y] y))")))
+      "defn multi arity reports only binding sites"))
+
+(deftest bang-prefixed-keys-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:keys [!open]} m] !open)")))
+      "keys destructuring reports only binding sites"))
+
+(deftest bang-prefixed-as-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:as !open} m] !open)")))
+      "as destructuring reports only binding sites"))
+
+(deftest bang-prefixed-vector-destructuring
+  (is (= 3 (count (bang-bindings "(let [[!open & !rest :as !all] xs] !open)")))
+      "vector destructuring reports only binding sites"))
+
+(deftest bang-prefixed-or-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:keys [!open] :or {!open false}} m] !open)")))
+      "or destructuring reports only binding sites"))
+
+(deftest bang-prefixed-or-only-destructuring
+  (is (empty? (bang-bindings "(let [{:or {!open false}} m] nil)"))
+      "or key alone binds nothing"))
+
+(deftest bang-prefixed-explicit-destructuring
+  (is (= 1 (count (bang-bindings "(let [{!open :open} m] !open)")))
+      "explicit destructuring reports only binding sites"))
+
+(deftest bang-prefixed-nested-destructuring
+  (is (= 3 (count (bang-bindings "(fn [{:keys [items] :as !all} [!first {:keys [!last]}]] !all)")))
+      "nested destructuring reports only binding sites"))
+
+(deftest bang-prefixed-namespaced-keys-destructuring
+  (is (= 1 (count (bang-bindings "(let [{:app/keys [!open]} m] !open)")))
+      "namespaced keys destructuring reports only binding sites"))
+
+(deftest bang-prefixed-keyword-keys-destructuring
+  (is (= 2 (count (bang-bindings "(let [{:keys [:!open :!ready]} m] !open)")))
+      "keyword keys destructuring reports only binding sites"))
+
+(deftest bang-prefixed-def-name
+  (is (= 1 (count (bang-bindings "(def !open (atom false))")))
+      "def name reports only binding sites"))
+
+(deftest bang-prefixed-defonce-name
+  (is (= 1 (count (bang-bindings "(defonce !open (atom false))")))
+      "defonce name reports only binding sites"))
+
+(deftest bang-prefixed-metadata-binding
+  (is (= 1 (count (bang-bindings "(let [^String !open value] !open)")))
+      "metadata binding reports only binding sites"))
+
+(deftest bang-prefixed-metadata-def-name
+  (is (= 1 (count (bang-bindings "(def ^:private !open (atom false))")))
+      "metadata def name reports only binding sites"))
+
+(deftest bang-prefixed-discarded-binding-entry
+  (is (= 1 (count (bang-bindings "(let [#_!ignored !open #_false true] !open)")))
+      "discarded binding entry reports only binding sites"))
+
+(deftest bang-prefixed-ending-bang
+  (is (= 0 (count (bang-bindings "(defn save-draft! [draft] draft)")))
+      "ending bang reports only binding sites"))
+
+(deftest bang-prefixed-bang-alone
+  (is (= 0 (count (bang-bindings "(let [! true] !)")))
+      "bang alone reports only binding sites"))
+
+(deftest bang-prefixed-internal-bang
+  (is (= 0 (count (bang-bindings "(let [not!= true] not!=)")))
+      "internal bang reports only binding sites"))
+
+(deftest bang-prefixed-keyword
+  (is (= 0 (count (bang-bindings "(let [open :!open] open)")))
+      "keyword reports only binding sites"))
+
+(deftest bang-prefixed-uses
+  (is (= 0 (count (bang-bindings "(do !open (!save value) @!value)")))
+      "uses reports only binding sites"))
+
+(deftest bang-prefixed-quoted
+  (is (= 0 (count (bang-bindings "'(let [!open false] !open)")))
+      "quoted reports only binding sites"))
+
+(deftest bang-prefixed-quote-form
+  (is (= 0 (count (bang-bindings "(quote (let [!open false] !open))")))
+      "quote form reports only binding sites"))
+
+(deftest bang-prefixed-syntax-quoted
+  (is (= 0 (count (bang-bindings "`(let [!open false] ~!open)")))
+      "syntax quoted reports only binding sites"))
+
+(deftest bang-prefixed-comment-form
+  (is (= 0 (count (bang-bindings "(comment (let [!open false] !open))")))
+      "comment form reports only binding sites"))
+
+(deftest bang-prefixed-discarded-form
+  (is (= 0 (count (bang-bindings "#_(let [!open false] !open) nil")))
+      "discarded form reports only binding sites"))
+
+(deftest bang-prefixed-foreign-with-let
+  (is (= 0 (count (bang-bindings "(lib/with-let [!open false] !open)")))
+      "foreign with let reports only binding sites"))
+
+(deftest bang-prefixed-foreign-let
+  (is (= 0 (count (bang-bindings "(lib/let [!open false] !open)")))
+      "foreign let reports only binding sites"))
+
+(deftest bang-prefixed-body-vector
+  (is (= 0 (count (bang-bindings "(fn [] [!open])")))
+      "body vector reports only binding sites"))
+
+(deftest bang-prefixed-initializer-keyword
+  (is (= 0 (count (bang-bindings "(let [open {:!open true}] open)")))
+      "initializer keyword reports only binding sites"))
+
+(deftest bang-prefixed-destructuring-lookup
+  (is (= 0 (count (bang-bindings "(let [{open !lookup} m] open)")))
+      "destructuring lookup reports only binding sites"))
+
+(deftest bang-prefixed-or-default-use
+  (is (= 0 (count (bang-bindings "(let [{:keys [open] :or {open !default}} m] open)")))
+      "or default use reports only binding sites"))
+
+(deftest bang-prefixed-plain-hint
+  (is (= "Name it `open`." (:hint (first (bang-bindings "(let [!open false] !open)"))))
+      "unbound plain name is the suggested name"))
+
+(deftest bang-prefixed-same-form-clash
+  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+         (:hint (first (bang-bindings "(let [open false !open (atom false)] !open)"))))
+      "atom initializer suggests a ref name on a clash"))
+
+(deftest bang-prefixed-use-ref-clash
+  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+         (:hint (first (bang-bindings "(fn [open] (let [!open (hooks/use-ref nil)] !open))"))))
+      "use-ref initializer suggests a ref name on an enclosing clash"))
+
+(deftest bang-prefixed-generic-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(fn [open !open] !open)"))))
+      "parameter clash asks for another name"))
+
+(deftest bang-prefixed-enclosing-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(let [open false] (let [!open true] !open))"))))
+      "enclosing binding prevents suggesting its name"))
+
+(deftest bang-prefixed-finding-location
+  (is (= {:type :bang-prefixed-binding
+          :kw '!open
+          :form "(let [!open false] !open)"
+          :file "views.cljs"
+          :row 2
+          :col 9
+          :hint "Name it `open`."
+          :test "widget"}
+         (first (bang-bindings "(defn widget []\n  (let [!open false] !open))")))
+      "finding points at the name and carries its enclosing definition"))
+
+(deftest bang-prefixed-no-test-name
+  (is (not (contains? (first (bang-bindings "(let [!open false] !open)")) :test))
+      "top-level expression has no test name"))
+
+(deftest bang-prefixed-multiple-binding-sites
+  (is (= ['!open '!ready] (mapv :kw (bang-bindings "(let [!open false !ready true] [!open !ready !open])")))
+      "each binding is reported once"))
+
+(deftest bang-prefixed-empty-binding-form
+  (is (empty? (bang-bindings "(let []) (fn []) (def)"))
+      "empty forms have no binding to report"))
+
+(deftest bang-prefixed-fn-literal
+  (is (= ['!open] (mapv :kw (bang-bindings "#(let [!open false] !open)")))
+      "binding form directly inside fn literal reports its binding"))
+
+(deftest bang-prefixed-reader-conditional-keys
+  (doseq [entry [":keys" ":syms" ":strs"]]
+    (is (empty? (:bang-prefixed-binding
+                 (parse idioms/group ns-info "views.cljc"
+                        [(str "(let [{" entry " [#?(:clj a :cljs b)]} {}] nil)")])))
+        "plain names in both written branches are readable")
+    (is (= #{'!a '!b}
+           (->> (parse idioms/group ns-info "views.cljc"
+                       [(str "(let [{" entry " [#?(:clj !a :cljs !b)]} {}] nil)")])
+                :bang-prefixed-binding
+                (map :kw)
+                set))
+        "both written branches contribute destructured names")))
+
+(deftest bang-prefixed-unexpected-binding-shapes
+  (doseq [code ["(let [{:keys [nil 1 \"text\" [] #tag value]} {}] nil)"
+                "(let [{:as} {}] nil)"
+                "(let [{:or nil} {}] nil)"
+                "(let [#tag !value nil] nil)"
+                "(let [nil nil] nil)"
+                "(fn nil [!body])"
+                "(fn :unexpected [!body])"]]
+    (is (empty? (bang-bindings code))
+        "unreadable binding shapes are skipped")))
+
+(deftest bang-prefixed-fn-name
+  (is (= ['!go] (mapv :kw (bang-bindings "(fn !go [] !go)")))
+      "optional fn name is reported once"))
+
+(deftest bang-prefixed-defn-name
+  (is (= ['!go] (mapv :kw (bang-bindings "(defn !go [] true)")))
+      "defn name is reported"))
+
+(deftest bang-prefixed-defn-private-name
+  (is (= ['!go] (mapv :kw (bang-bindings "(defn- !go [] true)")))
+      "defn private name is reported"))
+
+(deftest bang-prefixed-function-preamble
+  (doseq [code ["(defn open \"Open.\" [!value] !value)"
+                "(defn open \"Open.\n\n  More.\" [!value] !value)"
+                "(defn open {:private true} [!value] !value)"
+                "(defn open \"Open.\" {:private true} ([!value] !value))"]]
+    (is (= ['!value] (mapv :kw (bang-bindings code)))
+        "docstrings and attribute maps before parameters bind nothing")))
+
+(deftest bang-prefixed-reader-conditional-parameter-vectors
+  (is (= ['!x '!y]
+         (mapv :kw (bang-bindings "(fn #?(:clj [!x] :cljs [!y]) nil)")))
+      "conditional parameter vectors contribute both written branches")
+  (is (empty? (bang-bindings "(fn #?(:clj [] :cljs []) [!body])"))
+      "body vector after conditional parameters binds nothing"))
+
+(deftest bang-prefixed-reader-conditional-arities
+  (is (= ['!x '!y '!z]
+         (mapv :kw (bang-bindings "(fn #?(:clj ([!x] nil) :cljs ([!y] nil)) ([!z extra] nil))")))
+      "conditional whole arities and following arities contribute parameters")
+  (is (empty? (bang-bindings "(fn #?(:clj ([] [!body]) :cljs ([] [!other])))"))
+      "body vectors inside conditional arities bind nothing"))
+
+(deftest bang-prefixed-namespaced-map-destructuring
+  (is (= ['!x] (mapv :kw (bang-bindings "(let [#:app{:keys [!x]} {:app/!x 1}] !x)")))
+      "namespaced map wrapper preserves destructured bindings"))
+
+(deftest bang-prefixed-spliced-binding-pairs
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(let [#?@(:clj [!a 1] :cljs [!b 2]) !c 3] nil)")))
+      "splice branches and following bindings retain their pairing"))
+
+(deftest bang-prefixed-spliced-initializer-uses
+  (is (empty? (bang-bindings "(let [#?@(:clj [a !source] :cljs [b !other])] nil)"))
+      "initializer uses inside splice branches bind nothing"))
+
+(deftest bang-prefixed-case-constant
+  (is (empty? (bang-bindings "(case (quote (let [!a 1])) ((let [!a 1])) true false)"))
+      "binding forms inside case constants are data"))
+
+(deftest bang-prefixed-metadata-keys-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(let [{:keys [^String open !open]} {}] [open !open])"))))
+      "metadata wrapped key name prevents a conflicting suggestion"))
+
+(deftest bang-prefixed-metadata-in-keys
+  (is (= ['!open] (mapv :kw (bang-bindings "(fn [{:keys [^String !open]}] !open)")))
+      "metadata in keys keeps the binding token"))
+
+(deftest bang-prefixed-reader-conditional-parameter
+  (is (= ['!server '!client] (mapv :kw (bang-bindings "(fn [#?(:clj !server :cljs !client)] nil)")))
+      "both written reader branches bind names"))
+
+(deftest discarded-case-result-is-left-alone
+  (is (every? empty? (vals (parse ["(case x #_#_13 (when (not x) x) 27 :escape true)"])))
+      "discarded case result never reaches the candidate checks"))
+
+(deftest bang-prefixed-multiple-map-bindings
+  (is (= #{'!first '!second '!third}
+         (set (map :kw (bang-bindings "(let [{!first :first !second :second !third :third} m] !first)"))))
+      "every explicit map entry contributes its binding"))
+
+(deftest bang-prefixed-multiple-default-keys
+  (is (= ['!first '!second]
+         (mapv :kw (bang-bindings "(let [{:keys [!first !second] :or {!first false !second true}} m] nil)")))
+      "default keys add no finding to their bindings"))
+
+(deftest bang-prefixed-conditional-default-keeps-binding-site
+  (is (= [[1 15]]
+         (mapv (juxt :row :col) (bang-bindings "(let [{:keys [!x] :or #?(:clj {!x 0} :cljs {!x 1})} {}] !x)")))
+      "conditional default reports binding token once"))
+
+(deftest bang-prefixed-merge-keeps-platform-clash
+  (is (= ["`open` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn [!open #?(:clj open :cljs other)] @!open)")))
+      "clash on one platform keeps clash hint"))
+
+(deftest bang-prefixed-merge-keeps-later-platform-clash
+  (is (= ["`open` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn [!open #?(:clj other :cljs open)] @!open)")))
+      "clash on later platform keeps clash hint"))
+
+(deftest bang-prefixed-keys-symbol-is-a-local
+  (is (empty? (bang-bindings "(fn [{keys [!lookup]}] keys)"))
+      "symbol named keys binds a local and its lookup expression binds nothing"))
+
+(deftest bang-prefixed-def-initializer-clash
+  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+         (:hint (first (bang-bindings "(let [open false] (def !open \"State.\" (atom false)))"))))
+      "def initializer follows its name and optional docstring"))
+
+(deftest bang-prefixed-other-call-initializer-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(let [open false !open (load-value)] !open)"))))
+      "ordinary call initializer does not suggest a ref name"))
+
+(deftest bang-prefixed-vector-initializer-clash
+  (is (= "`open` is already bound; pick another name."
+         (:hint (first (bang-bindings "(let [open false !open [atom false]] !open)"))))
+      "vector starting with atom does not suggest a ref name"))
+
+(deftest bang-prefixed-trailing-bang-local
+  (is (empty? (bang-bindings "(let [save-draft! persist] (save-draft! draft))"))
+      "trailing bang on a local binding is left alone"))
+
+(deftest bang-prefixed-partial-reader-splice
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(let [#?@(:clj [!a] :cljs [!b]) 1 !c 2] nil)")))
+      "partial splice preserves following binding pairs"))
+
+(deftest bang-prefixed-spliced-map-lookup-values
+  (let [findings (bang-bindings "(fn [!key] (let [{#?@(:clj [a !key] :cljs [b !key])} {}] nil))")]
+    (is (= [['!key 1 6]] (mapv (juxt :kw :row :col) findings))
+        "parameter is reported once and map lookup values bind nothing")))
+
+(deftest bang-prefixed-metadata-binding-container
+  (is (= ['!x] (mapv :kw (bang-bindings "(let ^:marked [!x 1] !x)")))
+      "metadata on binding vector preserves its pairs"))
+
+(deftest bang-prefixed-metadata-keys-container
+  (is (= ['!x] (mapv :kw (bang-bindings "(let [{:keys ^:marked [!x]} {}] !x)")))
+      "metadata on keyed name vector preserves its names"))
+
+(deftest bang-prefixed-conditional-binding-container
+  (is (= ['!a '!b]
+         (mapv :kw (bang-bindings "(let #?(:clj [!a 1] :cljs [!b 2]) nil)")))
+      "conditional binding vector reports both written branches"))
+
+(deftest bang-prefixed-conditional-keyed-name-container
+  (doseq [entry [":keys" ":syms" ":strs"]]
+    (is (= ['!a '!b]
+           (mapv :kw (bang-bindings (str "(let [{" entry " #?(:clj [!a] :cljs [!b])} {}] nil)"))))
+        "conditional keyed name vector reports both written branches")))
+
+(deftest bang-prefixed-conditional-letfn-entry
+  (is (= ['!a '!x '!b '!y]
+         (mapv :kw (bang-bindings "(letfn [#?(:clj (!a [!x] !x) :cljs (!b [!y] !y))] nil)")))
+      "conditional letfn entry reports both names and their parameters"))
+
+(deftest bang-prefixed-conditional-function-name
+  (doseq [head ["fn" "defn" "defn-"]]
+    (is (= ['!foo '!bar '!x]
+           (mapv :kw (bang-bindings (str "(" head " #?(:clj !foo :cljs !bar) [!x] nil)"))))
+        "conditional function names preserve following parameters")))
+
+(deftest bang-prefixed-conditional-function-docstring
+  (is (= ['!x]
+         (mapv :kw (bang-bindings "(defn f #?(:clj \"Doc.\" :cljs \"Doc.\") [!x] nil)")))
+      "conditional docstring preserves following parameters once"))
+
+(deftest bang-prefixed-enclosing-metadata-key-clash
+  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+         (:hint (first (bang-bindings "(let [{:keys [^String open]} {}] (let [!open (atom open)] @!open))"))))
+      "enclosing metadata wrapped key prevents a conflicting suggestion"))
+
+(deftest bang-prefixed-conditional-function-attributes
+  (is (= ['!x]
+         (mapv :kw (bang-bindings "(defn f #?(:clj {:private true} :cljs {:export true}) [!x] nil)")))
+      "conditional attributes preserve following parameters once"))
+
+(deftest bang-prefixed-spliced-letfn-entries
+  (is (= ['!a '!x '!b '!y '!c '!z]
+         (mapv :kw (bang-bindings "(letfn [#?@(:clj [(!a [!x] !x)] :cljs [(!b [!y] !y)]) (!c [!z] !z)] nil)")))
+      "spliced declarations and following entry retain their names and parameters"))
+
+(deftest bang-prefixed-projection-preserves-positions
+  (let [findings (bang-bindings "(defn f\n  #?(:clj [!same] :cljs [!same])\n  nil)")]
+    (is (= [['!same 2 12] ['!same 2 26]] (mapv (juxt :kw :row :col) findings))
+        "same spelling at different written positions produces separate findings")
+    (is (= #{"(defn f #?(:clj [!same] :cljs [!same]) nil)"} (set (map :form findings)))
+        "finding retains original conditional source")))
+
+(deftest bang-prefixed-plain-bindings-skip-projection
+  (with-redefs [parser/clj-view (fn [_] (throw (ex-info "unexpected clj projection" {})))
+                parser/cljs-view (fn [_] (throw (ex-info "unexpected cljs projection" {})))]
+    (is (= ['!x] (mapv :kw (bang-bindings "(defn f [!x] #?(:clj 1 :cljs 2))")))
+        "conditional in function body does not project its bindings")))
+
+(deftest bang-prefixed-projected-enclosing-clash
+  (let [findings (bang-bindings "(let [open false] (fn #?(:clj [!open] :cljs [!other]) nil))")]
+    (is (= ["`open` is already bound; pick another name." "Name it `other`."] (mapv :hint findings))
+        "projected parameters retain enclosing scope")))
+
+(deftest metadata-keyed-locals-hide-core-idioms
+  (doseq [[rule local code]
+          [[:nested-call-chain "filter" "(set (filter g (map h xs)))"]
+           [:cond-else-nil "cond" "(cond ready :yes :else nil)"]
+           [:negated-test "not" "(if (not ready) :yes :no)"]
+           [:into-empty "into" "(into [] (map f xs))"]
+           [:plus-minus-one "inc" "(+ x 1)"]
+           [:negated-equality "not=" "(not (= x y))"]
+           [:unconditional-cond-threading "cond->" "(cond-> x true inc)"]
+           [:vec-of-map-filter "mapv" "(vec (map f xs))"]
+           [:bang-prefixed-binding "let" "(let [!x 1] !x)"]]]
+    (is (= 1 (count (get (parse [code]) rule)))
+        "unshadowed core call produces its finding")
+    (is (empty? (get (parse [(str "(fn [{:keys [^:outer ^String " local "]}] " code ")")]) rule))
+        "metadata wrapped keyed local prevents a core rewrite")))
+
+(deftest bang-prefixed-conditional-later-arity
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(fn ([!a] nil) #?(:clj ([!b x] nil) :cljs ([!c x] nil)))")))
+      "conditional after plain arity contributes parameters from both branches"))
+
+(deftest bang-prefixed-spliced-later-arities
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(fn ([!a] nil) #?@(:clj [([!b x] nil)] :cljs [([!c x] nil)]))")))
+      "spliced arities after plain arity contribute both branches"))
+
+(deftest bang-prefixed-conditional-def-name
+  (is (= ['!a '!b]
+         (mapv :kw (bang-bindings "(def #?(:clj !a :cljs !b) (atom false))")))
+      "conditional def name reports both written branches"))
+
+(deftest bang-prefixed-conditional-arity-parameters
+  (is (= ['!a '!b '!c]
+         (mapv :kw (bang-bindings "(fn ([#?(:clj !a :cljs !b)] nil) ([!c x] nil))")))
+      "conditional inside first arity parameters preserves later plain arity"))
+
+(deftest bang-prefixed-conditional-parameters-after-preamble
+  (doseq [preamble ["{:private true}" "\"Doc.\"" "\"Doc.\n\nMore.\""]]
+    (is (= ['!a '!b]
+           (mapv :kw (bang-bindings (str "(defn f " preamble " [#?(:clj !a :cljs !b)] nil)"))))
+        "plain attributes and docstrings allow conditional parameters after them")))
+
+(deftest bang-prefixed-plain-arities-skip-projection
+  (with-redefs [parser/clj-view (fn [_] (throw (ex-info "unexpected clj projection" {})))
+                parser/cljs-view (fn [_] (throw (ex-info "unexpected cljs projection" {})))]
+    (is (= ['!x '!y]
+           (mapv :kw (bang-bindings "(fn ([!x] #?(:clj 1 :cljs 2)) ([!y extra] nil))")))
+        "conditional in arity body does not project parameters")))
+
+(deftest bang-prefixed-metadata-arities
+  (is (= ['!x '!y]
+         (mapv :kw (bang-bindings "(fn ^:marked ([!x] nil) ^:marked ([!y extra] nil))")))
+      "metadata wrapped arities preserve their parameter containers"))

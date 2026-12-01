@@ -43,7 +43,7 @@ screen-reader user cannot reach, name or tell apart, and a Spade selector that m
   `var-deref-in-test`, `js-hint-in-test`, `literal-constant-assertion`, `get-by-presence-check`, `lookup-helper-name`,
   `test-id-query-on-role`
 - `form-after-split-map`, `split-map-after-sibling`, `nested-call-chain`, `cond-else-nil`, `negated-test`, `into-empty`,
-  `plus-minus-one`, `negated-equality`, `unconditional-cond-threading`, `vec-of-map-filter`
+  `plus-minus-one`, `negated-equality`, `unconditional-cond-threading`, `vec-of-map-filter`, `bang-prefixed-binding`
 - `commented-out-code`, `restating-comment`, `color-literal`
 
 `dynamic-sites` is info-only — it never affects the exit code.

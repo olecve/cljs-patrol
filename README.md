@@ -73,7 +73,7 @@ Analysis is split into independent rule groups. By default all groups run.
   another that a `->` or `->>` thread would read top to bottom, a `cond` closing on an `:else nil` it returns anyway, an
   `if` or `when` whose test is a `not`, an `into` from a collection into an empty vector or set, a `+` or `-` of a
   literal `1` that `inc` or `dec` names, a `not` of an `=` that `not=` names, a `cond->` or `cond->>` clause whose test
-  is `true`, and a `vec` of a `map` or `filter` that `mapv` or `filterv` builds at once
+  is `true`, a `vec` of a `map` or `filter` that `mapv` or `filterv` builds at once, and a binding with a leading `!`
 - **[`comments`](docs/rules/comments.md)** — code left in a `;` comment, switched off rather than deleted, and a comment
   that says in words what the next line does
 - **[`css-order`](docs/rules/css-order.md)** — Spade style properties out of the

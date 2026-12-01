@@ -264,3 +264,8 @@
          (flagged [{:prop :tabIndex
                     :disallowed-for #{:div}}]
                   "(defn v [] [:div.x>button {:tabIndex 1}])"))))
+
+(deftest metadata-keyed-component-hides-refer
+  (is (empty? (flagged [(assoc aria-disabled :disallowed-for #{'app.ui.button/icon-button})]
+                       "(fn [{:keys [^:local icon-button]}] [icon-button {:aria-disabled true}])"))
+      "metadata wrapped component local hides configured referred component"))
