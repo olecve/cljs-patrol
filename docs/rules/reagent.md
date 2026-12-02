@@ -309,6 +309,101 @@ so `x/let`, `x/when` or a local `let` is left alone.
 
 </details>
 
+### Inline handler logic
+
+`inline-handler-logic` · cleanup — An inline event handler with bindings, nested functions, several actions or deep
+calls.
+
+```clojure
+;; flagged
+(defn save-button [item]
+  [:button {:on-click #(let [id (:id item)]
+                         (save id))}
+   "Save"])
+
+;; several actions
+[:button {:on-click (fn []
+                      (save)
+                      (close))}
+ "Save"]
+
+;; nested function
+[:button {:on-click #(swap! state (fn [s]
+                                    (assoc s :saved? true)))}
+ "Save"]
+
+;; deep calls
+[:button {:on-click #(save (prepare (normalize (:id item))))}
+ "Save"]
+
+;; fix
+(defn save-button [item]
+  (let [handle-item-click (fn []
+                            (let [id (:id item)]
+                              (save id)))]
+    [:button {:on-click handle-item-click}
+     "Save"]))
+
+;; fix: shared handler
+(defn- handle-dialog-click []
+  (save)
+  (close))
+
+(defn save-button []
+  [:button {:on-click handle-dialog-click}
+   "Save"])
+```
+
+**Left alone:**
+
+```clojure
+;; forwards plain values or looks one up
+[button {:on-click #(rf/dispatch [::select (:id item)])}
+ "Select"]
+
+;; converts an event value
+[:select {:on-change #(select-value (keyword (.. % -target -value)))}]
+
+;; leading event methods before one action
+[:form {:on-submit (fn [e]
+                     (.preventDefault e)
+                     (.stopPropagation e)
+                     (submit))}]
+
+;; handler named in the component's let
+(let [handle-dialog-click (fn []
+                            (save)
+                            (close))]
+  [button {:on-click handle-dialog-click}
+   "Save"])
+```
+
+<details>
+<summary>Details</summary>
+
+Hiccup describes the view. Move behavior to a named handler in the component's `let` or a `defn-`, named
+`handle-<thing>-<event>`: for `:on-click`, use `handle-<thing>-click`, replacing `<thing>` with what the handler acts
+on.
+
+The rule reads unqualified `:on-*` props on native elements and components through the group's usual props reader. It
+checks inline `#(...)` and `(fn ...)` literals, every arity, for `let`, `when-let`, `if-let`, `when-some`, `if-some`,
+`letfn`, Reagent's `with-let`, a nested function, more than one body form, or calls nested more than three deep. Binding
+and function heads resolve through the namespace's aliases and refers. Vectors and maps preserve call depth; `do`
+exposes its body without adding a call level. Leading `(.preventDefault e)` and `(.stopPropagation e)` calls on a symbol
+do not count toward the body-form limit, and still leave room for only one action. Other methods and trailing event
+methods count as body forms. Discarded forms (`#_`) and `(comment ...)` blocks inside the handler count as neither body
+forms nor calls.
+
+Named handlers and handlers bound outside the props map are left alone, as are data vectors, binding and parameter
+vectors, quoted and discarded code, comment blocks and style declarations. Both `'...` and `(quote ...)` keep Hiccup as
+data. A props map bound in a `let` is checked at its Hiccup use, once per use. Three call levels allow common
+event-value conversions; a fourth level asks for a name that explains the transformation.
+
+Baseline identities use the full normalized handler source, so formatting preserves an identity and changes beyond the
+first 120 characters still distinguish handlers.
+
+</details>
+
 ### Discarded Hiccup
 
 `discarded-hiccup` · bugs — Hiccup written in a body before its last form, which is built and dropped.

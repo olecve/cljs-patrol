@@ -24,7 +24,7 @@ src/cljs_patrol/
 ├── groups/             # One namespace per rule group
 │   ├── re_frame.clj    #   subs/events: unused, phantom, duplicate, effects
 │   ├── spade.clj       #   styles: unused, defattrs-as-data, selector shapes
-│   ├── reagent.clj     #   defclass-as-sole-attr, redundant into-hiccup
+│   ├── reagent.clj     #   Hiccup shapes, inline components and handler logic, controlled inputs
 │   ├── spade/          #   selector-shape helpers
 │   ├── a11y.clj        #   accessibility on literal Hiccup vectors
 │   ├── css_order.clj   #   CSS property order

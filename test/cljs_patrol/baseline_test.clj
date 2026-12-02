@@ -955,3 +955,22 @@
   (testing "it does not merge forms that differ"
     (is (not= (parser/normalize-form "(deref #'ns/x)")
               (parser/normalize-form "(deref #'ns/y)")))))
+
+(deftest inline-handler-baseline-uses-event-file-and-form
+  (let [finding {:kw :on-click
+                 :type :inline-handler-logic
+                 :form "#(do (save) (close))"
+                 :file "views.cljs"
+                 :row 2
+                 :col 21}
+        identity (baseline/issue->identity :inline-handler-logic finding)]
+    (is (= {:rule :inline-handler-logic
+            :kind :on-click
+            :file "views.cljs"
+            :form "#(do (save) (close))"}
+           identity)
+        "handler identity keeps event and body")
+    (is (= identity (baseline/issue->identity :inline-handler-logic (assoc finding :row 5 :col 8)))
+        "formatting does not change handler identity")
+    (is (not= identity (baseline/issue->identity :inline-handler-logic (assoc finding :kw :on-blur)))
+        "different event has its own identity")))

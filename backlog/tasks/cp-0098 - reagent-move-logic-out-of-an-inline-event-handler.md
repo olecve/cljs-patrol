@@ -1,7 +1,7 @@
 ---
 id: CP-0098
 title: "reagent: move logic out of an inline event handler"
-status: Idea
+status: Done
 labels: ["reagent"]
 created_date: "2026-12-01"
 updated_date: "2026-12-01"
