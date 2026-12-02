@@ -40,7 +40,8 @@
     :form-after-split-map :split-map-after-sibling :nested-call-chain
     :cond-else-nil :negated-test :into-empty :plus-minus-one :negated-equality
     :get-by-presence-check :literal-constant-assertion :unconditional-cond-threading
-    :test-id-query-on-role :inline-component :commented-out-code :restating-comment :vec-of-map-filter :bang-prefixed-binding
+    :test-id-query-on-role :inline-component :inline-handler-logic :commented-out-code :restating-comment :vec-of-map-filter
+    :bang-prefixed-binding
     :forbidden-prop})
 
 (def ^:private keyword-keyed-rules

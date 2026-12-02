@@ -75,7 +75,7 @@
                                     :inline-component []
                                     :discarded-hiccup []
                                     :remounting-branch []})]
-    (is (= 8 (count lines)))
+    (is (= 9 (count lines)))
     (is (= 1 (second (first lines))))
     (is (= 0 (second (second lines))))
     (is (= [["Empty fragment props:" 0]
@@ -83,8 +83,9 @@
             ["Inline component:" 0]
             ["Discarded hiccup:" 0]
             ["Remounting branch:" 0]
-            ["Controlled input dispatch:" 0]]
-           (take-last 6 lines)))))
+            ["Controlled input dispatch:" 0]
+            ["Inline handler logic:" 0]]
+           (take-last 7 lines)))))
 
 (defn- vector-findings
   "Walk `lines` the way the parser walks a file, and return the forms `rule` reports."
@@ -771,7 +772,8 @@
                  :form "[:input]"}
         result (group/analyze reagent/group {:declarations [finding {:type :other}]})]
     (is (= [finding] (:controlled-input-dispatch result)))
-    (is (= ["Controlled input dispatch:" 1] (last (group/summary-lines reagent/group result))))
+    (is (= ["Controlled input dispatch:" 1] (some #(when (= "Controlled input dispatch:" (first %)) %)
+                                                  (group/summary-lines reagent/group result))))
     (is (= :bugs (get (group/rule->tier reagent/group) :controlled-input-dispatch)))
     (is (= "controlled-input-dispatch" (get (group/docs-anchors reagent/group) :controlled-input-dispatch)))
     (is (= (str "This controlled text input dispatches a re-frame event on change. The queued update can reset its value "
@@ -798,3 +800,254 @@
     (is (empty? (list-findings rule :form library-aliases
                                [(str "(fn [{:keys [^:local " local "]}] " code ")")]))
         "metadata wrapped keyed local prevents core pattern inference")))
+
+(defn- inline-handlers [source]
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group
+                                {"views.cljs" (str "(ns demo.views (:require [reagent.core :as r]"
+                                                   " [re-frame.core :as rf] [ui.controls :as ui]))\n" source)})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "source parses without warnings")
+    (:inline-handler-logic results)))
+
+(deftest inline-handler-let-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(let [id (:id item)] (select id))}]")))
+      "let in shorthand handler is flagged"))
+
+(deftest inline-handler-when-let-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [] (when-let [id selected] (select id)))}]")))
+      "when-let is flagged"))
+
+(deftest inline-handler-if-let-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(if-let [id selected] (select id) (clear))}]")))
+      "if-let is flagged"))
+
+(deftest inline-handler-when-some-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(when-some [id selected] (select id))}]")))
+      "when-some is flagged"))
+
+(deftest inline-handler-if-some-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(if-some [id selected] (select id) (clear))}]")))
+      "if-some is flagged"))
+
+(deftest inline-handler-letfn-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(letfn [(save [] (submit))] (save))}]")))
+      "letfn is flagged"))
+
+(deftest inline-handler-with-let-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(r/with-let [id selected] (select id))}]")))
+      "reagent binding alias is resolved"))
+
+(deftest inline-handler-nested-binding-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(submit {:id (let [id selected] id)})}]")))
+      "binding inside map argument is flagged"))
+
+(deftest inline-handler-nested-fn-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(submit (fn [] selected))}]")))
+      "nested fn is flagged"))
+
+(deftest inline-handler-nested-shorthand-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [] (submit #(select id)))}]")))
+      "nested shorthand function is flagged"))
+
+(deftest inline-handler-nested-function-in-returned-data-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [] {:after #(submit)})}]")))
+      "function in returned map is flagged"))
+
+(deftest inline-handler-several-body-forms-are-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [] (save) (close))}]")))
+      "two body forms are flagged"))
+
+(deftest inline-handler-several-shorthand-do-forms-are-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(do (save) (close))}]")))
+      "shorthand do holds two body forms"))
+
+(deftest inline-handler-several-fn-do-forms-are-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [] (do (save) (close)))}]")))
+      "explicit do holds two body forms"))
+
+(deftest inline-handler-fourth-call-level-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(submit (prepare (normalize (:id item))))}]")))
+      "fourth call level is flagged"))
+
+(deftest inline-handler-depth-through-data-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click #(rf/dispatch [::select {:id (prepare (normalize (:id item)))}])}]")))
+      "vectors and maps preserve call depth"))
+
+(deftest inline-handler-component-props-are-read
+  (is (= 1 (count (inline-handlers "[ui/button {:on-click (fn [] (save) (close))}]")))
+      "aliased component props are read"))
+
+(deftest inline-handler-each-event-prop-is-reported
+  (is (= [:on-click :on-key-down]
+         (mapv :kw (inline-handlers "[:button {:on-click #(let [x id] (save x)) :on-key-down #(let [x id] (save x))}]")))
+      "each event gets its own finding"))
+
+(deftest inline-handler-multi-arity-body-is-read
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn clicked ([] (save)) ([e] (save e) (close)))}]")))
+      "each arity is checked without counting arities as body forms"))
+
+(deftest inline-handler-multi-arity-forwarding-is-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click (fn clicked ([] (save)) ([e] (save e)))}]"))
+      "one action per arity is left alone"))
+
+(deftest inline-handler-plain-arguments-are-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click #(select id :active 1 true nil \"x\" [id :x] {:id id})}]"))
+      "plain values in call arguments are left alone"))
+
+(deftest inline-handler-second-call-level-is-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click #(rf/dispatch [::select (:id item)])}]"))
+      "one nested lookup is left alone"))
+
+(deftest inline-handler-sibling-calls-are-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click (fn [] (submit (:id item) (name item)))}]"))
+      "depth measures nesting rather than total calls"))
+
+(deftest inline-handler-symbol-is-left-alone
+  (is (empty? (inline-handlers "(defn handle-save-click [] (save) (close)) [:button {:on-click handle-save-click}]"))
+      "named handler body is left alone"))
+
+(deftest inline-handler-external-let-binding-is-left-alone
+  (is (empty? (inline-handlers "(let [handle-save-click #(do (save) (close))] [:button {:on-click handle-save-click}])"))
+      "handler bound outside props is left alone"))
+
+(deftest inline-handler-leading-event-methods-are-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click (fn [e] (.preventDefault e) (.stopPropagation e) (submit))}]"))
+      "leading event methods and one action are left alone"))
+
+(deftest inline-handler-shorthand-event-methods-are-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click #(do (.preventDefault %) (submit))}]"))
+      "shorthand event method and one action are left alone"))
+
+(deftest inline-handler-trailing-event-method-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [e] (submit) (.stopPropagation e))}]")))
+      "allowance applies only before action"))
+
+(deftest inline-handler-event-methods-do-not-exempt-several-actions
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [e] (.preventDefault e) (save) (close))}]")))
+      "event method allowance still permits only one action"))
+
+(deftest inline-handler-event-methods-do-not-exempt-deep-calls
+  (is (= 1 (count (inline-handlers
+                   (str "[:button {:on-click (fn [e] (.preventDefault e) "
+                        "(submit (prepare (normalize (:id item)))))}]"))))
+      "event method allowance preserves depth limit"))
+
+(deftest inline-handler-other-methods-count-as-actions
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [e] (.focus e) (submit))}]")))
+      "other methods count as body forms"))
+
+(deftest inline-handler-event-method-with-extra-arguments-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [e] (.preventDefault e extra) (submit))}]")))
+      "only zero-argument event methods qualify"))
+
+(deftest inline-handler-event-method-with-computed-target-is-flagged
+  (is (= 1 (count (inline-handlers "[:button {:on-click (fn [e] (.preventDefault (event e)) (submit))}]")))
+      "computed method target counts as logic"))
+
+(deftest inline-handler-data-vectors-are-left-alone
+  (is (empty? (inline-handlers "[::event {:on-click #(let [x id] (save x))}]"))
+      "event vector is data"))
+
+(deftest inline-handler-non-event-props-are-left-alone
+  (is (empty? (inline-handlers "[:button {:render #(let [x id] (save x)) :app/on-click #(do (save) (close))}]"))
+      "only unqualified on- props are event handlers"))
+
+(deftest inline-handler-quoted-code-is-left-alone
+  (is (empty? (inline-handlers "'[:button {:on-click #(do (save) (close))}]"))
+      "quoted hiccup is left alone"))
+
+(deftest inline-handler-discarded-code-is-left-alone
+  (is (empty? (inline-handlers "#_[:button {:on-click #(do (save) (close))}]"))
+      "discarded hiccup is left alone"))
+
+(deftest inline-handler-comment-code-is-left-alone
+  (is (empty? (inline-handlers "(comment [:button {:on-click #(do (save) (close))}])"))
+      "comment block is left alone"))
+
+(deftest inline-handler-quoted-arguments-are-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click #(submit '(let [x id] (save x)))}]"))
+      "quoted arguments are data"))
+
+(deftest inline-handler-list-quoted-arguments-are-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click #(submit (quote (let [x id] (save x))))}]"))
+      "explicit quote is data"))
+
+(deftest inline-handler-lookalike-binding-head-is-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click #(other/let [x id] x)}]"))
+      "unrelated library head is left alone"))
+
+(deftest inline-handler-shadowed-binding-head-is-left-alone
+  (is (empty? (inline-handlers "(let [let custom] [:button {:on-click #(let [x id] x)}])"))
+      "local head is left alone"))
+
+(deftest inline-handler-empty-body-is-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click (fn [])}]"))
+      "empty body has no logic"))
+
+(deftest inline-handler-single-do-action-is-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click #(do (submit (:id item)))}]"))
+      "do does not increase call depth"))
+
+(deftest inline-handler-cljc-projects-cljs-branch
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group
+                                {"views.cljc" (str "(ns demo.views)\n"
+                                                   "#?(:clj [:button {:on-click #(do (save) (close))}]\n"
+                                                   "   :cljs [:button {:on-blur #(let [id selected] (save id))}])")})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "reader conditional parses without warnings")
+    (is (= [:on-blur] (mapv :kw (:inline-handler-logic results)))
+        "only cljs event is reported")))
+
+(deftest inline-handler-finding-and-hint-identify-event
+  (let [finding (first (inline-handlers "[:button {:on-key-down (fn [] (save) (close))}]"))]
+    (is (= {:kw :on-key-down
+            :type :inline-handler-logic
+            :form "(fn [] (save) (close))"
+            :row 2
+            :col 24
+            :hint "Move the body to a named handler in the component's let or a defn-: handle-<thing>-key-down."}
+           (dissoc finding :file :tier))
+        "hint derives event from prop and keeps thing placeholder")
+    (is (str/ends-with? (:file finding) "/views.cljs")
+        "finding includes source file")))
+
+(deftest inline-handler-coexists-with-controlled-input-finding
+  (let [{:keys [results]}
+        (temp-project/run-group reagent/group
+                                {"views.cljs" (str "(ns demo.views (:require [re-frame.core :as rf]))\n"
+                                                   "[:input {:value text :on-change #(let [v %] (rf/dispatch [::text v]))}]")})]
+    (is (= 1 (count (:controlled-input-dispatch results)))
+        "controlled input rule still reports")
+    (is (= 1 (count (:inline-handler-logic results)))
+        "inline handler rule also reports")))
+
+(deftest inline-handler-rule-is-registered
+  (let [finding {:kw :on-click
+                 :type :inline-handler-logic
+                 :file "views.cljs"
+                 :row 1
+                 :col 21}
+        result (group/analyze reagent/group {:declarations [finding]
+                                             :usages []})]
+    (is (= [finding] (:inline-handler-logic result))
+        "analysis keeps inline handler findings")
+    (is (= ["Inline handler logic:" 1] (last (group/summary-lines reagent/group result)))
+        "summary includes inline handler count")
+    (is (not (group/failed? reagent/group result))
+        "cleanup rule does not fail by default")
+    (is (= :cleanup (get (group/rule->tier reagent/group) :inline-handler-logic))
+        "rule belongs to cleanup tier")
+    (is (= "inline-handler-logic" (get (group/docs-anchors reagent/group) :inline-handler-logic))
+        "rule has documentation anchor")
+    (is (= #{:cljs} (group/platforms reagent/group))
+        "rule inherits cljs platform")
+    (is (= (str "This inline event handler contains logic. Move the body to a named handler in the component's let "
+                "or a defn-, named handle-<thing>-<event>.")
+           (get (group/suggestions reagent/group) :inline-handler-logic))
+        "message explains extraction and handler naming")))
+
+(deftest inline-handler-third-call-level-is-left-alone
+  (is (empty? (inline-handlers "[:select {:on-change #(select-value (keyword (.. % -target -value)))}]"))
+      "three call levels allow event value conversion"))

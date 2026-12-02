@@ -683,16 +683,86 @@
              :row row
              :col col}))))))
 
+(def ^:private handler-max-body-forms 1)
+
+(def ^:private handler-max-call-depth 3)
+
+(def ^:private handler-binding-heads
+  #{'cljs.core/let 'cljs.core/let* 'cljs.core/when-let 'cljs.core/if-let
+    'cljs.core/when-some 'cljs.core/if-some 'cljs.core/letfn 'cljs.core/letfn*
+    'reagent.core/with-let})
+
+(defn- event-method? [loc]
+  (let [[head target :as forms] (parser/written-child-locs loc)]
+    (and (= :list (z/tag loc))
+         (contains? #{".preventDefault" ".stopPropagation"} (some-> head parser/raw))
+         (= 2 (count forms))
+         (some? (parser/sym-name target)))))
+
+(declare handler-body-logic? handler-expression-logic?)
+
+(defn- handler-call-logic? [loc ns-info depth]
+  (or (heads/resolve-head loc ns-info handler-binding-heads)
+      (if (heads/resolve-head loc ns-info #{'cljs.core/do})
+        (handler-body-logic? (rest (parser/written-child-locs loc)) ns-info depth)
+        (or (> depth handler-max-call-depth)
+            (some #(handler-expression-logic? % ns-info (inc depth))
+                  (parser/written-child-locs loc))))))
+
+(defn- handler-expression-logic? [loc ns-info depth]
+  (when-not (or (hiccup/unrendered-form? loc)
+                (and (= :list (z/tag loc))
+                     (heads/resolve-head loc ns-info #{'cljs.core/quote 'cljs.core/var 'cljs.core/comment})))
+    (case (z/tag loc)
+      :fn true
+      :list (or (heads/resolve-head loc ns-info function-heads)
+                (handler-call-logic? loc ns-info depth))
+      (some #(handler-expression-logic? % ns-info depth) (parser/written-child-locs loc)))))
+
+(defn- handler-body-logic? [body ns-info depth]
+  (or (> (count (drop-while event-method? body)) handler-max-body-forms)
+      (some #(handler-expression-logic? % ns-info depth) body)))
+
+(defn- inline-handler-logic? [loc ns-info]
+  (case (some-> loc z/tag)
+    :fn (handler-call-logic? loc ns-info 1)
+    :list (when (heads/resolve-head loc ns-info function-heads)
+            (some #(handler-body-logic? (:body %) ns-info 1)
+                  (heads/arities (some-> loc z/down z/right))))
+    nil))
+
+(defn- inline-handler-findings [loc ns-info file]
+  (when (and (hiccup-element? loc) (not (inside-comment-form? loc)))
+    (->> loc
+         hiccup/attrs-info
+         :attrs
+         (keep (fn [[prop value]]
+                 (when (and (nil? (namespace prop))
+                            (str/starts-with? (name prop) "on-")
+                            (inline-handler-logic? value ns-info))
+                   (let [[row col] (parser/position value)]
+                     {:kw prop
+                      :type :inline-handler-logic
+                      :form (parser/source-snippet value)
+                      :file file
+                      :row row
+                      :col col
+                      :hint (str "Move the body to a named handler in the component's let or a defn-: handle-<thing>-"
+                                 (subs (name prop) 3) ".")})))))))
+
 (defn- handle-vector
   [loc ns-info file]
   (when-not (hiccup/inside-non-hiccup-form? loc)
-    (when-let [finding (cond
-                         (empty-fragment-props? loc) (empty-fragment-props-finding loc file)
-                         (redundant-fragment? loc ns-info) (redundant-fragment-finding loc file)
-                         :else (controlled-input-dispatch-finding loc ns-info file))]
-      {:decls [(hiccup/add-note finding (hiccup/mixed-schema-note loc))]
-       :usages []
-       :dynamics []})))
+    (let [finding (cond
+                    (empty-fragment-props? loc) (empty-fragment-props-finding loc file)
+                    (redundant-fragment? loc ns-info) (redundant-fragment-finding loc file)
+                    :else (controlled-input-dispatch-finding loc ns-info file))
+          findings (cond-> (vec (inline-handler-findings loc ns-info file))
+                     finding (conj finding))]
+      (when (seq findings)
+        {:decls (mapv #(hiccup/add-note % (hiccup/mixed-schema-note loc)) findings)
+         :usages []
+         :dynamics []}))))
 
 (defn- analyze* [{:keys [declarations usages]}]
   (let [style-decls (filter #(= :defclass (:type %)) declarations)
@@ -709,7 +779,8 @@
         inline-component (filter #(= :inline-component (:type %)) declarations)
         discarded-hiccup (filter #(= :discarded-hiccup (:type %)) declarations)
         remounting-branch (filter #(= :remounting-branch (:type %)) declarations)
-        controlled-input-dispatch (filter #(= :controlled-input-dispatch (:type %)) declarations)]
+        controlled-input-dispatch (filter #(= :controlled-input-dispatch (:type %)) declarations)
+        inline-handler-logic (filter #(= :inline-handler-logic (:type %)) declarations)]
     {:defclass-as-sole-attr (vec defclass-as-sole-attr)
      :redundant-into-hiccup (vec redundant-into)
      :empty-fragment-props (vec empty-fragment-props)
@@ -717,7 +788,8 @@
      :inline-component (vec inline-component)
      :discarded-hiccup (vec discarded-hiccup)
      :remounting-branch (vec remounting-branch)
-     :controlled-input-dispatch (vec controlled-input-dispatch)}))
+     :controlled-input-dispatch (vec controlled-input-dispatch)
+     :inline-handler-logic (vec inline-handler-logic)}))
 
 (defn- summary-lines* [{:keys [defclass-as-sole-attr
                                redundant-into-hiccup
@@ -726,7 +798,8 @@
                                inline-component
                                discarded-hiccup
                                remounting-branch
-                               controlled-input-dispatch]}]
+                               controlled-input-dispatch
+                               inline-handler-logic]}]
   [["defclass as sole attr:" (count defclass-as-sole-attr)]
    ["Redundant into-hiccup:" (count redundant-into-hiccup)]
    ["Empty fragment props:" (count empty-fragment-props)]
@@ -734,7 +807,8 @@
    ["Inline component:" (count inline-component)]
    ["Discarded hiccup:" (count discarded-hiccup)]
    ["Remounting branch:" (count remounting-branch)]
-   ["Controlled input dispatch:" (count controlled-input-dispatch)]])
+   ["Controlled input dispatch:" (count controlled-input-dispatch)]
+   ["Inline handler logic:" (count inline-handler-logic)]])
 
 (defn- failed?* [{:keys [discarded-hiccup]}]
   (boolean (seq discarded-hiccup)))
@@ -768,6 +842,9 @@
      :remounting-branch
      (str "The branches of a condition render the same child under different elements, so React mounts it again when "
           "the condition flips, and keyboard focus inside it falls to the page. Keep the same elements around it.")
+     :inline-handler-logic
+     (str "This inline event handler contains logic. Move the body to a named handler in the component's let "
+          "or a defn-, named handle-<thing>-<event>.")
      :controlled-input-dispatch
      (str "This controlled text input dispatches a re-frame event on change. The queued update can reset its value "
           "during CJK IME composition and lose characters. Keep the text in local state and commit on blur, "
@@ -780,7 +857,8 @@
      :inline-component "inline-component"
      :discarded-hiccup "discarded-hiccup"
      :remounting-branch "remounting-branch"
-     :controlled-input-dispatch "controlled-input-dispatch"})
+     :controlled-input-dispatch "controlled-input-dispatch"
+     :inline-handler-logic "inline-handler-logic"})
   (rule->tier [_]
     {:defclass-as-sole-attr :deprecations
      :redundant-into-hiccup :cleanup
@@ -789,7 +867,8 @@
      :inline-component :cleanup
      :discarded-hiccup :bugs
      :remounting-branch :bugs
-     :controlled-input-dispatch :bugs})
+     :controlled-input-dispatch :bugs
+     :inline-handler-logic :cleanup})
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
