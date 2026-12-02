@@ -391,11 +391,16 @@ checks inline `#(...)` and `(fn ...)` literals, every arity, for `let`, `when-le
 and function heads resolve through the namespace's aliases and refers. Vectors and maps preserve call depth; `do`
 exposes its body without adding a call level. Leading `(.preventDefault e)` and `(.stopPropagation e)` calls on a symbol
 do not count toward the body-form limit, and still leave room for only one action. Other methods and trailing event
-methods count as body forms.
+methods count as body forms. Discarded forms (`#_`) and `(comment ...)` blocks inside the handler count as neither body
+forms nor calls.
 
-Named handlers and handlers bound outside the props map are left alone, as are data vectors, quoted and discarded code,
-comment blocks and style declarations. Three call levels allow common event-value conversions; a fourth level asks for a
-name that explains the transformation.
+Named handlers and handlers bound outside the props map are left alone, as are data vectors, binding and parameter
+vectors, quoted and discarded code, comment blocks and style declarations. Both `'...` and `(quote ...)` keep Hiccup as
+data. A props map bound in a `let` is checked at its Hiccup use, once per use. Three call levels allow common
+event-value conversions; a fourth level asks for a name that explains the transformation.
+
+Baseline identities use the full normalized handler source, so formatting preserves an identity and changes beyond the
+first 120 characters still distinguish handlers.
 
 </details>
 

@@ -720,8 +720,11 @@
       (some #(handler-expression-logic? % ns-info depth) (parser/written-child-locs loc)))))
 
 (defn- handler-body-logic? [body ns-info depth]
-  (or (> (count (drop-while event-method? body)) handler-max-body-forms)
-      (some #(handler-expression-logic? % ns-info depth) body)))
+  (let [body (remove #(or (= :uneval (z/tag %))
+                          (heads/resolve-head % ns-info #{'cljs.core/comment}))
+                     body)]
+    (or (> (count (drop-while event-method? body)) handler-max-body-forms)
+        (some #(handler-expression-logic? % ns-info depth) body))))
 
 (defn- inline-handler-logic? [loc ns-info]
   (case (some-> loc z/tag)
@@ -731,8 +734,40 @@
                   (heads/arities (some-> loc z/down z/right))))
     nil))
 
+(defn- handler-binding-vector?
+  "True when loc is a binding or parameter vector, which the file walk also visits as a vector."
+  [loc]
+  (let [site (heads/site loc)
+        parent (z/up site)
+        head (heads/parent-head loc)]
+    (or (and (contains? #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some"
+                          "when-first" "binding" "with-open" "with-redefs" "with-let" "with-local-vars"
+                          "doseq" "for" "dotimes" "go-loop" "letfn" "letfn*"} head)
+             (identical? (z/node site) (some-> parent parser/written-child-locs second z/node)))
+        (and (= ":let" (some-> site z/left parser/raw))
+             (= :vector (some-> parent z/tag))
+             (handler-binding-vector? parent))
+        (some (fn [function]
+                (let [function-head (some-> function z/down parser/sym-name)]
+                  (when (or (contains? #{"fn" "fn*" "defn" "defn-" "defmacro" "defmethod" "defc"} function-head)
+                            (and function (heads/method-definition? function))
+                            (contains? #{"letfn" "letfn*"} (some-> function z/up heads/parent-head)))
+                    (some #(identical? (z/node loc) (z/node (:params %)))
+                          (heads/arities (cond-> (some-> function z/down z/right)
+                                           (= "defmethod" function-head) z/right
+                                           (= "defmethod" function-head) z/right))))))
+              [parent (some-> parent z/up)]))))
+
+(defn- inside-handler-data?
+  "True when a comment or explicit quote encloses loc, including forms inside their data."
+  [loc ns-info]
+  (some #(heads/resolve-head % ns-info #{'cljs.core/comment 'cljs.core/quote})
+        (take-while some? (rest (iterate z/up loc)))))
+
 (defn- inline-handler-findings [loc ns-info file]
-  (when (and (hiccup-element? loc) (not (inside-comment-form? loc)))
+  (when (and (hiccup-element? loc)
+             (not (handler-binding-vector? loc))
+             (not (inside-handler-data? loc ns-info)))
     (->> loc
          hiccup/attrs-info
          :attrs
@@ -743,7 +778,7 @@
                    (let [[row col] (parser/position value)]
                      {:kw prop
                       :type :inline-handler-logic
-                      :form (parser/source-snippet value)
+                      :form (parser/normalize-form (parser/raw value))
                       :file file
                       :row row
                       :col col

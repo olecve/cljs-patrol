@@ -1,7 +1,9 @@
 (ns cljs-patrol.groups.reagent-test
   (:require
+   [cljs-patrol.baseline :as baseline]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.reagent :as reagent]
+   [cljs-patrol.parser :as parser]
    [cljs-patrol.temp-project :as temp-project]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
@@ -1051,3 +1053,121 @@
 (deftest inline-handler-third-call-level-is-left-alone
   (is (empty? (inline-handlers "[:select {:on-change #(select-value (keyword (.. % -target -value)))}]"))
       "three call levels allow event value conversion"))
+
+(deftest inline-handler-binding-vector-is-left-alone
+  (is (empty? (inline-handlers "(let [callbacks {:on-click #(do (save) (close))}] (register callbacks))"))
+      "binding vector does not render callbacks"))
+
+(deftest inline-handler-bound-props-are-reported-once
+  (is (= 1 (count (inline-handlers "(let [props {:on-click #(do (save) (close))}] [button props])")))
+      "bound props are reported only at their hiccup use"))
+
+(deftest inline-handler-parameter-vector-is-left-alone
+  (let [source "(fn [callbacks {:keys [on-click] :or {on-click #(do (save) (close))}}] (register callbacks))"
+        params (-> source z/of-string z/down z/right)]
+    (is (#'reagent/handler-binding-vector? params)
+        "parameter vector binds names instead of rendering a component")
+    (is (empty? (inline-handlers source))
+        "parameter vector does not render default callbacks")))
+
+(deftest inline-handler-multi-arity-parameters-are-left-alone
+  (let [params (-> "(defn view ([callbacks props] [button props]) ([callbacks] [button {}]))"
+                   z/of-string z/down z/rightmost z/down)]
+    (is (#'reagent/handler-binding-vector? params)
+        "multi arity parameters bind names")))
+
+(deftest inline-handler-method-parameters-are-left-alone
+  (let [params (-> "(reify View (render [this props] [button props]))" z/of-string z/down z/rightmost z/down z/right)]
+    (is (#'reagent/handler-binding-vector? params)
+        "method parameters bind names")))
+
+(deftest inline-handler-letfn-parameters-are-left-alone
+  (let [params (-> "(letfn [(view [callbacks props] [button props])] (view))" z/of-string z/down z/right z/down z/down z/right)]
+    (is (#'reagent/handler-binding-vector? params)
+        "letfn parameters bind names")))
+
+(deftest inline-handler-defmethod-dispatch-vector-is-hiccup
+  (let [form (z/of-string "(defmethod view [button {:on-click #(do (save) (close))}] [callbacks props] [button props])")
+        dispatch (-> form z/down z/right z/right)
+        params (z/right dispatch)]
+    (is (not (#'reagent/handler-binding-vector? dispatch))
+        "dispatch vector precedes parameters and does not bind names")
+    (is (#'reagent/handler-binding-vector? params)
+        "defmethod parameters follow dispatch value")))
+
+(deftest inline-handler-hiccup-in-binding-initializer-is-reported
+  (is (= 1 (count (inline-handlers "(let [view [button {:on-click #(do (save) (close))}]] view)")))
+      "hiccup initializer still renders an inline handler"))
+
+(deftest inline-handler-hiccup-call-argument-is-reported
+  (is (= 1 (count (inline-handlers "(register [button {:on-click #(do (save) (close))}])")))
+      "call argument remains hiccup"))
+
+(deftest inline-handler-comprehension-let-vector-is-left-alone
+  (is (empty? (inline-handlers "(for [item items :let [callbacks {:on-click #(do (save item) (close))}]] (register callbacks))"))
+      "comprehension let modifier binds callbacks without rendering hiccup"))
+
+(deftest inline-handler-let-keyword-child-does-not-hide-hiccup
+  (is (= 1 (count (inline-handlers "[:div :let [button {:on-click #(do (save) (close))}]]")))
+      "let keyword child does not introduce bindings"))
+
+(deftest inline-handler-discarded-body-form-is-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click (fn [] #_(log) (save))}]"))
+      "discarded form does not add an action"))
+
+(deftest inline-handler-comment-body-form-is-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click (fn [] (comment (log)) (save))}]"))
+      "comment block does not add an action"))
+
+(deftest inline-handler-discarded-logic-does-not-count-as-calls
+  (is (empty? (inline-handlers "[:button {:on-click (fn [] #_(let [x (prepare (normalize (value)))] (save x)) (save))}]"))
+      "discarded binding and deep calls do not add logic"))
+
+(deftest inline-handler-comment-logic-does-not-count-as-calls
+  (is (empty? (inline-handlers "[:button {:on-click (fn [] (comment (let [x (prepare (normalize (value)))] (save x))) (save))}]"))
+      "commented binding and deep calls do not add logic"))
+
+(deftest inline-handler-ignored-forms-preserve-leading-event-methods
+  (is (empty? (inline-handlers "[:button {:on-click (fn [e] #_(log) (.preventDefault e) (comment (log)) (.stopPropagation e) (save))}]"))
+      "ignored forms do not interrupt leading event methods"))
+
+(deftest inline-handler-ignored-forms-in-do-are-left-alone
+  (is (empty? (inline-handlers "[:button {:on-click #(do #_(log) (comment (log)) (save))}]"))
+      "shorthand do ignores discarded and commented forms"))
+
+(deftest inline-handler-shadowed-comment-counts-as-action
+  (is (= 1 (count (inline-handlers "(let [comment log] [:button {:on-click (fn [] (comment) (save))}])")))
+      "local comment function remains an action"))
+
+(deftest inline-handler-explicitly-quoted-hiccup-is-left-alone
+  (is (empty? (inline-handlers "(quote [:button {:on-click #(do (save) (close))}])"))
+      "explicit quote keeps hiccup as data"))
+
+(deftest inline-handler-qualified-quote-is-left-alone
+  (is (empty? (inline-handlers "(cljs.core/quote (list [:button {:on-click #(do (save) (close))}]))"))
+      "qualified quote protects nested hiccup"))
+
+(deftest inline-handler-lookalike-quote-keeps-hiccup
+  (is (= 1 (count (inline-handlers "(data/quote [:button {:on-click #(do (save) (close))}])")))
+      "library quote name does not hide executable hiccup"))
+
+(deftest inline-handler-baseline-survives-long-handler-reformatting
+  (let [handler "(fn [] (let [selected-item-id (:id selected-item)] (rf/dispatch [::save {:item-id selected-item-id :label (:label selected-item) :mode :draft}])))"
+        reformatted (str/replace handler "(:id selected-item)" "(:id selected-item\n)")
+        finding (first (inline-handlers (str "[:button {:on-click " handler "}]")))
+        formatted-finding (first (inline-handlers (str "[:button {:on-click " reformatted "}]")))]
+    (is (= (parser/normalize-form handler)
+           (:form (baseline/issue->identity :inline-handler-logic finding)))
+        "baseline retains full normalized handler source")
+    (is (= (baseline/issue->identity :inline-handler-logic finding)
+           (baseline/issue->identity :inline-handler-logic (assoc formatted-finding :file (:file finding))))
+        "line break before closing parenthesis preserves identity")))
+
+(deftest inline-handler-baseline-distinguishes-long-handler-suffixes
+  (let [handler "(fn [] (let [selected-item-id (:id selected-item)] (rf/dispatch [::save {:item-id selected-item-id :label (:label selected-item) :mode :draft}])))"
+        changed (str/replace handler ":draft" ":published")
+        finding (first (inline-handlers (str "[:button {:on-click " handler "}]")))
+        changed-finding (first (inline-handlers (str "[:button {:on-click " changed "}]")))]
+    (is (not= (baseline/issue->identity :inline-handler-logic finding)
+              (baseline/issue->identity :inline-handler-logic (assoc changed-finding :file (:file finding))))
+        "change beyond display limit changes identity")))
