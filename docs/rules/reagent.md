@@ -376,6 +376,13 @@ calls.
                             (close))]
   [button {:on-click handle-dialog-click}
    "Save"])
+
+;; event data passed through a local
+(let [event [:select {:on-success (fn []
+                                    (save)
+                                    (close))}]]
+  (re-frame.core/dispatch event))
+
 ```
 
 <details>
@@ -396,8 +403,11 @@ forms nor calls.
 
 Named handlers and handlers bound outside the props map are left alone, as are data vectors, binding and parameter
 vectors, quoted and discarded code, comment blocks and style declarations. Both `'...` and `(quote ...)` keep Hiccup as
-data. A props map bound in a `let` is checked at its Hiccup use, once per use. Three call levels allow common
-event-value conversions; a fourth level asks for a name that explains the transformation.
+data. A vector bound to a simple local in `let`, `when-let`, `if-let`, `when-some`, `if-some` or Reagent's `with-let` is
+data when it has at least one use and every use supplies a re-frame argument or recognized event effect slot. Rendering,
+returning or passing the local to another call keeps its findings. Destructured bindings and aliases through another
+local are not followed. A props map bound in a `let` is checked at its Hiccup use, once per use. Three call levels allow
+common event-value conversions; a fourth level asks for a name that explains the transformation.
 
 Baseline identities use the full normalized handler source, so formatting preserves an identity and changes beyond the
 first 120 characters still distinguish handlers.

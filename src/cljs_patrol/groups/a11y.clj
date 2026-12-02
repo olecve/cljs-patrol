@@ -2208,7 +2208,8 @@
         first-child (z/down loc)]
     (when (and first-child
                (= :token (z/tag first-child))
-               (not (hiccup/inside-non-hiccup-form? loc)))
+               (not (hiccup/inside-non-hiccup-form? loc))
+               (not (hiccup/re-frame-vector? loc ns-info)))
       (when-let [tag (vector-tag loc ns-info component-aliases)]
         (let [info (element-info loc ns-info component-aliases)
               inside-label (delay (inside-label? loc {:label-components label-components

@@ -1041,12 +1041,7 @@
         (let [[key value] (parser/cljs-child-locs parent)]
           (when (and value (same-node? site (heads/site value))) (parser/raw key))))))
 
-(defn re-frame-vector?
-  "True when a vector supplies a re-frame call or occupies a recognized effect slot.
-
-  Follow result positions through conditions and reader forms. A vector inside an event
-  payload keeps its own meaning, even when a neighboring value names an effect."
-  [loc ns-info]
+(defn- re-frame-position? [loc ns-info]
   (let [[_ parent :as context] (result-context loc ns-info)
         tag (some-> parent z/tag)]
     (case tag
@@ -1057,6 +1052,66 @@
                   (contains? #{":dispatch-n" ":dispatch-later"}
                              (effect-key (result-context parent ns-info) ns-info)))
       false)))
+
+(def ^:private re-frame-binding-heads
+  #{'cljs.core/let 'cljs.core/let* 'cljs.core/when-let 'cljs.core/if-let
+    'cljs.core/when-some 'cljs.core/if-some 'reagent.core/with-let})
+
+(defn- re-frame-binding? [loc ns-info]
+  (let [[site bindings] (result-context loc ns-info)
+        scope (some-> bindings heads/site cljs-parent)]
+    (when (and (= :vector (some-> bindings z/tag))
+               (= :list (some-> scope z/tag))
+               (same-site? bindings (second (parser/cljs-child-locs scope)))
+               (heads/resolve-head scope ns-info re-frame-binding-heads))
+      (when-let [bound (some (fn [[bound init]]
+                               (when (same-site? site init) bound))
+                             (binding-pairs bindings))]
+        (when-let [symbol-name (unqualified-symbol-name bound)]
+          (letfn [(children [form]
+                    (let [forms (parser/cljs-child-locs form)
+                          [head binding-vector & body] forms]
+                      (cond
+                        ;; Binding names are declarations; initializers can still use the outer local.
+                        (and (= :list (z/tag form))
+                             (= :vector (some-> binding-vector z/tag))
+                             (contains? (into map-binding-heads opaque-pair-binding-heads)
+                                        (some-> head parser/sym-name)))
+                        (concat (mapcat (fn [[bound init]]
+                                          (if (unqualified-symbol-name bound) [init] [bound init]))
+                                        (binding-pairs binding-vector))
+                                body)
+
+                        (and (= :list (z/tag form))
+                             (contains? parameter-binding-heads (some-> head parser/sym-name)))
+                        ;; Destructuring may contain defaults that use the outer local, so keep it unread.
+                        (let [params (filter #(every? unqualified-symbol-name (parser/cljs-child-locs %))
+                                             (parameter-vectors form))]
+                          (remove #(some (partial same-site? %) params) forms))
+
+                        :else forms)))
+                  (data-use? [usage]
+                    (and (not (inside-non-hiccup-form? usage))
+                         (not (some #(heads/resolve-head % ns-info #{'cljs.core/quote 'cljs.core/comment})
+                                    (take-while some? (rest (iterate z/up usage)))))
+                         (re-frame-position? usage ns-info)))]
+            (let [uses (->> (tree-seq #(n/inner? (z/node %)) children scope)
+                            (filter #(= symbol-name (unqualified-symbol-name %)))
+                            (filter #(let [value (lexically-bound-value % symbol-name ns-info)]
+                                       (and (not= ::shadowed value)
+                                            (same-site? site value)))))]
+              (and (seq uses)
+                   (every? data-use? uses)))))))))
+
+(defn re-frame-vector?
+  "True when a vector supplies a re-frame call or occupies a recognized effect slot.
+
+  Follow result positions through conditions and reader forms, and simple let-like
+  bindings with at least one use, all in those same positions. Other uses keep the
+  vector's meaning. A vector inside an event payload keeps its own meaning too."
+  [loc ns-info]
+  (or (re-frame-position? loc ns-info)
+      (re-frame-binding? loc ns-info)))
 
 (defn explicitly-quoted?
   "True when an explicit quote form encloses loc."

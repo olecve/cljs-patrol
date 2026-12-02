@@ -1,7 +1,7 @@
 ---
 id: CP-0099
 title: "hiccup: treat a vector bound in a let and passed to re-frame as data"
-status: Idea
+status: Done
 labels: ["reagent", "a11y"]
 created_date: "2026-12-02"
 updated_date: "2026-12-02"
