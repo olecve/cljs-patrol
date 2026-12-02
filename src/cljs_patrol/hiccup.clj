@@ -1016,13 +1016,22 @@
         parent))))
 
 (defn- result-context [loc ns-info]
-  (loop [site (heads/site loc)]
-    (let [parent (cljs-parent site)
-          branches (when (= :list (some-> parent z/tag))
-                     (result-branches parent #(heads/resolve-head % ns-info result-heads) parser/cljs-child-locs))]
-      (if (some #(same-node? site (heads/site %)) branches)
-        (recur (heads/site parent))
-        [site parent]))))
+  (let [site (heads/site loc)
+        node (z/node site)
+        memo (file-memo-table parser/*file-memo* ::result-context)]
+    (or (when memo (.get memo node))
+        (let [context (loop [site site]
+                        (if-let [parent (cljs-parent site)]
+                          (let [branches (when (= :list (z/tag parent))
+                                           (result-branches parent #(heads/resolve-head % ns-info result-heads)
+                                                            parser/cljs-child-locs))]
+                            (if (some #(same-node? site (heads/site %)) branches)
+                              (recur (heads/site parent))
+                              [site parent]))
+                          [site nil]))]
+          ;; Every initializer asks about the same binding vector and the body's result position.
+          (when memo (.put memo node context))
+          context))))
 
 (defn- effect-map-key [[site parent]]
   (when (= :map (some-> parent z/tag))
@@ -1081,11 +1090,19 @@
   (let [[head binding-site then-branch] (parser/cljs-child-locs scope)
         bindings (heads/unwrap-meta binding-site)
         pairs (binding-pairs bindings)
-        body-values (reduce (fn [values [bound init]]
-                              (if-let [symbol-name (unqualified-symbol-name bound)]
-                                (assoc values symbol-name init)
-                                (into values (map #(vector % ::shadowed)) (cljs-binding-names bound))))
-                            {} pairs)]
+        before (IdentityHashMap.)
+        uses (IdentityHashMap.)
+        [body-values names]
+        (reduce (fn [[values names] [bound init]]
+                  ;; Persistent environments share their prefixes without rescanning them for each reference.
+                  (doseq [form [bound init] :when form]
+                    (.put before (z/node (heads/site form)) values))
+                  (if-let [symbol-name (unqualified-symbol-name bound)]
+                    (do
+                      (when init (.put uses (z/node (heads/site init)) []))
+                      [(assoc values symbol-name init) (conj names symbol-name)])
+                    [(into values (map #(vector % ::shadowed)) (cljs-binding-names bound)) names]))
+                [{} #{}] pairs)]
     (letfn [(children [form]
               (let [forms (parser/cljs-child-locs form)
                     [_ binding-vector & body] forms]
@@ -1109,28 +1126,28 @@
               (loop [child usage
                      parent (z/up usage)]
                 (when parent
-                  (let [found (if (and (same-node? parent scope) (not (same-node? child binding-site)))
+                  (let [found (if (same-node? parent scope)
                                 (when (in-scope-branch? (parser/sym-name head) child binding-site then-branch)
-                                  (get body-values symbol-name))
+                                  (if (same-node? child binding-site)
+                                    (let [cut (binding-cut bindings usage)]
+                                      (if (default-binds? cut usage symbol-name)
+                                        ::shadowed
+                                        (get (.get before (z/node (heads/site cut))) symbol-name)))
+                                    (get body-values symbol-name)))
                                 (when (resolved-binding-head parent ns-info use-binding-heads)
                                   (binder-lookup parent child usage symbol-name ns-info)))]
                     (if (some? found)
                       found
                       (recur parent (z/up parent)))))))]
-      (let [names (set (keep (comp unqualified-symbol-name first) pairs))
-            uses (IdentityHashMap.)]
-        (doseq [[bound init] pairs
-                :when (and init (unqualified-symbol-name bound))]
-          (.put uses (z/node (heads/site init)) []))
-        (doseq [usage (tree-seq #(n/inner? (z/node %)) children scope)
-                :let [symbol-name (names (unqualified-symbol-name usage))]
-                :when symbol-name
-                :let [init (value usage symbol-name)]
-                :when (and init (not= ::shadowed init))]
-          (let [node (z/node (heads/site init))]
-            (when (.containsKey uses node)
-              (.put uses node (conj (.get uses node) usage)))))
-        uses))))
+      (doseq [usage (tree-seq #(n/inner? (z/node %)) children scope)
+              :let [symbol-name (names (unqualified-symbol-name usage))]
+              :when symbol-name
+              :let [init (value usage symbol-name)]
+              :when (and init (not= ::shadowed init))]
+        (let [node (z/node (heads/site init))]
+          (when (.containsKey uses node)
+            (.put uses node (conj (.get uses node) usage)))))
+      uses)))
 
 (defn- re-frame-binding? [loc ns-info]
   (let [[site bindings] (result-context loc ns-info)

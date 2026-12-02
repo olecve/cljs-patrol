@@ -922,6 +922,11 @@
   (is (empty? (re-frame-images "(let [event [:img {:src \"x\"}] sent (rf/dispatch event)] sent)"))
       "later initializer consumes event data"))
 
+(deftest destructuring-default-in-later-binding-uses-preceding-event
+  (is (= 1 (count (re-frame-images
+                   "(let [event [:img] sent (rf/dispatch event) {:keys [image] :or {image event}} props] image)")))
+      "default in the same binding vector still renders the preceding event"))
+
 (deftest conditional-binding-else-branch-does-not-use-event
   (is (empty? (re-frame-images "(if-let [event [:img {:src \"x\"}]] (rf/dispatch event) (consume event))"))
       "else branch does not see conditional binding"))
