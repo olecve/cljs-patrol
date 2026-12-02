@@ -827,7 +827,10 @@
      :discarded-hiccup (vec discarded-hiccup)
      :remounting-branch (vec remounting-branch)
      :controlled-input-dispatch (vec controlled-input-dispatch)
-     :inline-handler-logic (vec inline-handler-logic)}))
+     :inline-handler-logic (->> inline-handler-logic
+                                (parser/distinct-by (juxt :file :row :col :kw))
+                                (sort-by (juxt :file :row :col))
+                                vec)}))
 
 (defn- summary-lines* [{:keys [defclass-as-sole-attr
                                redundant-into-hiccup

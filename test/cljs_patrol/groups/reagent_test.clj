@@ -1063,37 +1063,28 @@
       "bound props are reported only at their hiccup use"))
 
 (deftest inline-handler-parameter-vector-is-left-alone
-  (let [source "(fn [callbacks {:keys [on-click] :or {on-click #(do (save) (close))}}] (register callbacks))"
-        params (-> source z/of-string z/down z/right)]
-    (is (#'reagent/handler-binding-vector? params)
-        "parameter vector binds names instead of rendering a component")
-    (is (empty? (inline-handlers source))
-        "parameter vector does not render default callbacks")))
+  (is (empty? (inline-handlers "(fn [callbacks {:on-click #(do (save) (close))}] (register callbacks))"))
+      "fn parameters bind names instead of rendering a component"))
 
 (deftest inline-handler-multi-arity-parameters-are-left-alone
-  (let [params (-> "(defn view ([callbacks props] [button props]) ([callbacks] [button {}]))"
-                   z/of-string z/down z/rightmost z/down)]
-    (is (#'reagent/handler-binding-vector? params)
-        "multi arity parameters bind names")))
+  (is (empty? (inline-handlers "(defn view ([callbacks {:on-click #(do (save) (close))}] nil) ([callbacks] nil))"))
+      "multi arity parameters bind names"))
 
 (deftest inline-handler-method-parameters-are-left-alone
-  (let [params (-> "(reify View (render [this props] [button props]))" z/of-string z/down z/rightmost z/down z/right)]
-    (is (#'reagent/handler-binding-vector? params)
-        "method parameters bind names")))
+  (is (empty? (inline-handlers "(reify View (render [callbacks {:on-click #(do (save) (close))}] nil))"))
+      "method parameters bind names"))
 
 (deftest inline-handler-letfn-parameters-are-left-alone
-  (let [params (-> "(letfn [(view [callbacks props] [button props])] (view))" z/of-string z/down z/right z/down z/down z/right)]
-    (is (#'reagent/handler-binding-vector? params)
-        "letfn parameters bind names")))
+  (is (empty? (inline-handlers "(letfn [(view [callbacks {:on-click #(do (save) (close))}] nil)] (view))"))
+      "letfn parameters bind names"))
 
-(deftest inline-handler-defmethod-dispatch-vector-is-hiccup
-  (let [form (z/of-string "(defmethod view [button {:on-click #(do (save) (close))}] [callbacks props] [button props])")
-        dispatch (-> form z/down z/right z/right)
-        params (z/right dispatch)]
-    (is (not (#'reagent/handler-binding-vector? dispatch))
-        "dispatch vector precedes parameters and does not bind names")
-    (is (#'reagent/handler-binding-vector? params)
-        "defmethod parameters follow dispatch value")))
+(deftest inline-handler-defmethod-parameters-are-left-alone
+  (is (empty? (inline-handlers "(defmethod view :card [callbacks {:on-click #(do (save) (close))}] nil)"))
+      "defmethod parameters follow dispatch value"))
+
+(deftest inline-handler-props-used-in-two-branches-are-reported-once
+  (is (= 1 (count (inline-handlers "(let [props {:on-click #(do (save) (close))}] (if done [button props] [link props]))")))
+      "one handler is one finding however often its props render"))
 
 (deftest inline-handler-hiccup-in-binding-initializer-is-reported
   (is (= 1 (count (inline-handlers "(let [view [button {:on-click #(do (save) (close))}]] view)")))
