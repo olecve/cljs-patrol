@@ -728,7 +728,9 @@
 
 (defn- inline-handler-logic? [loc ns-info]
   (case (some-> loc z/tag)
-    :fn (handler-call-logic? loc ns-info 1)
+    :fn (and (not (heads/resolve-head loc ns-info #{'cljs.core/quote 'cljs.core/var 'cljs.core/comment}))
+             (or (heads/resolve-head loc ns-info function-heads)
+                 (handler-call-logic? loc ns-info 1)))
     :list (when (heads/resolve-head loc ns-info function-heads)
             (some #(handler-body-logic? (:body %) ns-info 1)
                   (heads/arities (some-> loc z/down z/right))))

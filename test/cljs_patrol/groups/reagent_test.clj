@@ -1171,3 +1171,15 @@
     (is (not= (baseline/issue->identity :inline-handler-logic finding)
               (baseline/issue->identity :inline-handler-logic (assoc changed-finding :file (:file finding))))
         "change beyond display limit changes identity")))
+
+(deftest inline-handler-shorthand-comment-root-is-left-alone
+  (is (empty? (inline-handlers "(defn view [item] [:button {:on-click #(comment (let [id (:id item)] (save id)))}])"))
+      "shorthand comment root holds no logic"))
+
+(deftest inline-handler-shorthand-quote-root-is-left-alone
+  (is (empty? (inline-handlers "(defn view [] [:button {:on-click #(quote (let [id 1] (save id)))}])"))
+      "shorthand quote root holds no logic"))
+
+(deftest inline-handler-shorthand-nested-fn-root-is-flagged
+  (is (= 1 (count (inline-handlers "(defn view [] [:button {:on-click #(fn [] (save))}])")))
+      "shorthand returning nested function is reported"))
