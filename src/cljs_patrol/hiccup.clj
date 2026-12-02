@@ -1079,11 +1079,40 @@
         (map #(symbol "cljs.core" %))
         (concat ["for" "doseq" "with-redefs" "letfn"] (keys symbol-binding-heads))))
 
+(def ^:private max-followed-bindings
+  "The most bindings a binding form may have for its locals to be followed to re-frame calls.
+  A larger form keeps its findings, so its cost stays bounded."
+  50)
+
+(defn- oversized-binding-form? [form]
+  (and (= :list (z/tag form))
+       (some-> (second (parser/cljs-child-locs form))
+               (as-> bindings (when (= :vector (z/tag bindings)) bindings))
+               parser/cljs-child-locs
+               (nthnext (* 2 max-followed-bindings))
+               some?)))
+
+(defn- bounded-bound-value
+  "Return what an enclosing form binds symbol-name to, like [[lexically-bound-value]].
+  An enclosing form with more than [[max-followed-bindings]] bindings answers `::shadowed`,
+  so the caller keeps its findings without reading that form."
+  [loc symbol-name ns-info]
+  (loop [child loc
+         parent (z/up loc)]
+    (when (some? parent)
+      (if (oversized-binding-form? parent)
+        ::shadowed
+        (let [found (when (= :list (z/tag parent))
+                      (binder-lookup parent child loc symbol-name ns-info))]
+          (if (some? found)
+            found
+            (recur parent (z/up parent))))))))
+
 (defn- resolved-binding-head [form ns-info candidates]
   (when (= :list (z/tag form))
     (when-let [head (heads/resolve-head form ns-info candidates)]
       (let [bare-name (some-> form z/down unqualified-symbol-name)]
-        (when-not (and bare-name (lexically-bound-value form bare-name ns-info))
+        (when-not (and bare-name (bounded-bound-value form bare-name ns-info))
           head)))))
 
 (defn- re-frame-binding-uses [scope ns-info]
@@ -1153,6 +1182,7 @@
   (let [[site bindings] (result-context loc ns-info)
         scope (some-> bindings heads/site cljs-parent)]
     (when (and (= :vector (some-> bindings z/tag))
+               (not (nthnext (parser/cljs-child-locs bindings) (* 2 max-followed-bindings)))
                (= :list (some-> scope z/tag))
                (same-site? bindings (second (parser/cljs-child-locs scope)))
                (resolved-binding-head scope ns-info re-frame-binding-heads))

@@ -1105,3 +1105,22 @@
   (is (empty? (re-frame-images
                "(let [image [:img {:src \"x\"}] unused] (rf/dispatch image))"))
       "readable event initializer stays data beside incomplete binding"))
+
+(defn- dispatched-image-let [binding-count]
+  (str "(let [event [:img {:src \"x\"}] "
+       (str/join " " (for [i (range (dec binding-count))] (str "n" i " " i)))
+       "] (rf/dispatch event))"))
+
+(deftest binding-form-at-limit-follows-event
+  (is (empty? (re-frame-images (dispatched-image-let 50)))
+      "event in fifty bindings is followed to dispatch"))
+
+(deftest binding-form-over-limit-keeps-finding
+  (is (= 1 (count (re-frame-images (dispatched-image-let 51))))
+      "event in fifty-one bindings keeps today's finding"))
+
+(deftest small-let-inside-oversized-binding-form-keeps-finding
+  (is (= 1 (count (re-frame-images
+                   (str "(let [" (str/join " " (for [i (range 51)] (str "n" i " " i)))
+                        " view (let [event [:img {:src \"x\"}]] (rf/dispatch event))] view)"))))
+      "binding form inside fifty-one bindings is not followed"))
