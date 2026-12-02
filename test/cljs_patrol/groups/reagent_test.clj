@@ -1186,3 +1186,11 @@
 (deftest inline-handler-effect-event-vector-is-left-alone
   (is (empty? (inline-handlers "(rf/reg-event-fx ::pick (fn [_ _] {:dispatch [:select {:on-success (fn [] (save) (close))}]}))"))
       "dispatch effect vector is data, not hiccup"))
+
+(deftest inline-handler-metadata-fn-is-flagged
+  (is (= 1 (count (inline-handlers "(defn view [] [:button {:on-click ^:once (fn [] (save) (close))}])")))
+      "metadata on fn keeps handler inline"))
+
+(deftest inline-handler-metadata-shorthand-is-flagged
+  (is (= 1 (count (inline-handlers "(defn view [] [:button {:on-click ^:once #(do (save) (close))}])")))
+      "metadata on shorthand keeps handler inline"))

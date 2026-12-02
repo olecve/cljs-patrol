@@ -727,14 +727,15 @@
         (some #(handler-expression-logic? % ns-info depth) body))))
 
 (defn- inline-handler-logic? [loc ns-info]
-  (case (some-> loc z/tag)
-    :fn (and (not (heads/resolve-head loc ns-info #{'cljs.core/quote 'cljs.core/var 'cljs.core/comment}))
-             (or (heads/resolve-head loc ns-info function-heads)
-                 (handler-call-logic? loc ns-info 1)))
-    :list (when (heads/resolve-head loc ns-info function-heads)
-            (some #(handler-body-logic? (:body %) ns-info 1)
-                  (heads/arities (some-> loc z/down z/right))))
-    nil))
+  (let [handler (some-> loc heads/unwrap-meta)]
+    (case (some-> handler z/tag)
+      :fn (and (not (heads/resolve-head handler ns-info #{'cljs.core/quote 'cljs.core/var 'cljs.core/comment}))
+               (or (heads/resolve-head handler ns-info function-heads)
+                   (handler-call-logic? handler ns-info 1)))
+      :list (when (heads/resolve-head handler ns-info function-heads)
+              (some #(handler-body-logic? (:body %) ns-info 1)
+                    (heads/arities (some-> handler z/down z/right))))
+      nil)))
 
 (defn- handler-binding-vector?
   "True when loc is a binding or parameter vector, which the file walk also visits as a vector."
