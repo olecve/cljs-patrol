@@ -1,5 +1,21 @@
 # Changelog
 
+## [v0.0.65] - 2026-12-02
+
+* Flag a literal :role that is not a WAI-ARIA role, and add an opt-in :role-value spelling by @olecve in https://github.com/olecve/cljs-patrol/pull/191
+* Flag a native button whose whole props are a defattrs call by @olecve in https://github.com/olecve/cljs-patrol/pull/192
+* Treat inert and hidden as ways out on an aria-hidden element by @olecve in https://github.com/olecve/cljs-patrol/pull/193
+* Flag a controlled text input that dispatches a re-frame event on every change by @olecve in https://github.com/olecve/cljs-patrol/pull/194
+* Use the mutation runner from mutacio-clj by @olecve in https://github.com/olecve/cljs-patrol/pull/195
+* Read each .cljc branch for its own platform by @olecve in https://github.com/olecve/cljs-patrol/pull/196
+* Resolve test heads in the tests rules, and map wrapper macros with :lint-as by @olecve in https://github.com/olecve/cljs-patrol/pull/197
+* Run docs examples as .clj and .cljc files when the fence asks by @olecve in https://github.com/olecve/cljs-patrol/pull/198
+* Tag each rule with the platforms it applies to by @olecve in https://github.com/olecve/cljs-patrol/pull/199
+* Add bang-prefixed-binding rule by @olecve in https://github.com/olecve/cljs-patrol/pull/200
+* Add inline-handler-logic rule by @olecve in https://github.com/olecve/cljs-patrol/pull/201
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.64...v0.0.65
+
 ## [v0.0.64] - 2026-11-26
 
 * Prefer :tab-index in native Reagent Hiccup by @olecve in https://github.com/olecve/cljs-patrol/pull/189
