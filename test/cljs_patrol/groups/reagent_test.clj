@@ -1183,3 +1183,15 @@
 (deftest inline-handler-shorthand-nested-fn-root-is-flagged
   (is (= 1 (count (inline-handlers "(defn view [] [:button {:on-click #(fn [] (save))}])")))
       "shorthand returning nested function is reported"))
+
+(deftest inline-handler-hinted-event-method-is-left-alone
+  (is (empty? (inline-handlers "(defn view [] [:form {:on-submit (fn [e] (.preventDefault ^js e) (submit))}])"))
+      "type hint on event receiver keeps event method allowance"))
+
+(deftest inline-handler-dispatched-event-vector-is-left-alone
+  (is (empty? (inline-handlers "(defn save! [] (rf/dispatch [:select {:on-success (fn [] (save) (close))}]))"))
+      "dispatched event vector is data, not hiccup"))
+
+(deftest inline-handler-effect-event-vector-is-left-alone
+  (is (empty? (inline-handlers "(rf/reg-event-fx ::pick (fn [_ _] {:dispatch [:select {:on-success (fn [] (save) (close))}]}))"))
+      "dispatch effect vector is data, not hiccup"))

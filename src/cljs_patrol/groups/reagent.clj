@@ -697,7 +697,7 @@
     (and (= :list (z/tag loc))
          (contains? #{".preventDefault" ".stopPropagation"} (some-> head parser/raw))
          (= 2 (count forms))
-         (some? (parser/sym-name target)))))
+         (some? (some-> target heads/unwrap-meta parser/sym-name)))))
 
 (declare handler-body-logic? handler-expression-logic?)
 
@@ -769,6 +769,7 @@
 (defn- inline-handler-findings [loc ns-info file]
   (when (and (hiccup-element? loc)
              (not (handler-binding-vector? loc))
+             (not (hiccup/re-frame-vector? loc ns-info))
              (not (inside-handler-data? loc ns-info)))
     (->> loc
          hiccup/attrs-info
