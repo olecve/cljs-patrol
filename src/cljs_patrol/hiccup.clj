@@ -1057,51 +1057,102 @@
   #{'cljs.core/let 'cljs.core/let* 'cljs.core/when-let 'cljs.core/if-let
     'cljs.core/when-some 'cljs.core/if-some 'reagent.core/with-let})
 
+(def ^:private pair-declaration-heads
+  (into #{'reagent.core/with-let 'cljs.core.async/go-loop 'cljs.core.async.macros/go-loop}
+        (map #(symbol "cljs.core" %))
+        (disj (into map-binding-heads opaque-pair-binding-heads) "with-let" "go-loop")))
+
+(def ^:private parameter-declaration-heads
+  (set (map #(symbol "cljs.core" %) parameter-binding-heads)))
+
+(def ^:private use-binding-heads
+  (into (into pair-declaration-heads parameter-declaration-heads)
+        (map #(symbol "cljs.core" %))
+        (concat ["for" "doseq" "with-redefs" "letfn"] (keys symbol-binding-heads))))
+
+(defn- resolved-binding-head [form ns-info candidates]
+  (when (= :list (z/tag form))
+    (when-let [head (heads/resolve-head form ns-info candidates)]
+      (let [bare-name (some-> form z/down unqualified-symbol-name)]
+        (when-not (and bare-name (lexically-bound-value form bare-name ns-info))
+          head)))))
+
+(defn- re-frame-binding-uses [scope ns-info]
+  (let [[head binding-site then-branch] (parser/cljs-child-locs scope)
+        bindings (heads/unwrap-meta binding-site)
+        pairs (binding-pairs bindings)
+        body-values (reduce (fn [values [bound init]]
+                              (if-let [symbol-name (unqualified-symbol-name bound)]
+                                (assoc values symbol-name init)
+                                (into values (map #(vector % ::shadowed)) (cljs-binding-names bound))))
+                            {} pairs)]
+    (letfn [(children [form]
+              (let [forms (parser/cljs-child-locs form)
+                    [_ binding-vector & body] forms]
+                (cond
+                  ;; Look-alike calls can render their arguments.
+                  (and (= :vector (some-> binding-vector z/tag))
+                       (resolved-binding-head form ns-info pair-declaration-heads))
+                  (concat (mapcat (fn [[bound init]]
+                                    (if (unqualified-symbol-name bound) (when init [init]) [bound init]))
+                                  (binding-pairs binding-vector))
+                          body)
+
+                  (resolved-binding-head form ns-info parameter-declaration-heads)
+                  ;; Destructuring defaults can still use an outer local.
+                  (let [params (filter #(every? unqualified-symbol-name (parser/cljs-child-locs %))
+                                       (parameter-vectors form))]
+                    (remove #(some (partial same-site? %) params) forms))
+
+                  :else forms)))
+            (value [usage symbol-name]
+              (loop [child usage
+                     parent (z/up usage)]
+                (when parent
+                  (let [found (if (and (same-node? parent scope) (not (same-node? child binding-site)))
+                                (when (in-scope-branch? (parser/sym-name head) child binding-site then-branch)
+                                  (get body-values symbol-name))
+                                (when (resolved-binding-head parent ns-info use-binding-heads)
+                                  (binder-lookup parent child usage symbol-name ns-info)))]
+                    (if (some? found)
+                      found
+                      (recur parent (z/up parent)))))))]
+      (let [names (set (keep (comp unqualified-symbol-name first) pairs))
+            uses (IdentityHashMap.)]
+        (doseq [[bound init] pairs
+                :when (and init (unqualified-symbol-name bound))]
+          (.put uses (z/node (heads/site init)) []))
+        (doseq [usage (tree-seq #(n/inner? (z/node %)) children scope)
+                :let [symbol-name (names (unqualified-symbol-name usage))]
+                :when symbol-name
+                :let [init (value usage symbol-name)]
+                :when (and init (not= ::shadowed init))]
+          (let [node (z/node (heads/site init))]
+            (when (.containsKey uses node)
+              (.put uses node (conj (.get uses node) usage)))))
+        uses))))
+
 (defn- re-frame-binding? [loc ns-info]
   (let [[site bindings] (result-context loc ns-info)
         scope (some-> bindings heads/site cljs-parent)]
     (when (and (= :vector (some-> bindings z/tag))
                (= :list (some-> scope z/tag))
                (same-site? bindings (second (parser/cljs-child-locs scope)))
-               (heads/resolve-head scope ns-info re-frame-binding-heads))
-      (when-let [bound (some (fn [[bound init]]
-                               (when (same-site? site init) bound))
-                             (binding-pairs bindings))]
-        (when-let [symbol-name (unqualified-symbol-name bound)]
-          (letfn [(children [form]
-                    (let [forms (parser/cljs-child-locs form)
-                          [head binding-vector & body] forms]
-                      (cond
-                        ;; Binding names are declarations; initializers can still use the outer local.
-                        (and (= :list (z/tag form))
-                             (= :vector (some-> binding-vector z/tag))
-                             (contains? (into map-binding-heads opaque-pair-binding-heads)
-                                        (some-> head parser/sym-name)))
-                        (concat (mapcat (fn [[bound init]]
-                                          (if (unqualified-symbol-name bound) [init] [bound init]))
-                                        (binding-pairs binding-vector))
-                                body)
-
-                        (and (= :list (z/tag form))
-                             (contains? parameter-binding-heads (some-> head parser/sym-name)))
-                        ;; Destructuring may contain defaults that use the outer local, so keep it unread.
-                        (let [params (filter #(every? unqualified-symbol-name (parser/cljs-child-locs %))
-                                             (parameter-vectors form))]
-                          (remove #(some (partial same-site? %) params) forms))
-
-                        :else forms)))
-                  (data-use? [usage]
-                    (and (not (inside-non-hiccup-form? usage))
-                         (not (some #(heads/resolve-head % ns-info #{'cljs.core/quote 'cljs.core/comment})
-                                    (take-while some? (rest (iterate z/up usage)))))
-                         (re-frame-position? usage ns-info)))]
-            (let [uses (->> (tree-seq #(n/inner? (z/node %)) children scope)
-                            (filter #(= symbol-name (unqualified-symbol-name %)))
-                            (filter #(let [value (lexically-bound-value % symbol-name ns-info)]
-                                       (and (not= ::shadowed value)
-                                            (same-site? site value)))))]
-              (and (seq uses)
-                   (every? data-use? uses)))))))))
+               (resolved-binding-head scope ns-info re-frame-binding-heads))
+      (let [memo (file-memo-table parser/*file-memo* ::re-frame-binding-uses)
+            node (z/node scope)
+            ^Map index (or (when memo (.get memo node))
+                           (let [index (re-frame-binding-uses scope ns-info)]
+                             (when memo (.put memo node index))
+                             index))
+            uses (.get index (z/node (heads/site site)))]
+        (and (seq uses)
+             (every? (fn [usage]
+                       (and (not (inside-non-hiccup-form? usage))
+                            (not (some #(heads/resolve-head % ns-info #{'cljs.core/quote 'cljs.core/comment})
+                                       (take-while some? (rest (iterate z/up usage)))))
+                            (re-frame-position? usage ns-info)))
+                     uses))))))
 
 (defn re-frame-vector?
   "True when a vector supplies a re-frame call or occupies a recognized effect slot.

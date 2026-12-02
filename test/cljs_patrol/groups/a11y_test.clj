@@ -990,3 +990,113 @@
   (is (= 1 (count (re-frame-images
                    "(let [event [:img {:src \"x\"}]] (rf/dispatch event) (fn [item {:keys [image] :or {image event}}] image))")))
       "mixed parameter list preserves outer image in default"))
+
+(deftest shadowed-loop-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [loop (fn [xs] (into [:div] xs)) image [:img {:src \"x\"}]] (rf/dispatch image) (loop [image nil]))")))
+      "local loop call preserves rendered use"))
+
+(deftest shadowed-loop-single-argument-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [loop (fn [xs] (into [:div] xs)) image [:img {:src \"x\"}]] (rf/dispatch image) (loop [image]))")))
+      "local loop call preserves rendered use"))
+
+(deftest shadowed-let-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [let draw image [:img {:src \"x\"}]] (rf/dispatch image) (let [image nil]))")))
+      "local let call arguments remain uses"))
+
+(deftest shadowed-for-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [for draw image [:img {:src \"x\"}]] (rf/dispatch image) (for [image nil]))")))
+      "local for call arguments remain uses"))
+
+(deftest shadowed-fn-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [fn draw image [:img {:src \"x\"}]] (rf/dispatch image) (fn [image]))")))
+      "local fn call arguments remain uses"))
+
+(deftest unknown-loop-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (rf/loop [image]))")))
+      "unknown qualified loop arguments remain uses"))
+
+(deftest unknown-fn-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (rf/fn [image]))")))
+      "unknown qualified fn arguments remain uses"))
+
+(deftest unknown-let-body-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (rf/let [image nil] image))")))
+      "unknown let cannot shadow outer image in its body"))
+
+(deftest identical-initializers-have-separate-uses
+  (is (= 1 (count (re-frame-images
+                   "(let [event [:img {:src \"x\"}] image [:img {:src \"x\"}]] (rf/dispatch event) [:div image])")))
+      "identical initializer nodes keep separate use lists"))
+
+(deftest qualified-loop-declaration-does-not-use-outer-image
+  (is (= 0 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (cljs.core/loop [image nil] image))")))
+      "resolved loop declaration and body hide outer image"))
+
+(deftest qualified-fn-declaration-does-not-use-outer-image
+  (is (= 0 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (cljs.core/fn [image] image))")))
+      "resolved fn parameters and body hide outer image"))
+
+(deftest aliased-core-loop-declares-local
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[cljs.core :as c]))\n"
+                                              "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (c/loop "
+                                              "[image nil] image))")})]
+    (is (= 0 (count (:img-alt-missing results)))
+        "namespace resolution decides whether nested head declares names")))
+
+(deftest referred-core-loop-declares-local
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[cljs.core :refer [loop]]))\n"
+                                              "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (loop [image "
+                                              "nil] image))")})]
+    (is (= 0 (count (:img-alt-missing results)))
+        "namespace resolution decides whether nested head declares names")))
+
+(deftest referred-library-loop-keeps-image-finding
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[other.bindings :refer [loop]]))\n"
+                                              "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (loop [image "
+                                              "nil] image))")})]
+    (is (= 1 (count (:img-alt-missing results)))
+        "namespace resolution decides whether nested head declares names")))
+
+(deftest aliased-library-loop-keeps-image-finding
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[other.bindings :as c]))\n"
+                                              "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (c/loop "
+                                              "[image nil] image))")})]
+    (is (= 1 (count (:img-alt-missing results)))
+        "namespace resolution decides whether nested head declares names")))
+
+(deftest referred-core-loop-shadowed-by-local-keeps-image-finding
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[cljs.core :refer [loop]]))\n"
+                                              "(let [loop draw image [:img {:src \"x\"}]] (rf/dispatch image) "
+                                              "(loop [image]))")})]
+    (is (= 1 (count (:img-alt-missing results)))
+        "local binding hides explicitly referred core loop")))
+
+(deftest incomplete-binding-pair-does-not-throw
+  (is (empty? (re-frame-images
+               "(let [image [:img {:src \"x\"}] unused] (rf/dispatch image))"))
+      "readable event initializer stays data beside incomplete binding"))

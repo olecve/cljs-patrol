@@ -1203,3 +1203,15 @@
   (is (= 1 (count (inline-handlers
                    "(let [event [:select {:on-success (fn [] (save) (close))}]] (rf/dispatch event) [:div event])")))
       "rendered event keeps handler finding"))
+
+(deftest shadowed-loop-keeps-inline-handler-finding
+  (is (= 1 (count (inline-handlers
+                   (str "(let [loop (fn [xs] (into [:div] xs)) element [:button {:on-click (fn [] (save) "
+                        "(close))}]] (rf/dispatch element) (loop [element nil]))"))))
+      "local loop call preserves rendered use"))
+
+(deftest shadowed-loop-single-argument-keeps-inline-handler-finding
+  (is (= 1 (count (inline-handlers
+                   (str "(let [loop (fn [xs] (into [:div] xs)) element [:button {:on-click (fn [] (save) "
+                        "(close))}]] (rf/dispatch element) (loop [element]))"))))
+      "local loop call preserves rendered use"))
