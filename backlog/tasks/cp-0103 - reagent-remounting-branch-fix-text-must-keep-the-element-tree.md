@@ -36,4 +36,14 @@ Following the fix text can leave the bug in place, and the rule no longer report
 - Optionally, with a configured list of tooltip components, also report `[tooltip {:content <maybe-blank>} <focusable>]`
   when the component is known to return its child unwrapped.
 
+### Decisions
+
+Settle these before starting:
+
+- **Scope:** only the hint and docs text now, or also the configured tooltip check. Proposed: text only; file the check
+  separately if it is wanted.
+
+Plan: rewrite the `remounting-branch` suggestion and the fix in `docs/rules/reagent.md` to say that the wrapper must
+keep the same element tree when its content is blank.
+
 <!-- SECTION:DESCRIPTION:END -->

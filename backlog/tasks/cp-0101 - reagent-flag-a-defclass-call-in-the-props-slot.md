@@ -70,4 +70,16 @@ known to `defclass-as-sole-attr`. The hint offers both fixes: a `defattrs`, or `
 A `defclass` call as a later child renders the class name as text too. Decide whether to report it in the same rule, as
 a second shape. The two rules together mean: `defattrs` for the whole props, `{:class …}` for a `defclass`.
 
+### Decisions
+
+Settle these before starting:
+
+- **Later child:** a `defclass` call as a later child also renders as text, but some code may pass a class string on
+  purpose. Proposed: a second rule, not part of this one.
+- **Tier:** bugs, since the page shows text.
+- **Wrapped calls:** a call inside `(when …)` or `(if …)` in the props slot counts too.
+
+Plan: reuse the `defclass` data that `defclass-as-sole-attr` collects; record each call in the props slot as a usage;
+report in `analyze*` when it resolves to a known `defclass`. Cross-root evidence comes from CP-0100.
+
 <!-- SECTION:DESCRIPTION:END -->

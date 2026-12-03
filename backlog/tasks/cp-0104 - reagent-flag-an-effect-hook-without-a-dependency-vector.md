@@ -54,4 +54,13 @@ Report a one-argument call to `reagent.hooks/use-effect`, `use-layout-effect` or
 through the namespace's imports. Make the rule configurable, since one-argument effects are allowed: a cleanup-tier rule
 that a project can leave out of `--fail-on`, or a config flag.
 
+### Decisions
+
+Settle these before starting:
+
+- **Tier:** cleanup with no config, left out of `--fail-on` by projects that allow one-argument effects. Proposed: yes.
+- **React interop:** also report `react/useEffect` and the other React effect hooks called directly.
+
+Plan: a per-call check in the `reagent` group, with heads resolved through imports.
+
 <!-- SECTION:DESCRIPTION:END -->

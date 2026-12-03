@@ -54,4 +54,14 @@ Report a style map with a value from the configured font token family and any of
 `:line-height`, `:text-transform` or `:font-family`. The token family is a config pattern (for example `tokens/*-font`),
 and the overriding keys are configurable with that default. Off unless the pattern is configured.
 
+### Decisions
+
+Settle these before starting:
+
+- **Config shape:** for example `:typography {:font-token-pattern "tokens/*-font" :override-keys #{…}}`.
+- **Default:** off unless the pattern is configured, since the token family differs per project. Proposed: yes.
+- **Nested selectors:** check every map in the style, such as one under `[:&:hover {…}]`. Proposed: yes.
+
+Plan: a new rule in the `typography` group, next to `mixed-token-groups`.
+
 <!-- SECTION:DESCRIPTION:END -->

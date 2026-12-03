@@ -64,4 +64,17 @@ that shape is a separate, deprecations-tier rule.
 The evidence is cross-file: the definition and the render site are often in different namespaces. Check the target
 codebase's spelling of `defc` before writing the hint.
 
+### Decisions
+
+Settle these before starting:
+
+- **Custom hooks:** count only direct hook calls, or also one level of `use-*` helpers that call hooks. Proposed: one
+  level.
+- **`[:f> f …]` → `defc`:** a separate rule in the deprecations tier, in a later PR. Proposed: yes.
+- **`defc` spelling:** a config key for the function-component macros, such as `:component-macros`.
+- **Both forms:** a `defn` rendered both as `[f]` and as `[:f> f]` is reported once, at the `defn`.
+
+Plan: declarations are `defn`s that call hooks, resolved through imports; usages are Hiccup heads that resolve to them;
+report at the `defn`. This is the first rule that joins definitions to render sites, which CP-0100 makes possible.
+
 <!-- SECTION:DESCRIPTION:END -->
