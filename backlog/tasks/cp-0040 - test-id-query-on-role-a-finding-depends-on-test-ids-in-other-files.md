@@ -2,7 +2,7 @@
 id: CP-0040
 title: "test-id-query-on-role: a finding depends on test ids in other files"
 status: Done
-labels: ["react-testing-library-cljs"]
+labels: ["react-testing-library-cljs", "cljs"]
 priority: high
 created_date: ""
 updated_date: ""

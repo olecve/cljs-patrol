@@ -2,7 +2,7 @@
 id: CP-0092
 title: "Let a namespace say which platform it is for"
 status: Idea
-labels: ["core"]
+labels: ["core", "clj"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"

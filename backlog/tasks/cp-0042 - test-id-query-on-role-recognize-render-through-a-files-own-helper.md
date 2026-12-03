@@ -2,7 +2,7 @@
 id: CP-0042
 title: "test-id-query-on-role: recognize render! through a file's own helper"
 status: Next
-labels: ["react-testing-library-cljs"]
+labels: ["react-testing-library-cljs", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: []

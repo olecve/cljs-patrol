@@ -1,7 +1,7 @@
 project_name: "cljs-patrol"
 default_status: "Idea"
 statuses: ["Idea", "Next", "Review", "Done"]
-labels: ["a11y", "colors", "core", "docs", "docstrings", "focus-ring", "forbid-props", "idioms", "layout", "mutation-runner", "react-testing-library-cljs", "reagent", "spade", "tests"]
+labels: ["a11y", "clj", "cljs", "colors", "core", "docs", "docstrings", "focus-ring", "forbid-props", "idioms", "layout", "mutation-runner", "react-testing-library-cljs", "reagent", "spade", "tests"]
 date_format: yyyy-mm-dd
 max_column_width: 80
 default_port: 6420

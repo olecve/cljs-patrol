@@ -2,7 +2,7 @@
 id: CP-0090
 title: "Resolve test heads in the tests rules"
 status: Done
-labels: ["tests"]
+labels: ["tests", "clj", "cljs"]
 priority: medium
 milestone: m-1
 created_date: "2026-11-28"

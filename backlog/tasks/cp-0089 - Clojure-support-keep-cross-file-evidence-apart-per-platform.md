@@ -2,7 +2,7 @@
 id: CP-0089
 title: "Clojure support: keep cross-file evidence apart per platform"
 status: Idea
-labels: ["core", "tests", "idioms"]
+labels: ["core", "tests", "idioms", "clj", "cljs"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"

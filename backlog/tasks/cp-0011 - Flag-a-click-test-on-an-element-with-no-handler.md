@@ -2,7 +2,7 @@
 id: CP-0011
 title: "Flag a click test on an element with no handler"
 status: Idea
-labels: ["react-testing-library-cljs"]
+labels: ["react-testing-library-cljs", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

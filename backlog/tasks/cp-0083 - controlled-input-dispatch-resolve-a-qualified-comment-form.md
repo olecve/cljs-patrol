@@ -2,7 +2,7 @@
 id: CP-0083
 title: "controlled-input-dispatch: resolve a qualified comment form"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-11-28"
 updated_date: ""
 references: []

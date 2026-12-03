@@ -2,7 +2,7 @@
 id: CP-0043
 title: "empty-interactive-element: leave alone a button whose content is a component passed in as a prop"
 status: Done
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

@@ -3,7 +3,7 @@ id: CP-0104
 title: "reagent: flag an effect hook without a dependency vector"
 status: Idea
 priority: medium
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-12-03"
 updated_date: "2026-12-03"
 references: []
@@ -51,7 +51,7 @@ An effect that runs on every render can loop, refetch or measure the layout far 
 ### Fix
 
 Report a one-argument call to `reagent.hooks/use-effect`, `use-layout-effect` or `use-insertion-effect`, resolved
-through the namespace's imports. Make the rule configurable, since one-argument effects are allowed: a cleanup-tier
-rule that a project can leave out of `--fail-on`, or a config flag.
+through the namespace's imports. Make the rule configurable, since one-argument effects are allowed: a cleanup-tier rule
+that a project can leave out of `--fail-on`, or a config flag.
 
 <!-- SECTION:DESCRIPTION:END -->

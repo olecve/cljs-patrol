@@ -2,7 +2,7 @@
 id: CP-0044
 title: "get-by-presence-check: follow a one-line get-by helper"
 status: Done
-labels: ["react-testing-library-cljs"]
+labels: ["react-testing-library-cljs", "cljs"]
 created_date: ""
 updated_date: ""
 references: ["https://github.com/olecve/cljs-patrol/pull/162"]

@@ -2,7 +2,7 @@
 id: CP-0023
 title: 'jsx-no-target-blank: :target "_blank" without :rel noreferrer'
 status: Idea
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

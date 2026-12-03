@@ -2,7 +2,7 @@
 id: CP-0009
 title: "Flag a conditional wrapper that remounts its child"
 status: Done
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 priority: high
 created_date: ""
 updated_date: "2026-11-25"

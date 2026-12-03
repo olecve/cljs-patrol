@@ -2,7 +2,7 @@
 id: CP-0069
 title: "Flag a hardcoded color literal outside the token namespace"
 status: Done
-labels: ["colors"]
+labels: ["colors", "cljs"]
 priority: high
 created_date: ""
 updated_date: "2026-11-25"

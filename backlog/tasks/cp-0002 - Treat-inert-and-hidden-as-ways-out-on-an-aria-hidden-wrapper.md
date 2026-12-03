@@ -2,7 +2,7 @@
 id: CP-0002
 title: "Treat :inert and :hidden as ways out on an aria-hidden wrapper"
 status: Done
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: ["https://github.com/olecve/cljs-patrol/pull/193"]

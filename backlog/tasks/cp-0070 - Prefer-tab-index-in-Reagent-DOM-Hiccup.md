@@ -2,7 +2,7 @@
 id: CP-0070
 title: "Prefer :tab-index in Reagent DOM Hiccup"
 status: Done
-labels: ["reagent", "a11y"]
+labels: ["reagent", "a11y", "cljs"]
 created_date: "2026-11-25"
 updated_date: "2026-11-26"
 references: ["https://github.com/olecve/cljs-patrol/pull/189"]

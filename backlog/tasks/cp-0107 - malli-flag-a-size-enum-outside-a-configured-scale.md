@@ -3,7 +3,7 @@ id: CP-0107
 title: "malli: flag a size enum outside a configured scale"
 status: Idea
 priority: low
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-12-03"
 updated_date: "2026-12-03"
 references: []
@@ -40,7 +40,7 @@ Two spellings of the same scale make every caller look up which one a component 
 
 ### Fix
 
-Report a Malli `[:enum …]` directly under a configured key (default `:size`) with values outside the configured set.
-The key and the values come from config. Off by default.
+Report a Malli `[:enum …]` directly under a configured key (default `:size`) with values outside the configured set. The
+key and the values come from config. Off by default.
 
 <!-- SECTION:DESCRIPTION:END -->

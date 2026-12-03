@@ -2,7 +2,7 @@
 id: CP-0013
 title: "Flag an aria-label that repeats the visible text"
 status: Next
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: []

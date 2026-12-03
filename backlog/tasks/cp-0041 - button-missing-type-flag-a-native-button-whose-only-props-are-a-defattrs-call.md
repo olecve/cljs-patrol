@@ -2,7 +2,7 @@
 id: CP-0041
 title: "button-missing-type: flag a native button whose only props are a defattrs call"
 status: Done
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: ["https://github.com/olecve/cljs-patrol/pull/192"]

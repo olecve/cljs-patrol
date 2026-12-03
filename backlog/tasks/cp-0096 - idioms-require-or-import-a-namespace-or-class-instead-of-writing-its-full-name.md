@@ -2,7 +2,7 @@
 id: CP-0096
 title: "idioms: require or import a namespace or class instead of writing its full name"
 status: Idea
-labels: ["idioms"]
+labels: ["idioms", "clj", "cljs"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"

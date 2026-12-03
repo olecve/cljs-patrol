@@ -2,7 +2,7 @@
 id: CP-0095
 title: "tests rules: leave alone a test name that a local binding or another namespace shadows"
 status: Idea
-labels: ["tests"]
+labels: ["tests", "clj", "cljs"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"

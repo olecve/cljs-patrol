@@ -3,7 +3,7 @@ id: CP-0102
 title: "reagent: flag hooks in a component that Reagent renders as a class component"
 status: Idea
 priority: high
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-12-03"
 updated_date: "2026-12-03"
 references: []
@@ -15,8 +15,8 @@ references: []
 
 ### Problem
 
-A function that calls React hooks must render as a function component: `defc`, or `[:f> f …]`. A plain `defn`
-rendered as `[f …]` becomes a class component, and the first hook call throws at runtime.
+A function that calls React hooks must render as a function component: `defc`, or `[:f> f …]`. A plain `defn` rendered
+as `[f …]` becomes a class component, and the first hook call throws at runtime.
 
 ```clojure
 ;; flagged

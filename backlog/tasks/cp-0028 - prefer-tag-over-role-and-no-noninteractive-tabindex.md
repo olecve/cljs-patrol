@@ -2,7 +2,7 @@
 id: CP-0028
 title: "prefer-tag-over-role and no-noninteractive-tabindex"
 status: Idea
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

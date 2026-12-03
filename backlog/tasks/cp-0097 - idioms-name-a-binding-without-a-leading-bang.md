@@ -2,7 +2,7 @@
 id: CP-0097
 title: "idioms: name a binding without a leading `!`"
 status: Done
-labels: ["idioms"]
+labels: ["idioms", "clj", "cljs"]
 created_date: "2026-12-01"
 updated_date: "2026-12-01"
 references: []

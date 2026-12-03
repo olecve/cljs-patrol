@@ -2,7 +2,7 @@
 id: CP-0021
 title: "tests: flag a ^js hint only when no interop call reads the value"
 status: Done
-labels: ["tests"]
+labels: ["tests", "clj", "cljs"]
 priority: high
 created_date: ""
 updated_date: ""

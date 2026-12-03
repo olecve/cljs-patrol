@@ -3,7 +3,7 @@ id: CP-0103
 title: "reagent: remounting-branch fix text must keep the element tree when content is blank"
 status: Idea
 priority: high
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-12-03"
 updated_date: "2026-12-03"
 references: []
@@ -31,8 +31,8 @@ Following the fix text can leave the bug in place, and the rule no longer report
 
 ### Fix
 
-- Say in the fix text that the wrapper must keep the same element tree when its content is blank, for example a
-  tooltip whose trigger always renders inside it.
+- Say in the fix text that the wrapper must keep the same element tree when its content is blank, for example a tooltip
+  whose trigger always renders inside it.
 - Optionally, with a configured list of tooltip components, also report `[tooltip {:content <maybe-blank>} <focusable>]`
   when the component is known to return its child unwrapped.
 

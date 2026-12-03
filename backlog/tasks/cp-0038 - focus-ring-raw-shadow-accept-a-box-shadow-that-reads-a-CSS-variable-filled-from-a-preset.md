@@ -2,7 +2,7 @@
 id: CP-0038
 title: "focus-ring-raw-shadow: accept a box-shadow that reads a CSS variable filled from a preset"
 status: Done
-labels: ["focus-ring"]
+labels: ["focus-ring", "cljs"]
 priority: high
 created_date: ""
 updated_date: ""

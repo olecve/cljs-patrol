@@ -2,7 +2,7 @@
 id: CP-0006
 title: "Flag an inset ring whose High Contrast outline sits outside the box"
 status: Idea
-labels: ["focus-ring"]
+labels: ["focus-ring", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

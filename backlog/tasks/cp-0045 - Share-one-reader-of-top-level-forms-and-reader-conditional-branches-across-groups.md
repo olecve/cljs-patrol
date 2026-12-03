@@ -2,7 +2,7 @@
 id: CP-0045
 title: "Share one reader of top-level forms and reader-conditional branches across groups"
 status: Idea
-labels: ["spade", "tests", "focus-ring", "core"]
+labels: ["spade", "tests", "focus-ring", "core", "clj", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: []

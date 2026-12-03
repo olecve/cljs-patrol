@@ -2,7 +2,7 @@
 id: CP-0058
 title: "Mutation runner: triage the 13 focus-ring survivors"
 status: Idea
-labels: ["mutation-runner", "tests", "focus-ring"]
+labels: ["mutation-runner", "tests", "focus-ring", "clj", "cljs"]
 milestone: m-0
 created_date: ""
 updated_date: "2026-11-27"

@@ -3,7 +3,7 @@ id: CP-0106
 title: "spade: suggest splitting a selector list in the spade-ampersand-not-at-start hint"
 status: Idea
 priority: low
-labels: ["spade"]
+labels: ["spade", "cljs"]
 created_date: "2026-12-03"
 updated_date: "2026-12-03"
 references: []
@@ -39,8 +39,7 @@ When the selector is a comma-separated list, the hint suggests one string per se
 
 ### Notes
 
-Checked against Garden: whitespace in a selector that starts with `&` is fine. `"& > li"` compiles to
-`.item-style>li`, and `"&:has(.button [aria-expanded=true])"` keeps its descendant combinator. Only the list case leaves
-a literal `&`.
+Checked against Garden: whitespace in a selector that starts with `&` is fine. `"& > li"` compiles to `.item-style>li`,
+and `"&:has(.button [aria-expanded=true])"` keeps its descendant combinator. Only the list case leaves a literal `&`.
 
 <!-- SECTION:DESCRIPTION:END -->

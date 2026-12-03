@@ -2,7 +2,7 @@
 id: CP-0077
 title: "Clojure support: decide which rules apply to .clj files"
 status: Done
-labels: ["core", "docs"]
+labels: ["core", "docs", "clj"]
 milestone: m-1
 created_date: "2026-11-27"
 updated_date: "2026-12-01"

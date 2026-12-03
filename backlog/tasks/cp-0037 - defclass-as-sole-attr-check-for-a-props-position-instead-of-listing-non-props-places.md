@@ -2,7 +2,7 @@
 id: CP-0037
 title: "defclass-as-sole-attr: check for a props position instead of listing non-props places"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

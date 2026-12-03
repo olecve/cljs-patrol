@@ -2,7 +2,7 @@
 id: CP-0017
 title: "a11y: flag an interactive role that cannot take focus"
 status: Idea
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: ""
 references: ["https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/interactive-supports-focus.md"]

@@ -2,7 +2,7 @@
 id: CP-0030
 title: "Form-1 component with a let-bound r/atom (cheap rules-of-hooks analogue)"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

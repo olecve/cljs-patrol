@@ -2,7 +2,7 @@
 id: CP-0088
 title: "Read each .cljc branch for its own platform"
 status: Done
-labels: ["core"]
+labels: ["core", "clj"]
 priority: high
 milestone: m-1
 created_date: "2026-11-28"

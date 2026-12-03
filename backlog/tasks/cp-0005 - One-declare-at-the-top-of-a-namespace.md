@@ -2,7 +2,7 @@
 id: CP-0005
 title: "One declare at the top of a namespace"
 status: Idea
-labels: ["idioms", "layout"]
+labels: ["idioms", "layout", "clj", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

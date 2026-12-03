@@ -2,7 +2,7 @@
 id: CP-0010
 title: "Flag a tooltip trigger that cannot take focus"
 status: Done
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 priority: high
 created_date: ""
 updated_date: "2026-11-25"

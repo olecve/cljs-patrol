@@ -2,7 +2,7 @@
 id: CP-0015
 title: "One shared accessible-text reader for all a11y text checks"
 status: Idea
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: ""
 references: ["https://github.com/olecve/cljs-patrol/pull/153"]

@@ -2,7 +2,7 @@
 id: CP-0036
 title: "defclass-as-sole-attr: a map under a tag (#js {:class (x)}) is not a props map"
 status: Done
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: ""
 updated_date: ""
 references: ["https://github.com/olecve/cljs-patrol/pull/159"]

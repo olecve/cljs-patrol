@@ -2,7 +2,7 @@
 id: CP-0087
 title: "Clojure support: run docs examples as .clj and .cljc files"
 status: Done
-labels: ["core", "docs"]
+labels: ["core", "docs", "clj"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"

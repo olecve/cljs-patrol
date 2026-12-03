@@ -2,7 +2,7 @@
 id: CP-0033
 title: "Read cond-> built props maps in the shared attrs reader"
 status: Next
-labels: ["a11y", "core"]
+labels: ["a11y", "core", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: []

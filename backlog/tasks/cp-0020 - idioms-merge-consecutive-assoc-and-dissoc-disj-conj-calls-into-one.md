@@ -2,7 +2,7 @@
 id: CP-0020
 title: "idioms: merge consecutive assoc (and dissoc, disj, conj) calls into one"
 status: Idea
-labels: ["idioms"]
+labels: ["idioms", "clj", "cljs"]
 created_date: ""
 updated_date: ""
 references: []
