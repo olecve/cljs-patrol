@@ -860,3 +860,267 @@
                 {"app/view.cljs" "(ns app.view) (defn- shell [] [:button {:type \"button\"}]) (conj (shell) \"Save\") (fn [{:keys [^:local shell]}] (shell))"})]
     (is (empty? (get-in result [:results :empty-interactive-element]))
         "metadata wrapped local call does not count as live use of private shell")))
+
+(defn- re-frame-images [source]
+  (get-in (temp-project/run-group
+           a11y/group
+           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] [reagent.core :as r]))\n" source)})
+          [:results :img-alt-missing]))
+
+(deftest directly-dispatched-image-vector-is-data
+  (is (empty? (re-frame-images "(rf/dispatch [:img {:src \"x\"}])"))
+      "dispatched vector keeps image data"))
+
+(deftest let-bound-dispatched-image-vector-is-data
+  (is (empty? (re-frame-images "(let [event [:img {:src \"x\"}]] (rf/dispatch event))"))
+      "dispatched local keeps image data"))
+
+(deftest let-like-dispatched-image-vectors-are-data
+  (doseq [binding-head ["let*" "when-let" "if-let" "when-some" "if-some" "r/with-let"]]
+    (is (empty? (re-frame-images (str "(" binding-head " [event [:img {:src \"x\"}]] (rf/dispatch event))")))
+        "resolved let-like form supplies event data")))
+
+(deftest let-bound-image-vector-also-rendered-keeps-finding
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}]] (rf/dispatch event) [:div event])")))
+      "rendered local keeps image finding"))
+
+(deftest let-bound-image-vector-returned-from-component-keeps-finding
+  (is (= 1 (count (re-frame-images "(defn view [] (let [event [:img {:src \"x\"}]] (rf/dispatch event) event))")))
+      "returned local keeps image finding"))
+
+(deftest let-bound-image-vector-passed-to-other-call-keeps-finding
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}]] (rf/dispatch event) (consume event))")))
+      "unknown consumer keeps image finding"))
+
+(deftest unused-let-bound-image-vector-keeps-finding
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}]] nil)")))
+      "unused binding keeps image finding"))
+
+(deftest let-bound-image-vector-in-dispatch-effect-is-data
+  (is (empty? (re-frame-images "(let [event [:img {:src \"x\"}]] {:dispatch event})"))
+      "dispatch effect consumes event data"))
+
+(deftest let-bound-image-vector-in-fx-effect-is-data
+  (is (empty? (re-frame-images "(let [event [:img {:src \"x\"}]] {:fx [[:dispatch event]]})"))
+      "fx effect consumes event data"))
+
+(deftest shadowed-dispatched-local-keeps-original-image-finding
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}]] (let [event other] (rf/dispatch event)))")))
+      "shadowed dispatch leaves original binding unused"))
+
+(deftest shadowed-rendered-local-does-not-use-outer-event
+  (is (empty? (re-frame-images
+               "(let [event [:img {:src \"x\"}]] (rf/dispatch event) (let [event other] [:div event]))"))
+      "inner declaration and rendered local do not use outer event"))
+
+(deftest shadowing-initializer-still-uses-outer-local
+  (is (= 1 (count (re-frame-images
+                   "(let [event [:img {:src \"x\"}]] (rf/dispatch event) (let [event (consume event)] (rf/dispatch event)))")))
+      "inner initializer consumes outer image"))
+
+(deftest later-binding-initializer-can-dispatch-event
+  (is (empty? (re-frame-images "(let [event [:img {:src \"x\"}] sent (rf/dispatch event)] sent)"))
+      "later initializer consumes event data"))
+
+(deftest destructuring-default-in-later-binding-uses-preceding-event
+  (is (= 1 (count (re-frame-images
+                   "(let [event [:img] sent (rf/dispatch event) {:keys [image] :or {image event}} props] image)")))
+      "default in the same binding vector still renders the preceding event"))
+
+(deftest conditional-binding-else-branch-does-not-use-event
+  (is (empty? (re-frame-images "(if-let [event [:img {:src \"x\"}]] (rf/dispatch event) (consume event))"))
+      "else branch does not see conditional binding"))
+
+(deftest lookalike-let-form-keeps-image-finding
+  (is (= 1 (count (re-frame-images "(other/let [event [:img {:src \"x\"}]] (rf/dispatch event))")))
+      "unknown binding form keeps image finding"))
+
+(deftest destructured-image-vector-keeps-finding
+  (is (= 1 (count (re-frame-images "(let [[event] [:img {:src \"x\"}]] (rf/dispatch event))")))
+      "destructured initializer is not followed"))
+
+(deftest event-alias-keeps-image-finding
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}] alias event] (rf/dispatch alias))")))
+      "local alias stays unknown"))
+
+(deftest dispatched-image-in-cljc-uses-cljs-bindings
+  (let [results (:results
+                 (temp-project/run-group
+                  a11y/group
+                  {"views.cljc" "(ns views #?(:cljs (:require [re-frame.core :as rf])))
+                                 #?(:clj (let [event [:img]] event)
+                                    :cljs (let [event [:img {:src \"x\"}]] (rf/dispatch event)))"}))]
+    (is (empty? (:img-alt-missing results))
+        "cljs branch dispatches local image data")))
+
+(deftest quoted-dispatch-does-not-use-local
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}]] '(rf/dispatch event))")))
+      "quoted dispatch leaves binding unused"))
+
+(deftest explicitly-quoted-dispatch-does-not-use-local
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}]] (quote (rf/dispatch event)))")))
+      "explicit quote leaves binding unused"))
+
+(deftest commented-dispatch-does-not-use-local
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}]] (comment (rf/dispatch event)))")))
+      "commented dispatch leaves binding unused"))
+
+(deftest conditional-initializer-supplies-event-data
+  (is (empty? (re-frame-images "(let [event (if ready? [:img {:src \"x\"}] nil)] (rf/dispatch event))"))
+      "conditional initializer yields dispatched image data"))
+
+(deftest function-parameter-shadows-outer-event
+  (is (empty? (re-frame-images
+               "(let [event [:img {:src \"x\"}]] (rf/dispatch event) (fn [event] [:div event]))"))
+      "parameter declaration and body do not use outer event"))
+
+(deftest destructuring-default-can-use-outer-event
+  (is (= 1 (count (re-frame-images
+                   "(let [event [:img {:src \"x\"}]] (rf/dispatch event) (fn [{:keys [image] :or {image event}}] image))")))
+      "destructuring default uses outer image"))
+
+(deftest non-binding-vector-keeps-image-finding
+  (is (= 1 (count (re-frame-images "(consume [event [:img {:src \"x\"}]] (rf/dispatch event))")))
+      "ordinary vector binds no local"))
+
+(deftest unrelated-binding-does-not-hide-nested-image
+  (is (= 1 (count (re-frame-images "(let [event [:save [:img {:src \"x\"}]]] (rf/dispatch event))")))
+      "event payload retains nested image meaning"))
+
+(deftest local-in-call-argument-vector-keeps-image-finding
+  (is (= 1 (count (re-frame-images "(let [event [:img {:src \"x\"}]] (rf/dispatch event) (consume [event]))")))
+      "call argument vector is not a parameter declaration"))
+
+(deftest mixed-parameters-preserve-default-using-outer-event
+  (is (= 1 (count (re-frame-images
+                   "(let [event [:img {:src \"x\"}]] (rf/dispatch event) (fn [item {:keys [image] :or {image event}}] image))")))
+      "mixed parameter list preserves outer image in default"))
+
+(deftest shadowed-loop-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [loop (fn [xs] (into [:div] xs)) image [:img {:src \"x\"}]] (rf/dispatch image) (loop [image nil]))")))
+      "local loop call preserves rendered use"))
+
+(deftest shadowed-loop-single-argument-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [loop (fn [xs] (into [:div] xs)) image [:img {:src \"x\"}]] (rf/dispatch image) (loop [image]))")))
+      "local loop call preserves rendered use"))
+
+(deftest shadowed-let-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [let draw image [:img {:src \"x\"}]] (rf/dispatch image) (let [image nil]))")))
+      "local let call arguments remain uses"))
+
+(deftest shadowed-for-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [for draw image [:img {:src \"x\"}]] (rf/dispatch image) (for [image nil]))")))
+      "local for call arguments remain uses"))
+
+(deftest shadowed-fn-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [fn draw image [:img {:src \"x\"}]] (rf/dispatch image) (fn [image]))")))
+      "local fn call arguments remain uses"))
+
+(deftest unknown-loop-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (rf/loop [image]))")))
+      "unknown qualified loop arguments remain uses"))
+
+(deftest unknown-fn-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (rf/fn [image]))")))
+      "unknown qualified fn arguments remain uses"))
+
+(deftest unknown-let-body-keeps-image-finding
+  (is (= 1 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (rf/let [image nil] image))")))
+      "unknown let cannot shadow outer image in its body"))
+
+(deftest identical-initializers-have-separate-uses
+  (is (= 1 (count (re-frame-images
+                   "(let [event [:img {:src \"x\"}] image [:img {:src \"x\"}]] (rf/dispatch event) [:div image])")))
+      "identical initializer nodes keep separate use lists"))
+
+(deftest qualified-loop-declaration-does-not-use-outer-image
+  (is (= 0 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (cljs.core/loop [image nil] image))")))
+      "resolved loop declaration and body hide outer image"))
+
+(deftest qualified-fn-declaration-does-not-use-outer-image
+  (is (= 0 (count (re-frame-images
+                   "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (cljs.core/fn [image] image))")))
+      "resolved fn parameters and body hide outer image"))
+
+(deftest aliased-core-loop-declares-local
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[cljs.core :as c]))\n"
+                                              "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (c/loop "
+                                              "[image nil] image))")})]
+    (is (= 0 (count (:img-alt-missing results)))
+        "namespace resolution decides whether nested head declares names")))
+
+(deftest referred-core-loop-declares-local
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[cljs.core :refer [loop]]))\n"
+                                              "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (loop [image "
+                                              "nil] image))")})]
+    (is (= 0 (count (:img-alt-missing results)))
+        "namespace resolution decides whether nested head declares names")))
+
+(deftest referred-library-loop-keeps-image-finding
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[other.bindings :refer [loop]]))\n"
+                                              "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (loop [image "
+                                              "nil] image))")})]
+    (is (= 1 (count (:img-alt-missing results)))
+        "namespace resolution decides whether nested head declares names")))
+
+(deftest aliased-library-loop-keeps-image-finding
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[other.bindings :as c]))\n"
+                                              "(let [image [:img {:src \"x\"}]] (rf/dispatch image) (c/loop "
+                                              "[image nil] image))")})]
+    (is (= 1 (count (:img-alt-missing results)))
+        "namespace resolution decides whether nested head declares names")))
+
+(deftest referred-core-loop-shadowed-by-local-keeps-image-finding
+  (let [{:keys [results]} (temp-project/run-group
+                           a11y/group
+                           {"views.cljs" (str "(ns views (:require [re-frame.core :as rf] "
+                                              "[cljs.core :refer [loop]]))\n"
+                                              "(let [loop draw image [:img {:src \"x\"}]] (rf/dispatch image) "
+                                              "(loop [image]))")})]
+    (is (= 1 (count (:img-alt-missing results)))
+        "local binding hides explicitly referred core loop")))
+
+(deftest incomplete-binding-pair-does-not-throw
+  (is (empty? (re-frame-images
+               "(let [image [:img {:src \"x\"}] unused] (rf/dispatch image))"))
+      "readable event initializer stays data beside incomplete binding"))
+
+(defn- dispatched-image-let [binding-count]
+  (str "(let [event [:img {:src \"x\"}] "
+       (str/join " " (for [i (range (dec binding-count))] (str "n" i " " i)))
+       "] (rf/dispatch event))"))
+
+(deftest binding-form-at-limit-follows-event
+  (is (empty? (re-frame-images (dispatched-image-let 50)))
+      "event in fifty bindings is followed to dispatch"))
+
+(deftest binding-form-over-limit-keeps-finding
+  (is (= 1 (count (re-frame-images (dispatched-image-let 51))))
+      "event in fifty-one bindings keeps today's finding"))
+
+(deftest small-let-inside-oversized-binding-form-keeps-finding
+  (is (= 1 (count (re-frame-images
+                   (str "(let [" (str/join " " (for [i (range 51)] (str "n" i " " i)))
+                        " view (let [event [:img {:src \"x\"}]] (rf/dispatch event))] view)"))))
+      "binding form inside fifty-one bindings is not followed"))

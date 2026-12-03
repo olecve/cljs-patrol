@@ -1194,3 +1194,24 @@
 (deftest inline-handler-metadata-shorthand-is-flagged
   (is (= 1 (count (inline-handlers "(defn view [] [:button {:on-click ^:once #(do (save) (close))}])")))
       "metadata on shorthand keeps handler inline"))
+
+(deftest inline-handler-let-bound-event-is-left-alone
+  (is (empty? (inline-handlers "(let [event [:select {:on-success (fn [] (save) (close))}]] (rf/dispatch event))"))
+      "let-bound event callbacks are data"))
+
+(deftest inline-handler-let-bound-event-also-rendered-is-flagged
+  (is (= 1 (count (inline-handlers
+                   "(let [event [:select {:on-success (fn [] (save) (close))}]] (rf/dispatch event) [:div event])")))
+      "rendered event keeps handler finding"))
+
+(deftest shadowed-loop-keeps-inline-handler-finding
+  (is (= 1 (count (inline-handlers
+                   (str "(let [loop (fn [xs] (into [:div] xs)) element [:button {:on-click (fn [] (save) "
+                        "(close))}]] (rf/dispatch element) (loop [element nil]))"))))
+      "local loop call preserves rendered use"))
+
+(deftest shadowed-loop-single-argument-keeps-inline-handler-finding
+  (is (= 1 (count (inline-handlers
+                   (str "(let [loop (fn [xs] (into [:div] xs)) element [:button {:on-click (fn [] (save) "
+                        "(close))}]] (rf/dispatch element) (loop [element]))"))))
+      "local loop call preserves rendered use"))

@@ -1016,13 +1016,22 @@
         parent))))
 
 (defn- result-context [loc ns-info]
-  (loop [site (heads/site loc)]
-    (let [parent (cljs-parent site)
-          branches (when (= :list (some-> parent z/tag))
-                     (result-branches parent #(heads/resolve-head % ns-info result-heads) parser/cljs-child-locs))]
-      (if (some #(same-node? site (heads/site %)) branches)
-        (recur (heads/site parent))
-        [site parent]))))
+  (let [site (heads/site loc)
+        node (z/node site)
+        memo (file-memo-table parser/*file-memo* ::result-context)]
+    (or (when memo (.get memo node))
+        (let [context (loop [site site]
+                        (if-let [parent (cljs-parent site)]
+                          (let [branches (when (= :list (z/tag parent))
+                                           (result-branches parent #(heads/resolve-head % ns-info result-heads)
+                                                            parser/cljs-child-locs))]
+                            (if (some #(same-node? site (heads/site %)) branches)
+                              (recur (heads/site parent))
+                              [site parent]))
+                          [site nil]))]
+          ;; Every initializer asks about the same binding vector and the body's result position.
+          (when memo (.put memo node context))
+          context))))
 
 (defn- effect-map-key [[site parent]]
   (when (= :map (some-> parent z/tag))
@@ -1041,12 +1050,7 @@
         (let [[key value] (parser/cljs-child-locs parent)]
           (when (and value (same-node? site (heads/site value))) (parser/raw key))))))
 
-(defn re-frame-vector?
-  "True when a vector supplies a re-frame call or occupies a recognized effect slot.
-
-  Follow result positions through conditions and reader forms. A vector inside an event
-  payload keeps its own meaning, even when a neighboring value names an effect."
-  [loc ns-info]
+(defn- re-frame-position? [loc ns-info]
   (let [[_ parent :as context] (result-context loc ns-info)
         tag (some-> parent z/tag)]
     (case tag
@@ -1057,6 +1061,155 @@
                   (contains? #{":dispatch-n" ":dispatch-later"}
                              (effect-key (result-context parent ns-info) ns-info)))
       false)))
+
+(def ^:private re-frame-binding-heads
+  #{'cljs.core/let 'cljs.core/let* 'cljs.core/when-let 'cljs.core/if-let
+    'cljs.core/when-some 'cljs.core/if-some 'reagent.core/with-let})
+
+(def ^:private pair-declaration-heads
+  (into #{'reagent.core/with-let 'cljs.core.async/go-loop 'cljs.core.async.macros/go-loop}
+        (map #(symbol "cljs.core" %))
+        (disj (into map-binding-heads opaque-pair-binding-heads) "with-let" "go-loop")))
+
+(def ^:private parameter-declaration-heads
+  (set (map #(symbol "cljs.core" %) parameter-binding-heads)))
+
+(def ^:private use-binding-heads
+  (into (into pair-declaration-heads parameter-declaration-heads)
+        (map #(symbol "cljs.core" %))
+        (concat ["for" "doseq" "with-redefs" "letfn"] (keys symbol-binding-heads))))
+
+(def ^:private max-followed-bindings
+  "The most bindings a binding form may have for its locals to be followed to re-frame calls.
+  A larger form keeps its findings, so its cost stays bounded."
+  50)
+
+(defn- oversized-binding-form? [form]
+  (and (= :list (z/tag form))
+       (some-> (second (parser/cljs-child-locs form))
+               (as-> bindings (when (= :vector (z/tag bindings)) bindings))
+               parser/cljs-child-locs
+               (nthnext (* 2 max-followed-bindings))
+               some?)))
+
+(defn- bounded-bound-value
+  "Return what an enclosing form binds symbol-name to, like [[lexically-bound-value]].
+  An enclosing form with more than [[max-followed-bindings]] bindings answers `::shadowed`,
+  so the caller keeps its findings without reading that form."
+  [loc symbol-name ns-info]
+  (loop [child loc
+         parent (z/up loc)]
+    (when (some? parent)
+      (if (oversized-binding-form? parent)
+        ::shadowed
+        (let [found (when (= :list (z/tag parent))
+                      (binder-lookup parent child loc symbol-name ns-info))]
+          (if (some? found)
+            found
+            (recur parent (z/up parent))))))))
+
+(defn- resolved-binding-head [form ns-info candidates]
+  (when (= :list (z/tag form))
+    (when-let [head (heads/resolve-head form ns-info candidates)]
+      (let [bare-name (some-> form z/down unqualified-symbol-name)]
+        (when-not (and bare-name (bounded-bound-value form bare-name ns-info))
+          head)))))
+
+(defn- re-frame-binding-uses [scope ns-info]
+  (let [[head binding-site then-branch] (parser/cljs-child-locs scope)
+        bindings (heads/unwrap-meta binding-site)
+        pairs (binding-pairs bindings)
+        before (IdentityHashMap.)
+        uses (IdentityHashMap.)
+        [body-values names]
+        (reduce (fn [[values names] [bound init]]
+                  ;; Persistent environments share their prefixes without rescanning them for each reference.
+                  (doseq [form [bound init] :when form]
+                    (.put before (z/node (heads/site form)) values))
+                  (if-let [symbol-name (unqualified-symbol-name bound)]
+                    (do
+                      (when init (.put uses (z/node (heads/site init)) []))
+                      [(assoc values symbol-name init) (conj names symbol-name)])
+                    [(into values (map #(vector % ::shadowed)) (cljs-binding-names bound)) names]))
+                [{} #{}] pairs)]
+    (letfn [(children [form]
+              (let [forms (parser/cljs-child-locs form)
+                    [_ binding-vector & body] forms]
+                (cond
+                  ;; Look-alike calls can render their arguments.
+                  (and (= :vector (some-> binding-vector z/tag))
+                       (resolved-binding-head form ns-info pair-declaration-heads))
+                  (concat (mapcat (fn [[bound init]]
+                                    (if (unqualified-symbol-name bound) (when init [init]) [bound init]))
+                                  (binding-pairs binding-vector))
+                          body)
+
+                  (resolved-binding-head form ns-info parameter-declaration-heads)
+                  ;; Destructuring defaults can still use an outer local.
+                  (let [params (filter #(every? unqualified-symbol-name (parser/cljs-child-locs %))
+                                       (parameter-vectors form))]
+                    (remove #(some (partial same-site? %) params) forms))
+
+                  :else forms)))
+            (value [usage symbol-name]
+              (loop [child usage
+                     parent (z/up usage)]
+                (when parent
+                  (let [found (if (same-node? parent scope)
+                                (when (in-scope-branch? (parser/sym-name head) child binding-site then-branch)
+                                  (if (same-node? child binding-site)
+                                    (let [cut (binding-cut bindings usage)]
+                                      (if (default-binds? cut usage symbol-name)
+                                        ::shadowed
+                                        (get (.get before (z/node (heads/site cut))) symbol-name)))
+                                    (get body-values symbol-name)))
+                                (when (resolved-binding-head parent ns-info use-binding-heads)
+                                  (binder-lookup parent child usage symbol-name ns-info)))]
+                    (if (some? found)
+                      found
+                      (recur parent (z/up parent)))))))]
+      (doseq [usage (tree-seq #(n/inner? (z/node %)) children scope)
+              :let [symbol-name (names (unqualified-symbol-name usage))]
+              :when symbol-name
+              :let [init (value usage symbol-name)]
+              :when (and init (not= ::shadowed init))]
+        (let [node (z/node (heads/site init))]
+          (when (.containsKey uses node)
+            (.put uses node (conj (.get uses node) usage)))))
+      uses)))
+
+(defn- re-frame-binding? [loc ns-info]
+  (let [[site bindings] (result-context loc ns-info)
+        scope (some-> bindings heads/site cljs-parent)]
+    (when (and (= :vector (some-> bindings z/tag))
+               (not (nthnext (parser/cljs-child-locs bindings) (* 2 max-followed-bindings)))
+               (= :list (some-> scope z/tag))
+               (same-site? bindings (second (parser/cljs-child-locs scope)))
+               (resolved-binding-head scope ns-info re-frame-binding-heads))
+      (let [memo (file-memo-table parser/*file-memo* ::re-frame-binding-uses)
+            node (z/node scope)
+            ^Map index (or (when memo (.get memo node))
+                           (let [index (re-frame-binding-uses scope ns-info)]
+                             (when memo (.put memo node index))
+                             index))
+            uses (.get index (z/node (heads/site site)))]
+        (and (seq uses)
+             (every? (fn [usage]
+                       (and (not (inside-non-hiccup-form? usage))
+                            (not (some #(heads/resolve-head % ns-info #{'cljs.core/quote 'cljs.core/comment})
+                                       (take-while some? (rest (iterate z/up usage)))))
+                            (re-frame-position? usage ns-info)))
+                     uses))))))
+
+(defn re-frame-vector?
+  "True when a vector supplies a re-frame call or occupies a recognized effect slot.
+
+  Follow result positions through conditions and reader forms, and simple let-like
+  bindings with at least one use, all in those same positions. Other uses keep the
+  vector's meaning. A vector inside an event payload keeps its own meaning too."
+  [loc ns-info]
+  (or (re-frame-position? loc ns-info)
+      (re-frame-binding? loc ns-info)))
 
 (defn explicitly-quoted?
   "True when an explicit quote form encloses loc."

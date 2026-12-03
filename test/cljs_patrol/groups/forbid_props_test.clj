@@ -269,3 +269,15 @@
   (is (empty? (flagged [(assoc aria-disabled :disallowed-for #{'app.ui.button/icon-button})]
                        "(fn [{:keys [^:local icon-button]}] [icon-button {:aria-disabled true}])"))
       "metadata wrapped component local hides configured referred component"))
+
+(deftest shadowed-loop-keeps-forbidden-prop-finding
+  (is (= 1 (count (flagged
+                   (str "(let [loop (fn [xs] (into [:div] xs)) element [:button {:aria-disabled true}]] "
+                        "(rf/dispatch element) (loop [element nil]))"))))
+      "local loop call preserves rendered use"))
+
+(deftest shadowed-loop-single-argument-keeps-forbidden-prop-finding
+  (is (= 1 (count (flagged
+                   (str "(let [loop (fn [xs] (into [:div] xs)) element [:button {:aria-disabled true}]] "
+                        "(rf/dispatch element) (loop [element]))"))))
+      "local loop call preserves rendered use"))

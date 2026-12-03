@@ -2490,9 +2490,11 @@
                                                                      :label-components label-components
                                                                      :label-styles label-styles
                                                                      :role-value role-value})]
-                        (if-let [finding (tooltip-trigger-finding loc ns-info file tooltip-components)]
-                          (update result :usages (fnil conj []) finding)
-                          result)))
+                        (when-let [result (if-let [finding (tooltip-trigger-finding loc ns-info file tooltip-components)]
+                                            (update result :usages (fnil conj []) finding)
+                                            result)]
+                          (when-not (hiccup/re-frame-vector? loc ns-info)
+                            result))))
      :handle-list [spade-handle-list
                    (fn [loc _ns-info _file]
                      (file-literals loc))]})
