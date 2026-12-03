@@ -227,17 +227,20 @@
                                  [idioms/group])]
       (is (= 2 (count (:negated-equality (group/analyze idioms/group parsed))))))))
 
-(deftest cljc-views-parse-and-project-once
-  (let [reads (atom 0)
-        projections (atom 0)
-        read-text fs/read-text
-        project parser/cljs-view]
-    (with-redefs [fs/read-text (fn [path] (swap! reads inc) (read-text path))
-                  parser/cljs-view (fn [loc] (swap! projections inc) (project loc))]
-      (analyze-source "shared.cljc" "(ns shared) #?(:cljs [:img])"
-                      [a11y/group re-frame/group idioms/group]))
-    (is (= 1 @reads))
-    (is (= 1 @projections))))
+(deftest cljc-views-share-imports-and-positions
+  (let [parsed (analyze-source "shared.cljc"
+                               "(ns shared (:require [re-frame.core :as rf]))
+#?(:clj [:img] :cljs [:img])
+#?(:cljs (rf/dispatch [::save]))"
+                               [a11y/group re-frame/group idioms/group])]
+    (is (= 1 (count (:img-alt-missing (group/analyze a11y/group parsed))))
+        "cljs-only group reads selected branch")
+    (is (= [{:kw :shared/save
+             :type :event
+             :file "/work/shared.cljc"
+             :row 3}]
+           (filter #(= :event (:type %)) (:usages parsed)))
+        "projected imports and source positions agree across groups")))
 
 (deftest cljc-timed-walks-keep-both-views
   (let [source "(ns shared) #?(:clj (not (= x y)) :cljs (not (= a b))) #?(:clj [:img] :cljs [:img])"

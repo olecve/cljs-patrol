@@ -9,7 +9,9 @@
    [cljs-patrol.parser :as parser]
    [clojure.string :as str]
    [rewrite-clj.node :as n]
-   [rewrite-clj.zip :as z]))
+   [rewrite-clj.zip :as z])
+  (:import
+   (java.util IdentityHashMap)))
 
 (defn code-forms
   "Return the child nodes of node that are code: no whitespace, comment or `#_` form."
@@ -159,7 +161,7 @@
   "Return the names list-node binds for its body.
 
   Let-like bindings, the names and parameters of a `letfn`'s functions, the parameters of a
-  fn or any `def`-headed form, a `defui` or `defnc` as much as a `defn`, a named fn's own
+  fn or a function-defining `def`-headed form, a `defui` or `defnc` as much as a `defn`, a named fn's own
   name, the fields of a `deftype` or `defrecord`, the name of a `catch`, `as->` or
   `this-as`, the template names of an `are`, and the index and result of an `amap` or
   `areduce`. An `as->` that is a step of a thread has its name first, so either of its first
@@ -179,7 +181,9 @@
                                   (mapcat binding-names (parameter-vectors "fn" fn-arguments)))))
                set)
 
-      (or (contains? fn-like-heads head-name) (some-> head-name (str/starts-with? "def")))
+      (or (contains? fn-like-heads head-name)
+          (and (some-> head-name (str/starts-with? "def"))
+               (not (contains? #{"def" "defonce"} head-name))))
       (cond-> (->> (parameter-vectors head-name arguments)
                    (mapcat binding-names)
                    set)
@@ -229,10 +233,15 @@
 (defn- binds-name?
   "True when the form at loc binds the unqualified name for what it holds."
   [loc unqualified-name]
-  (or (and (contains? #{:list :fn} (z/tag loc))
-           (contains? (names-bound-by (z/node loc)) unqualified-name))
-      (and (method-definition? loc)
-           (contains? (method-parameter-names loc) unqualified-name))))
+  (let [^IdentityHashMap cache @(parser/file-state ::binding-names (IdentityHashMap.))
+        node (z/node loc)
+        names (if (.containsKey cache node)
+                (.get cache node)
+                (let [names (into (or (when (contains? #{:list :fn} (z/tag loc)) (names-bound-by node)) #{})
+                                  (when (method-definition? loc) (method-parameter-names loc)))]
+                  (.put cache node names)
+                  names))]
+    (contains? names unqualified-name)))
 
 (defn locally-bound?
   "True when a form enclosing loc binds the unqualified name, so it is a local and not a var.
@@ -270,38 +279,48 @@
        (or (str/starts-with? head-name ".")
            (str/ends-with? head-name "."))))
 
+(defn- normalize-core [resolved]
+  (if (= "clojure.core" (some-> resolved namespace))
+    (symbol "cljs.core" (name resolved))
+    resolved))
+
 (defn- resolve-head-with
   "Return the symbol [[resolve-head]] reads the head of `loc` as, asking `core-name?` about a bare name.
 
   `core-name?` is asked only of an unqualified name nothing else decides: no special form, no
   alias or refer, no interop, and no name the ns form may shadow."
-  [loc ns-info core-name? candidates]
+  [loc ns-info core-name? candidates bound?]
   (let [head (some-> loc z/down)
         head-name (parser/sym-name head)
         head-str (some-> head parser/raw)
         bare? (= head-name head-str)
+        imported (when head-name
+                   (or
+                    (when (or (seq (:macro-aliases ns-info))
+                              (seq (:macro-refers ns-info))
+                              (seq (:macro-refer-alls ns-info)))
+                      (parser/resolve-full-symbol head-str
+                                                  {:aliases (:macro-aliases ns-info)
+                                                   :refers (:macro-refers ns-info)
+                                                   :refer-names (:macro-refer-names ns-info)
+                                                   :refer-alls (:macro-refer-alls ns-info)}
+                                                  candidates))
+                    (parser/resolve-full-symbol head-str ns-info candidates)))
         resolved (when head-name
                    (or (when (and bare? (contains? special-forms head-name))
                          (symbol "cljs.core" head-name))
-                       (when (or (seq (:macro-aliases ns-info))
-                                 (seq (:macro-refers ns-info))
-                                 (seq (:macro-refer-alls ns-info)))
-                         (parser/resolve-full-symbol head-str
-                                                     {:aliases (:macro-aliases ns-info)
-                                                      :refers (:macro-refers ns-info)
-                                                      :refer-names (:macro-refer-names ns-info)
-                                                      :refer-alls (:macro-refer-alls ns-info)}
-                                                     candidates))
-                       (parser/resolve-full-symbol head-str ns-info candidates)
+                       (when (and bare?
+                                  (or (nil? candidates) (contains? candidates (normalize-core imported)) (core-name? head-name))
+                                  (bound? head-name))
+                         (symbol head-str))
+                       imported
                        (when-not (or (not bare?)
                                      (interop-name? head-name)
                                      (core-name-shadowed? ns-info head-name)
                                      (not (core-name? head-name)))
                          (symbol "cljs.core" head-name))
                        (symbol head-str)))]
-    (if (= "clojure.core" (some-> resolved namespace))
-      (symbol "cljs.core" (name resolved))
-      resolved)))
+    (normalize-core resolved)))
 
 (defn- consistent-head [loc ns-info resolve-in]
   (let [resolved (seq (map resolve-in (parser/ns-infos-at loc ns-info)))]
@@ -321,19 +340,18 @@
 
   Given `candidates`, a set of fully qualified symbols, the symbol is returned only when it is
   one of them, and nil otherwise. The bindings around the form are then read only for a name
-  whose core var is a candidate, which is what makes this arity the cheap one for a caller
+  whose core var or import is a candidate, which is what makes this arity the cheap one for a caller
   matching a few forms. Pass `bound?` when the caller already knows how to test whether a
   bare name is in scope at this call."
   ([loc ns-info]
    (if (:platform-ns-info ns-info)
-     (consistent-head loc ns-info #(resolve-head-with loc % (fn [head] (not (locally-bound? loc head))) nil))
-     (resolve-head-with loc ns-info #(not (locally-bound? loc %)) nil)))
+     (consistent-head loc ns-info #(resolve-head-with loc % (constantly true) nil (partial locally-bound? loc)))
+     (resolve-head-with loc ns-info (constantly true) nil (partial locally-bound? loc))))
   ([loc ns-info candidates]
    (resolve-head loc ns-info candidates (partial locally-bound? loc)))
   ([loc ns-info candidates bound?]
    (let [resolve-in (fn [info]
-                      (let [resolved (resolve-head-with loc info #(and (contains? candidates (symbol "cljs.core" %))
-                                                                       (not (bound? %))) candidates)]
+                      (let [resolved (resolve-head-with loc info #(contains? candidates (symbol "cljs.core" %)) candidates bound?)]
                         (when (contains? candidates resolved) resolved)))]
      (if (:platform-ns-info ns-info)
        (consistent-head loc ns-info resolve-in)

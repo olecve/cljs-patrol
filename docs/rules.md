@@ -138,9 +138,10 @@ depend on `--experimental-clj`.
 
 Namespace imports are read separately for Clojure and ClojureScript. A call inside a reader branch uses that platform's
 aliases and refers. A shared head resolves only when its active platforms agree, so a rewrite does not change a
-different var on the other platform. Imports behind `#?` and `#?@`, including nested conditionals, keep their libspec
-options together. Core shadowing uses the same branch contexts: a definition confined to `:clj` does not shadow core in
-`:cljs`. ClojureScript groups use only the projected ClojureScript imports.
+different var on the other platform. Agreement compares the resolved target: different platform namespace names do not
+hide a shared core call. Imports behind `#?` and `#?@`, including nested conditionals, keep their libspec options
+together. Core shadowing uses the same branch contexts: a definition confined to `:clj` does not shadow core in `:cljs`.
+ClojureScript groups use only the projected ClojureScript imports.
 
 A written branch that neither tracked platform selects, such as `:bb`, `:node`, `:default-only` or a custom feature,
 uses both tracked namespace contexts. Language checks still read its source. An imported head resolves only when those
@@ -155,7 +156,8 @@ potentially shadowed. Analysis continues for the rest of the file. Executable na
 The shared reader reads `:require`, `:require-macros`, `:use` and `:use-macros`, including prefix lists. It reads
 options in pairs and ignores trailing flags such as `:reload`. It keeps `:as` and `:as-alias`, selected imports
 (`:refer`, `:only` and `:refer-macros`), exclusions and renames. A renamed import resolves to the original var; its old
-name is no longer imported. Wildcard imports (`:refer :all` and `:use` without `:only`) keep their namespace and
+name is no longer imported. An unqualified name bound locally resolves to that binding before any regular or macro
+import, including a renamed import. Wildcard imports (`:refer :all` and `:use` without `:only`) keep their namespace and
 exclusions. Rules can match them against the library vars they check, without loading the library or evaluating its
 code.
 

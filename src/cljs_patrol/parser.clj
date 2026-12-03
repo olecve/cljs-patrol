@@ -199,35 +199,43 @@
   away when a conditional among them does."
   #{:forms :list :vector :map :set :fn})
 
-(defn- platform-nodes [platform node]
-  (try
-    ;; Splice failures can be deferred by mapcat, so realize them inside this boundary.
-    (vec
-     (let [marker (when (= :reader-macro (n/tag node)) (some-> node source-children first n/string))]
-       (if (contains? #{"?" "?@"} marker)
-         (let [branches (->> node source-children second source-children (partition 2))
-               branch (or (some (fn [[feature branch]] (when (= platform (n/string feature)) branch)) branches)
-                          (some (fn [[feature branch]] (when (= ":default" (n/string feature)) branch)) branches))
-               projected (when branch (platform-nodes platform branch))]
-           (if (= "?@" marker) (mapcat splice-children projected) projected))
-         (cond
-           (= :uneval (n/tag node))
-           [node]
+(defn- conditional-nodes [root]
+  (let [nodes (IdentityHashMap.)]
+    (letfn [(visit [node]
+              (when (and (n/inner? node) (not= :uneval (n/tag node)))
+                (let [children? (reduce (fn [found child] (or (visit child) found)) false (n/children node))
+                      conditional? (and (= :reader-macro (n/tag node))
+                                        (contains? #{"?" "?@"} (some-> node source-children first n/string)))]
+                  (when (or children? conditional?)
+                    (.put nodes node (HashMap.))
+                    true))))]
+      (visit root))
+    nodes))
 
-           (n/inner? node)
-           (let [children (n/children node)
-                 projected (mapcat #(platform-nodes platform %) children)]
-             (if (or (contains? collection-tags (n/tag node))
-                     (= (count (remove n/whitespace-or-comment? children))
-                        (count (remove n/whitespace-or-comment? projected))))
-               [(n/replace-children node projected)]
-               []))
-
-           :else
-           [node]))))
-    (catch Exception _
-      ;; Keep the written form for analysis without trusting imports from its partial projection.
-      [(vary-meta node assoc ::unreadable true)])))
+(defn- platform-nodes [platform ^IdentityHashMap conditionals node]
+  (if-let [^Map cache (.get conditionals node)]
+    (or (.get cache platform)
+        (let [projected (or (try
+                              (let [marker (when (= :reader-macro (n/tag node)) (some-> node source-children first n/string))]
+                                (if (contains? #{"?" "?@"} marker)
+                                  (let [branches (->> node source-children second source-children (partition 2))
+                                        branch (or (some (fn [[feature branch]] (when (= platform (n/string feature)) branch)) branches)
+                                                   (some (fn [[feature branch]] (when (= ":default" (n/string feature)) branch)) branches))
+                                        projected (when branch (platform-nodes platform conditionals branch))]
+                                    (if (= "?@" marker) (into [] (mapcat splice-children) projected) projected))
+                                  (let [children (n/children node)
+                                        projected (into [] (mapcat #(platform-nodes platform conditionals %)) children)]
+                                    (if (or (contains? collection-tags (n/tag node))
+                                            (= (count (remove n/whitespace-or-comment? children))
+                                               (count (remove n/whitespace-or-comment? projected))))
+                                      [(n/replace-children node projected)]
+                                      []))))
+                              (catch Exception _
+                                ;; Keep the written form without trusting imports from its partial projection.
+                                [(vary-meta node assoc ::unreadable true)])) [])]
+          (.put cache platform projected)
+          projected))
+    [node]))
 
 (defn cljs-view
   "Project a file zipper to its ClojureScript forms without reparsing or changing node positions.
@@ -235,13 +243,14 @@
   The :cljs branch wins over :default. A conditional with neither branch disappears,
   and a splicing conditional contributes the selected collection's children. A `#_` form
   stays as written, and a quote, deref or metadata whose form disappears goes with it."
-  [loc]
-  (z/of-node (first (platform-nodes ":cljs" (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
+  ([loc] (cljs-view loc (conditional-nodes (z/root loc))))
+  ([loc conditionals]
+   (z/of-node (first (platform-nodes ":cljs" conditionals (z/root loc)))))) ; mutate: skip first: the :forms root always projects to one node
 
 (defn clj-view
   "Project a file zipper to its Clojure forms, preserving node positions as [[cljs-view]] does."
   [loc]
-  (z/of-node (first (platform-nodes ":clj" (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
+  (z/of-node (first (platform-nodes ":clj" (conditional-nodes (z/root loc)) (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
 
 (defn right-siblings
   "Return the locs to the right of loc, loc itself excluded."
@@ -518,13 +527,25 @@
   Namespace changes count at top level and inside conditional bodies, as in the written
   reader. An ordinary function body's calls do not change the file's namespace at load time."
   [top-level-nodes]
-  (let [lists (->> top-level-nodes (mapcat binding-nodes) (filter #(= :list (n/tag %))))
-        namespace-sites (mapcat #(if (or (::reader-branch (meta %)) (= :reader-macro (n/tag %)))
+  (let [namespace-sites (mapcat #(if (or (::reader-branch (meta %)) (= :reader-macro (n/tag %)))
                                    (binding-nodes %) [%])
                                 top-level-nodes)]
     (if (some #(contains? namespace-changing-heads (list-head-name %)) namespace-sites)
       :all
-      (set (mapcat defined-names lists)))))
+      (loop [pending (vec top-level-nodes)
+             names #{}]
+        (if (seq pending)
+          (let [node (peek pending)
+                tag (n/tag node)
+                head (when (= :list tag) (list-head-name node))
+                names (if (or (= "declare" head) (some-> head (str/starts-with? "def")))
+                        (into names (defined-names node))
+                        names)
+                descend? (and (n/inner? node)
+                              (not (contains? #{:uneval :quote :syntax-quote} tag))
+                              (not (contains? #{"quote" "comment"} head)))]
+            (recur (if descend? (into (pop pending) (n/children node)) (pop pending)) names))
+          names)))))
 
 (defn- shadowed-core
   "Return the core names a file may shadow, or :all when it may shadow any."
@@ -540,9 +561,13 @@
     (shadowed-core ns-node (remove #(identical? ns-node %) nodes))
     :all))
 
-(defn- ns-info-from-nodes [nodes]
+(defn- ns-info-from-nodes [nodes ^Map ns-cache]
   (when-let [ns-node (first (filter #(= "ns" (list-head-name %)) nodes))]
-    (let [parsed (try (parse-ns-form ns-node)
+    (let [parsed (try (if (.containsKey ns-cache ns-node)
+                        (.get ns-cache ns-node)
+                        (let [parsed (parse-ns-form ns-node)]
+                          (.put ns-cache ns-node parsed)
+                          parsed))
                       (catch clojure.lang.ExceptionInfo e
                         (when-not (::invalid-ns (ex-data e)) (throw e))))]
       (if parsed
@@ -550,9 +575,9 @@
                                          (shadowed-core ns-node (remove #(identical? ns-node %) nodes))))
         empty-ns-info))))
 
-(defn- ns-platform-nodes [platform nodes]
+(defn- ns-platform-nodes [platform conditionals nodes]
   (mapcat (fn [node]
-            (let [projected (platform-nodes platform node)]
+            (let [projected (platform-nodes platform conditionals node)]
               (if (= :reader-macro (n/tag node))
                 (map #(vary-meta % assoc ::reader-branch true) projected)
                 projected)))
@@ -563,19 +588,21 @@
 
   The outer maps describe ClojureScript for callers reading a projected view. Written-source
   head resolution uses platform-ns-info and the reader branches enclosing the call."
-  [zloc]
-  (let [nodes (map z/node (take-while some? (iterate z/right zloc)))]
-    (if (some #(and (= :reader-macro (n/tag %))
-                    (contains? #{"?" "?@"} (some-> % source-children first n/string)))
-              (mapcat binding-nodes nodes))
-      (let [cljs (ns-info-from-nodes (ns-platform-nodes ":cljs" nodes))
-            clj (ns-info-from-nodes (ns-platform-nodes ":clj" nodes))]
-        (when (or cljs clj)
-          (assoc (or cljs clj)
-                 :written-shadowed-core (written-shadowed-core nodes)
-                 :platform-ns-info {:cljs cljs
-                                    :clj clj})))
-      (ns-info-from-nodes nodes))))
+  ([zloc] (find-ns-info zloc (conditional-nodes (z/root zloc))))
+  ([zloc conditionals] (find-ns-info zloc conditionals (IdentityHashMap.)))
+  ([zloc ^IdentityHashMap conditionals ns-cache]
+   (let [nodes (map z/node (take-while some? (iterate z/right zloc)))]
+     (if (some #(and (= :reader-macro (n/tag %))
+                     (contains? #{"?" "?@"} (some-> % source-children first n/string)))
+               (when-not (.isEmpty conditionals) (mapcat binding-nodes nodes)))
+       (let [cljs (ns-info-from-nodes (ns-platform-nodes ":cljs" conditionals nodes) ns-cache)
+             clj (ns-info-from-nodes (ns-platform-nodes ":clj" conditionals nodes) ns-cache)]
+         (when (or cljs clj)
+           (assoc (or cljs clj)
+                  :written-shadowed-core (written-shadowed-core nodes)
+                  :platform-ns-info {:cljs cljs
+                                     :clj clj})))
+       (ns-info-from-nodes nodes ns-cache)))))
 
 (defn cljs-ns-info
   "Read imports in the projected ClojureScript view of a written file."
@@ -776,13 +803,17 @@
 (defn- parse-file
   "Read file and its ns form, or warn and return nil for a file the reader cannot parse."
   [file file-path]
-  (when-let [zloc (try (z/of-string (fs/read-text file))
-                       (catch IOException e
-                         (warn-unparsed file-path (fs/failure-reason e)))
-                       (catch Exception e
-                         (warn-unparsed file-path (.getMessage e))))]
-    {:ns-info (or (find-ns-info zloc) empty-ns-info)
-     :zloc zloc}))
+  (when-let [[source zloc] (try (let [source (fs/read-text file)] [source (z/of-string source)])
+                                (catch IOException e
+                                  (warn-unparsed file-path (fs/failure-reason e)))
+                                (catch Exception e
+                                  (warn-unparsed file-path (.getMessage e))))]
+    (let [conditionals (if (str/includes? source "#?") (conditional-nodes (z/root zloc)) (IdentityHashMap.))
+          ns-cache (IdentityHashMap.)]
+      {:ns-info (or (find-ns-info zloc conditionals ns-cache) empty-ns-info)
+       :conditionals conditionals
+       :ns-cache ns-cache
+       :zloc zloc})))
 
 (defn- walk-file [{:keys [zloc ns-info]} file-path handlers]
   (binding [*file-memo* (HashMap.)]
@@ -803,15 +834,17 @@
 
   When the view cannot be built, warn and return `parsed`, so one odd file does not stop the run."
   [parsed file-path]
-  (try
-    (let [loc (cljs-view (:zloc parsed))]
-      {:zloc loc
-       :ns-info (or (find-ns-info loc) empty-ns-info)})
-    (catch Throwable e
-      (binding [*out* *err*]
-        (println "WARN: could not read the ClojureScript branches of" file-path ":" (str e)
-                 "- reading the written source instead"))
-      parsed)))
+  (if (.isEmpty ^IdentityHashMap (:conditionals parsed))
+    parsed
+    (try
+      (let [loc (cljs-view (:zloc parsed) (:conditionals parsed))]
+        {:zloc loc
+         :ns-info (or (find-ns-info loc (conditional-nodes (z/root loc)) (:ns-cache parsed)) empty-ns-info)})
+      (catch Throwable e
+        (binding [*out* *err*]
+          (println "WARN: could not read the ClojureScript branches of" file-path ":" (str e)
+                   "- reading the written source instead"))
+        parsed))))
 
 (defn- file-views [parsed file-path applicable ext]
   (if (= ".cljc" ext)

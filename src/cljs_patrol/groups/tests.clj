@@ -94,24 +94,34 @@
   in conditional ns forms keep CP-0090's fail-open behavior. Exact renamed imports are
   checked before that fallback. A dotted prefix is a full namespace only when no alias matches."
   [lint-as loc ns-info]
-  (parser/with-ns-infos loc ns-info
-    (fn [info]
-      (when-let [head-name (some-> loc z/down parser/sym-name)]
-        (let [written (symbol (parser/raw (z/down loc)))
-              prefix (namespace written)
-              imports (keep #(parser/resolve-full-symbol (str written) % (into test-heads (keys lint-as)))
-                            [info (parser/macro-imports info)])
-              namespaces (->> imports (map namespace) (filter namespace-name?))
-              role (fn [full]
-                     (some-> (or (get lint-as full) (test-heads full)) name))]
-          (when-not (and (nil? prefix)
-                         (contains? (defined-test-names loc) head-name))
-            (or (some role imports)
-                (when (or (nil? prefix) (empty? namespaces) (ns-form-conditional? loc))
-                  (or (role written)
-                      (when (and (or (nil? prefix) (seq namespaces) (not (str/includes? prefix ".")))
-                                 (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
-                        head-name))))))))))
+  (let [^IdentityHashMap cache @(parser/file-state [::test-head lint-as] (IdentityHashMap.))
+        node (z/node loc)]
+    (if (.containsKey cache node)
+      (.get cache node)
+      (let [resolved-role
+            (parser/with-ns-infos loc ns-info
+              (fn [info]
+                (when-let [head-name (some-> loc z/down parser/sym-name)]
+                  (let [written (symbol (parser/raw (z/down loc)))
+                        prefix (namespace written)
+                        imports (keep #(parser/resolve-full-symbol (str written) % (into test-heads (keys lint-as)))
+                                      [info (parser/macro-imports info)])
+                        namespaces (->> imports (map namespace) (filter namespace-name?))
+                        role (fn [full]
+                               (some-> (or (get lint-as full) (test-heads full)) name))]
+                    (when-let [resolved-role
+                               (or (some role imports)
+                                   (when (or (nil? prefix) (empty? namespaces) (ns-form-conditional? loc))
+                                     (or (role written)
+                                         (when (and (or (nil? prefix) (seq namespaces) (not (str/includes? prefix ".")))
+                                                    (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
+                                           head-name))))]
+                      (when-not (and (nil? prefix)
+                                     (or (contains? (defined-test-names loc) head-name)
+                                         (some? (hiccup/lexically-bound-value loc head-name))))
+                        resolved-role))))))]
+        (.put cache node resolved-role)
+        resolved-role))))
 
 (defn- inline-assertion-message
   "Return the message loc of an `(is expr \"…\")` that shares a line with the expression.
@@ -399,7 +409,9 @@
 
   That is a `:refer-macros` or `:require-macros` refer, or an alias of a macro namespace."
   [head-loc ns-info]
-  (some? (parser/resolve-import-at head-loc ns-info true)))
+  (and (some? (parser/resolve-import-at head-loc ns-info true))
+       (not (and (= (parser/raw head-loc) (parser/sym-name head-loc))
+                 (heads/locally-bound? (z/up head-loc) (parser/raw head-loc))))))
 
 (defn- passing-name? [head-name]
   (or (contains? passing-heads head-name)

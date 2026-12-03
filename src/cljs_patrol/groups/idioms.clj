@@ -219,6 +219,13 @@
     :else {:kind :var
            :var (keyword full-ns var-name)}))
 
+(defn- describe-name
+  "Keep namespace candidates until project definitions can distinguish their own vars from core."
+  [unqualified-name loc ns-info]
+  {:kind :local
+   :vars (mapv #(keyword (:ns-name %) unqualified-name) (parser/ns-infos-at loc ns-info))
+   :name unqualified-name})
+
 (defn- describe-head
   "Classify the head of a call by what the analysis needs to know about it.
 
@@ -231,25 +238,24 @@
   (or
    (parser/with-ns-infos
      loc ns-info
-     (fn [{:keys [ns-name]
-           :as info}]
+     (fn [info]
        (let [text (parser/raw loc)
              sym (parser/sym-name loc)
              imported (when sym
                         (or (parser/resolve-full-symbol text (parser/macro-imports info))
-                            (parser/resolve-full-symbol text info)))]
+                            (parser/resolve-full-symbol text info)))
+             bound? (and imported (= text sym) (heads/locally-bound? (z/up loc) sym))]
          (cond
            (parser/kw-node? loc) {:kind :keyword}
            (nil? sym) {:kind :other}
+           bound? {:kind :other}
            imported (describe-var (namespace imported) (name imported))
            (interop-or-host? text) {:kind :host
                                     :method? (str/starts-with? text ".")}
            (and (str/includes? text "/") (pos? (str/index-of text "/")))
            (let [[full-ns var-name] (str/split text #"/" 2)]
              (describe-var full-ns var-name))
-           :else {:kind :local
-                  :var (keyword ns-name text)
-                  :name text}))))
+           :else (describe-name text loc ns-info)))))
    {:kind :other}))
 
 (defn- call-arguments
@@ -487,15 +493,6 @@
   {"if" ["if-not" #{2 3}]
    "when" ["when-not" any?]})
 
-(defn- describe-name
-  "Classify an unqualified name the file does not write, as describe-head would if it did.
-
-  A name the ns form refers is shadowed already, so this reads it as the namespace's own."
-  [unqualified-name {:keys [ns-name]}]
-  {:kind :local
-   :var (keyword ns-name unqualified-name)
-   :name unqualified-name})
-
 (defn- equality-call?
   "True when node is a list headed by a symbol named `=`, from whichever namespace."
   [node]
@@ -526,7 +523,7 @@
             {:type ::negated-equality
              :head head
              :equality-head equality-head
-             :not-equal-head (describe-name "not=" ns-info)
+             :not-equal-head (describe-name "not=" loc ns-info)
              :fn-literal? (= :fn (z/tag loc))
              :head-text (z/string (z/down loc))
              :equality-text (n/string equality)
@@ -566,7 +563,7 @@
                :folded-name folded-name
                :head head
                :not-head not-head
-               :folded-head (describe-name folded-name ns-info)
+               :folded-head (describe-name folded-name loc ns-info)
                :head-text (z/string (z/down loc))
                :fn-literal? (= :fn (z/tag loc))
                :test-text (n/string test-node)
@@ -632,7 +629,7 @@
             {:type ::into-empty
              :builder builder
              :head head
-             :builder-head (describe-name builder ns-info)
+             :builder-head (describe-name builder loc ns-info)
              :source-head (when (map? vouch) vouch)
              :eager-call (when (= "vec" builder) (eager-call source-loc ns-info 0))
              :fn-literal? (= :fn (z/tag loc))
@@ -672,7 +669,7 @@
            :head-name head-name
            :step-name step-name
            :head head
-           :step-head (describe-name step-name ns-info)
+           :step-head (describe-name step-name loc ns-info)
            :fn-literal? (= :fn (z/tag loc))
            :head-text (z/string (z/down loc))
            :operand-text (n/string operand)
@@ -711,7 +708,7 @@
            :form-name form-name
            :thread-name thread-name
            :head head
-           :thread-head (describe-name thread-name ns-info)
+           :thread-head (describe-name thread-name loc ns-info)
            :head-text (z/string (z/down loc))
            :fn-literal? (= :fn (z/tag loc))
            :expression-text (n/string expression)
@@ -754,7 +751,7 @@
                  (core-name-unshadowed? loc ns-info fused-name))
         (when-let [inner-head (core-call-head loc ns-info inner-name)]
           {:fused-name fused-name
-           :heads [[inner-head inner-name] [(describe-name fused-name ns-info) fused-name]]
+           :heads [[inner-head inner-name] [(describe-name fused-name loc ns-info) fused-name]]
            :arguments (map n/string arguments)})))))
 
 (defn- thread-ending-in-eager-call
@@ -987,11 +984,11 @@
 
 (defn- settle-head
   "Settle what a head names now that every definition in the project is known."
-  [{:keys [kind var name]
+  [{:keys [kind var vars name]
     :as head} definitions]
   (case kind
-    :local (if-let [defined (get definitions var)]
-             {:kind (if (= :fn defined) :project :other)}
+    :local (if-let [defined (seq (keep definitions vars))]
+             {:kind (if (and (apply = vars) (every? #{:fn} defined)) :project :other)}
              {:kind :core
               :library :core
               :name name})

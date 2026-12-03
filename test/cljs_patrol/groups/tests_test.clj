@@ -95,12 +95,12 @@
 (when ready (clojure.test/is ok)) (if ready (cljs.test/is ok) nil)
 (clojure.test/is (if ready ok false)) (cljs.test/is (if ready ok false))"))))
 
-(deftest local-is-keeps-referred-assertion-findings
-  (is (= [0 1 1]
+(deftest local-is-shadows-referred-assertions
+  (is (= [0 0 0]
          (counts (str referred-ns "(let [is check] (is (if ready ok false) \"m\") (when ready (is ok)))")))))
 
-(deftest local-deftest-keeps-referred-macro-findings
-  (is (= [1 0 0] (counts (str referred-ns "(let [deftest check] (deftest the-check))")))))
+(deftest local-deftest-shadows-referred-macro
+  (is (= [0 0 0] (counts (str referred-ns "(let [deftest check] (deftest the-check))")))))
 
 (deftest defined-vars-shadow-referred-test-heads
   (is (= [0 0 0]
@@ -233,8 +233,8 @@
   (is (= [1 1 2]
          (counts (str "(ns app.check (:use my.test))" bad-test) wrapper-config))))
 
-(deftest local-bindings-keep-mapped-wrapper-findings
-  (is (= [1 1 2]
+(deftest local-bindings-shadow-mapped-wrappers
+  (is (= [0 0 0]
          (counts (str "(ns app.check (:require [my.test :refer [deftest is]]))"
                       "(let [deftest check is validate]" bad-test ")") wrapper-config))))
 

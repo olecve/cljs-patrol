@@ -25,7 +25,8 @@
   (let [written (symbol (parser/raw head-loc))]
     (when-let [resolved (or (parser/resolve-import-at head-loc ns-info)
                             (when (contains? library-namespaces (namespace written)) written))]
-      [(namespace resolved) (name resolved)])))
+      (when-not (and (nil? (namespace written)) (heads/locally-bound? (z/up head-loc) (name written)))
+        [(namespace resolved) (name resolved)]))))
 
 (def ^:private binding-vector-heads
   "Forms whose vector pairs a name with a value, so only the names, every other element, bind."
