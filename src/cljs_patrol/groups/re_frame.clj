@@ -417,12 +417,13 @@
        (mapcat val)
        vec))
 
-(defn- analyze* [{:keys [declarations declarations-in-run dynamic-sites usages usages-in-run reportable-file?]}]
+(defn- analyze* [{:keys [declarations declarations-in-run dynamic-sites file-key usages usages-in-run reportable-file?]}]
   (let [representatives (fn [items]
                           (parser/distinct-by :kw (filter (comp (or reportable-file? (constantly true)) :file) items)))
         local-files (set (map :file (concat declarations usages dynamic-sites)))
-        declarations (sort-by (juxt :file :row) (or declarations-in-run declarations))
-        usages (sort-by (juxt :file :row) (or usages-in-run usages))
+        site (juxt (comp (or file-key identity) :file) :row)
+        declarations (sort-by site (or declarations-in-run declarations))
+        usages (sort-by site (or usages-in-run usages))
         sub-decls (filter #(= :sub (:type %)) declarations)
         event-decls (filter #(= :event (:type %)) declarations)
 

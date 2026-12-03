@@ -220,8 +220,8 @@
   ([sources enabled-groups recorder jobs] (run-all sources enabled-groups recorder jobs nil))
   ([sources enabled-groups recorder jobs files]
    (let [file-system (some-> sources first :path fs/file-system-of) ; mutate: skip first: sources in a run share a file system
-         file-id #(fs/absolute (fs/path file-system %))
-         report-files (when files (set (keep #(some-> (fs/parse-path file-system %) fs/absolute) files)))
+         file-id #(fs/normalized-absolute (fs/path file-system %))
+         report-files (when files (set (keep #(some-> (fs/parse-path file-system %) fs/normalized-absolute) files)))
          reportable-file? (if files #(contains? report-files (file-id %)) (constantly true))
          parsed (mapv #(parser/analyze-project % enabled-groups recorder jobs) sources)
          file-entry (juxt (comp file-id :file) identity)
@@ -231,6 +231,7 @@
                (analyze-groups source
                                {:declarations declarations
                                 :declarations-in-run (vec (mapcat :declarations evidence))
+                                :file-key #(some-> % file-id str)
                                 :reportable-file? reportable-file?
                                 :dynamic-sites dynamic-sites
                                 :usages usages

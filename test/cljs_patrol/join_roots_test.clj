@@ -227,6 +227,37 @@
         (is (= [[] []] (mapv #(get-in % [:group-results 0 :duplicate-events]) together))
             "relative and absolute paths contribute declarations once")))))
 
+(deftest dot-segment-root-counts-each-file-once
+  (with-open [file-system (memory-fs/unix)]
+    (memory-fs/write! (memory-fs/path file-system "/work/src/events.cljs")
+                      "(ns app) (reg-event-db :save (fn [db _] db))")
+    (doseq [roots [["." "src"] ["/work/./src" "src"]]]
+      (let [sources (mapv #(memory-fs/typed (memory-fs/path file-system %)) roots)
+            results (binding [*err* (java.io.StringWriter.)] (core/run-all sources [re-frame/group]))]
+        (is (= [[] []] (mapv #(get-in % [:group-results 0 :duplicate-events]) results))
+            "dot segment spelling contributes declarations once")))))
+
+(deftest mixed-root-spellings-keep-nested-representative
+  (with-open [file-system (memory-fs/unix)]
+    (memory-fs/write! (memory-fs/path file-system "/work/src/a.cljs") "(ns app.a) (dispatch [:missing])")
+    (memory-fs/write! (memory-fs/path file-system "/work/src/z/b.cljs") "(ns app.z.b) (dispatch [:missing])")
+    (doseq [rule-group [re-frame/group]
+            roots [["src" "/work/src/z"] ["/work/src/z" "src"]]]
+      (let [sources (mapv #(memory-fs/typed (memory-fs/path file-system %)) roots)
+            together (binding [*err* (java.io.StringWriter.)] (core/run-all sources [rule-group]))]
+        (is (= [1 1] (mapv #(count (get-in % [:group-results 0 :phantom-events])) together))
+            "nested root keeps shared phantom whatever the path spelling")))))
+
+(deftest mixed-root-spellings-keep-nested-unused-style
+  (with-open [file-system (memory-fs/unix)]
+    (memory-fs/write! (memory-fs/path file-system "/work/src/a.cljs") "(ns app.a) (defclass button [] {:color :red})")
+    (memory-fs/write! (memory-fs/path file-system "/work/src/z/b.cljs") "(ns app.a) (defclass button [] {:color :red})")
+    (doseq [roots [["src" "/work/src/z"] ["/work/src/z" "src"]]]
+      (let [sources (mapv #(memory-fs/typed (memory-fs/path file-system %)) roots)
+            together (binding [*err* (java.io.StringWriter.)] (core/run-all sources [spade/group]))]
+        (is (every? seq (mapv #(get-in % [:group-results 0 :unused-styles]) together))
+            "nested root keeps shared unused style whatever the path spelling")))))
+
 (deftest main-creates-requested-timing-recorder
   (with-redefs [timings/recorder (fn [] (throw (ex-info "requested timing recorder" {})))
                 core/run-all (fn [& _] (throw (ex-info "analysis without timings" {})))]

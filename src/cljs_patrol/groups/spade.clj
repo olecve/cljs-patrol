@@ -310,11 +310,11 @@
                      :row row
                      :context context}]})))))
 
-(defn- analyze* [{:keys [declarations declarations-in-run usages usages-in-run reportable-file?]}]
+(defn- analyze* [{:keys [declarations declarations-in-run file-key usages usages-in-run reportable-file?]}]
   (let [style-decls (filter #(contains? #{:defclass :defattrs} (:type %)) declarations)
         run-style-decls (->> (or declarations-in-run declarations)
                              (filter #(contains? #{:defclass :defattrs} (:type %)))
-                             (sort-by (juxt :file :row)))
+                             (sort-by (juxt (comp (or file-key identity) :file) :row)))
         pseudo-in-main-map (filter #(= :pseudo-in-main-map (:type %)) declarations)
         consecutive-self-selectors (filter #(= :consecutive-self-selectors (:type %)) declarations)
         ampersand-not-at-start (filter #(= :spade-ampersand-not-at-start (:type %)) declarations)
