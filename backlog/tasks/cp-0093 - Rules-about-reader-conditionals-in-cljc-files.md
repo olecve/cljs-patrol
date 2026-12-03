@@ -2,7 +2,7 @@
 id: CP-0093
 title: "Rules about reader conditionals in .cljc files"
 status: Idea
-labels: ["core"]
+labels: ["core", "clj"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"

@@ -2,7 +2,7 @@
 id: CP-0022
 title: "button-missing-type: a button with no valid :type"
 status: Done
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 priority: high
 created_date: ""
 updated_date: ""

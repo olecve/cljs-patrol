@@ -803,9 +803,9 @@
          :usages []
          :dynamics []}))))
 
-(defn- analyze* [{:keys [declarations usages]}]
+(defn- analyze* [{:keys [declarations usages usages-in-run]}]
   (let [style-decls (filter #(= :defclass (:type %)) declarations)
-        style-calls (filter #(= :style-call (:type %)) usages)
+        style-calls (filter #(= :style-call (:type %)) (or usages-in-run usages))
         usages-by-kw (group-by :kw style-calls)
         defclass-as-sole-attr (for [decl style-decls
                                     :let [uses (get usages-by-kw (:kw decl))]

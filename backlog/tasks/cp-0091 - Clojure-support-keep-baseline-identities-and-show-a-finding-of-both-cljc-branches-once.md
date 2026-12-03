@@ -2,7 +2,7 @@
 id: CP-0091
 title: "Clojure support: keep baseline identities and show a finding of both .cljc branches once"
 status: Idea
-labels: ["core"]
+labels: ["core", "clj"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-11-28"

@@ -2,7 +2,7 @@
 id: CP-0001
 title: "Resolve :refer :all, :rename and .cljc reader-conditional refers for style calls"
 status: Idea
-labels: ["spade"]
+labels: ["spade", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: []

@@ -2,7 +2,7 @@
 id: CP-0004
 title: "Read a same-file component's text for a button's name"
 status: Done
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 priority: high
 created_date: ""
 updated_date: ""

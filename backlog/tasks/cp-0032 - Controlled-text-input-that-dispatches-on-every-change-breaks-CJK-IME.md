@@ -2,7 +2,7 @@
 id: CP-0032
 title: "Controlled text input that dispatches on every change (breaks CJK IME)"
 status: Done
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references:

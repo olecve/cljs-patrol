@@ -595,7 +595,7 @@
               "the write failure still propagates")
           (is (= original (memory-fs/read-text path))
               "existing baseline is byte-for-byte unchanged")
-          (is (= test-issues (:ok (baseline/read-baseline (memory-fs/typed path))))
+          (is (= test-issues (-> path memory-fs/typed baseline/read-baseline :ok))
               "surviving baseline is still readable")))))
 
   (testing "no temp file is left behind"

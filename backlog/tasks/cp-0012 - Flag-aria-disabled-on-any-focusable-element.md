@@ -2,7 +2,7 @@
 id: CP-0012
 title: "Flag aria-disabled on any focusable element"
 status: Idea
-labels: ["forbid-props", "a11y"]
+labels: ["forbid-props", "a11y", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: []

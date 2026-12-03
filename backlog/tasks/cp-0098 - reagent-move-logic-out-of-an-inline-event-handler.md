@@ -2,7 +2,7 @@
 id: CP-0098
 title: "reagent: move logic out of an inline event handler"
 status: Done
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-12-01"
 updated_date: "2026-12-01"
 references: []

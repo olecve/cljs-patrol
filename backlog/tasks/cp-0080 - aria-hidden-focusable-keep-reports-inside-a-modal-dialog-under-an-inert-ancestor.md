@@ -2,7 +2,7 @@
 id: CP-0080
 title: "aria-hidden-focusable: keep reports inside a modal dialog under an inert ancestor"
 status: Idea
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: "2026-11-27"
 updated_date: ""
 references: []

@@ -80,7 +80,7 @@
 (deftest lint-keeps-analysis-that-caller-config-turns-off
   (is (= ["src/a.clj:3:4: java.io.File"
           "src/a.clj:4:5: .toFile"]
-         (map java-io-check/hit-line (java-io-check/hits (:analysis @fixture-result))))))
+         (->> @fixture-result :analysis java-io-check/hits (map java-io-check/hit-line)))))
 
 (deftest lint-problems-names-syntax-findings-only
   (let [{:keys [findings]} @fixture-result

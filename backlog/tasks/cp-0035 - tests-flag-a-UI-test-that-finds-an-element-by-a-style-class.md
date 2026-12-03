@@ -2,7 +2,7 @@
 id: CP-0035
 title: "tests: flag a UI test that finds an element by a style class"
 status: Idea
-labels: ["tests"]
+labels: ["tests", "clj", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

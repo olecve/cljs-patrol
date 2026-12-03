@@ -2,7 +2,7 @@
 id: CP-0046
 title: "focus-ring: approve a shadow var without exempting its whole namespace"
 status: Idea
-labels: ["focus-ring"]
+labels: ["focus-ring", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

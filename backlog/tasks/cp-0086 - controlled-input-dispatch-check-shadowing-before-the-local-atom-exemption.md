@@ -2,7 +2,7 @@
 id: CP-0086
 title: "controlled-input-dispatch: check shadowing before the local-atom exemption"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-11-28"
 updated_date: ""
 references: []

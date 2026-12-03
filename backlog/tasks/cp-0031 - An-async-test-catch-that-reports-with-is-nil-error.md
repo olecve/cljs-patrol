@@ -2,7 +2,7 @@
 id: CP-0031
 title: "An async test catch that reports with (is (nil? error))"
 status: Idea
-labels: ["tests"]
+labels: ["tests", "clj", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

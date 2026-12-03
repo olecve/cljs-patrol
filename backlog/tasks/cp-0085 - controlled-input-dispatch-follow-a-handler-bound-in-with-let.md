@@ -2,7 +2,7 @@
 id: CP-0085
 title: "controlled-input-dispatch: follow a handler bound in with-let"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-11-28"
 updated_date: ""
 references: []

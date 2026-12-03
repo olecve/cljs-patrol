@@ -2,7 +2,7 @@
 id: CP-0027
 title: "mouse-events-have-key-events: hover-only handlers"
 status: Idea
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

@@ -2,7 +2,7 @@
 id: CP-0026
 title: "no-array-index-key: ^{:key i} from map-indexed"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

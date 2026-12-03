@@ -2,7 +2,7 @@
 id: CP-0003
 title: "Prefer ->> over a multi-step transducer into []"
 status: Idea
-labels: ["idioms"]
+labels: ["idioms", "clj", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

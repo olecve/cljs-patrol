@@ -2,7 +2,7 @@
 id: CP-0079
 title: "Clojure support: drop experimental from the flag"
 status: Idea
-labels: ["core", "docs"]
+labels: ["core", "docs", "clj"]
 milestone: m-1
 created_date: "2026-11-27"
 updated_date: ""

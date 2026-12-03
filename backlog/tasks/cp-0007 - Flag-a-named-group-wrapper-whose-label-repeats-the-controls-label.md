@@ -2,7 +2,7 @@
 id: CP-0007
 title: "Flag a named group wrapper whose label repeats the control's label"
 status: Idea
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

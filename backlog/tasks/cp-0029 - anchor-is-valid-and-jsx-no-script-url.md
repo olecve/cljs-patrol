@@ -2,7 +2,7 @@
 id: CP-0029
 title: "anchor-is-valid and jsx-no-script-url"
 status: Idea
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

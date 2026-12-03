@@ -2,7 +2,7 @@
 id: CP-0019
 title: "a11y: resolve a component written with its full namespace"
 status: Next
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: []

@@ -2,7 +2,7 @@
 id: CP-0081
 title: "controlled-input-dispatch: read only the helper arity the handler calls"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-11-28"
 updated_date: ""
 references: []

@@ -2,7 +2,7 @@
 id: CP-0008
 title: "Widen inline-component to large let-bound Hiccup with one handler"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

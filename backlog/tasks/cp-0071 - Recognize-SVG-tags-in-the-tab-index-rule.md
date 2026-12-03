@@ -2,7 +2,7 @@
 id: CP-0071
 title: "Recognize SVG tags in the tab-index rule"
 status: Done
-labels: ["reagent", "a11y"]
+labels: ["reagent", "a11y", "cljs"]
 created_date: "2026-11-25"
 updated_date: "2026-11-26"
 references: []

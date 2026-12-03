@@ -2,7 +2,7 @@
 id: CP-0047
 title: "get-by-presence-check: follow get-by helpers of other namespaces"
 status: Idea
-labels: ["react-testing-library-cljs"]
+labels: ["react-testing-library-cljs", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

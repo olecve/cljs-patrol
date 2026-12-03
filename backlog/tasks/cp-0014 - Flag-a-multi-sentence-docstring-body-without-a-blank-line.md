@@ -2,7 +2,7 @@
 id: CP-0014
 title: "Flag a multi-sentence docstring body without a blank line"
 status: Idea
-labels: ["docstrings"]
+labels: ["docstrings", "clj", "cljs"]
 created_date: ""
 updated_date: ""
 references: []

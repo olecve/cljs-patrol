@@ -2,7 +2,7 @@
 id: CP-0084
 title: "controlled-input-dispatch: read only the ClojureScript branch of a reader conditional"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-11-28"
 updated_date: ""
 references: []

@@ -2,7 +2,7 @@
 id: CP-0024
 title: "aria-role: a literal :role that is not a WAI-ARIA role"
 status: Done
-labels: ["a11y"]
+labels: ["a11y", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: ["https://github.com/olecve/cljs-patrol/pull/191"]

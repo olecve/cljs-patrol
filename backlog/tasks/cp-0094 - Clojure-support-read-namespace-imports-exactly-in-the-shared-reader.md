@@ -2,7 +2,7 @@
 id: CP-0094
 title: "Clojure support: read namespace imports exactly in the shared reader"
 status: Done
-labels: ["core"]
+labels: ["core", "clj"]
 milestone: m-1
 created_date: "2026-11-28"
 updated_date: "2026-12-03"

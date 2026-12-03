@@ -2,7 +2,7 @@
 id: CP-0025
 title: "Docs: ship no-autofocus and no-danger as forbid-props config examples"
 status: Next
-labels: ["forbid-props", "docs"]
+labels: ["forbid-props", "docs", "cljs"]
 created_date: ""
 updated_date: "2026-11-27"
 references: []

@@ -2,7 +2,7 @@
 id: CP-0078
 title: "Clojure support: tag each rule with the platforms it applies to"
 status: Done
-labels: ["core", "tests"]
+labels: ["core", "tests", "clj", "cljs"]
 milestone: m-1
 created_date: "2026-11-27"
 updated_date: "2026-12-01"

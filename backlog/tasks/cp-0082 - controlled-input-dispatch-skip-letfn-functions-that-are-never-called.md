@@ -2,7 +2,7 @@
 id: CP-0082
 title: "controlled-input-dispatch: skip letfn functions that are never called"
 status: Idea
-labels: ["reagent"]
+labels: ["reagent", "cljs"]
 created_date: "2026-11-28"
 updated_date: ""
 references: []
