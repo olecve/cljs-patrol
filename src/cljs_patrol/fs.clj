@@ -71,6 +71,11 @@
 (defn absolute ^Path [^Path p]
   (.toAbsolutePath (checked p)))
 
+(defn normalized-absolute
+  "Give the absolute path of `p` with `.` and `..` segments resolved, to compare two spellings of one file."
+  ^Path [^Path p]
+  (.normalize (absolute p)))
+
 (defn absolute-text
   "Give the absolute path of `text` on `file-system` as text, for output that prints a path."
   ^String [^FileSystem file-system ^String text]

@@ -118,7 +118,7 @@
   (->> result
        (map (fn [[k v]]
               [k (if (sequential? v)
-                   (filterv #(contains? files-set (fs/absolute (fs/path file-system (:file %)))) v)
+                   (filterv #(contains? files-set (fs/normalized-absolute (fs/path file-system (:file %)))) v)
                    v)]))
        (into {})))
 
@@ -127,7 +127,7 @@
 
   A text that names no file, such as the empty string, keeps no finding."
   [run-results file-system files]
-  (let [files-set (set (keep #(some-> (fs/parse-path file-system %) fs/absolute) files))]
+  (let [files-set (set (keep #(some-> (fs/parse-path file-system %) fs/normalized-absolute) files))]
     (mapv (fn [rr]
             (update rr :group-results #(mapv (fn [r] (filter-result r file-system files-set)) %)))
           run-results)))
@@ -206,25 +206,38 @@
   "Analyze each of sources with enabled-groups, return one {:source-dir … :source-text … :group-results [...]} per source.
 
   A source is {:path its `Path`, :text the folder as typed}. The text is what the progress line and the HTML report print.
+  Sources in a run belong to one file system.
   Each directory is judged on its own findings, while `:usages-in-run` and `:declarations-in-run`
-  hand every group the evidence from all directories of the run.
+  hand every group the evidence from all directories of the run, once per absolute file path.
+  A file shared by overlapping roots still reports findings in each root, as in separate runs.
+  Each root supplies its own batch for a shared file, preserving its file path spelling.
+  With `files`, representative findings are chosen from those reportable file texts; all
+  files still supply evidence, and callers must filter the final results to `files`.
   With a `recorder`, the time each step took is added to it. Up to `jobs` files are read at
   once, one by default."
   ([sources enabled-groups] (run-all sources enabled-groups nil))
-  ([sources enabled-groups recorder] (run-all sources enabled-groups recorder 1))
-  ([sources enabled-groups recorder jobs]
-   (let [parsed (mapv #(parser/analyze-project % enabled-groups recorder jobs) sources)
-         usages-in-run (vec (mapcat :usages parsed))
-         declarations-in-run (vec (mapcat :declarations parsed))]
-     (mapv (fn [source {:keys [declarations dynamic-sites usages]}]
-             (analyze-groups source
-                             {:declarations declarations
-                              :declarations-in-run declarations-in-run
-                              :dynamic-sites dynamic-sites
-                              :usages usages
-                              :usages-in-run usages-in-run}
-                             enabled-groups
-                             recorder))
+  ([sources enabled-groups recorder] (run-all sources enabled-groups recorder 1)) ; mutate: skip 1: worker pool clamps both zero and one to one worker
+  ([sources enabled-groups recorder jobs] (run-all sources enabled-groups recorder jobs nil))
+  ([sources enabled-groups recorder jobs files]
+   (let [file-system (some-> sources first :path fs/file-system-of) ; mutate: skip first: sources in a run share a file system
+         file-id #(fs/normalized-absolute (fs/path file-system %))
+         report-files (when files (set (keep #(some-> (fs/parse-path file-system %) fs/normalized-absolute) files)))
+         reportable-file? (if files #(contains? report-files (file-id %)) (constantly true))
+         parsed (mapv #(parser/analyze-project % enabled-groups recorder jobs) sources)
+         file-entry (juxt (comp file-id :file) identity)
+         run-files (into {} (map file-entry) (mapcat :file-results parsed))]
+     (mapv (fn [source {:keys [declarations dynamic-sites usages file-results]}]
+             (let [evidence (vals (into run-files (map file-entry) file-results))]
+               (analyze-groups source
+                               {:declarations declarations
+                                :declarations-in-run (vec (mapcat :declarations evidence))
+                                :file-key #(some-> % file-id str)
+                                :reportable-file? reportable-file?
+                                :dynamic-sites dynamic-sites
+                                :usages usages
+                                :usages-in-run (vec (mapcat :usages evidence))}
+                               enabled-groups
+                               recorder)))
            sources
            parsed))))
 
@@ -472,7 +485,7 @@
                             "."))
               (println (str "WARN: --experimental-clj does nothing here. No enabled group reads .clj; "
                             "the groups that can are docstrings, tests, layout, idioms and comments.")))))
-        (let [analyzed (run-all sources enabled-groups recorder (or (:jobs options) (available-processors)))
+        (let [analyzed (run-all sources enabled-groups recorder (or (:jobs options) (available-processors)) (:files opts))
               _ (some-> recorder (timings/start-phase! :report))
               run-results (cond-> analyzed
                             (:files opts) (filter-run-results file-system (:files opts)))]

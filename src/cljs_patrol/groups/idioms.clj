@@ -1379,8 +1379,8 @@
              :hint (true-clause-hint candidate)}
       test (assoc :test test))))
 
-(defn- analyze* [min-calls {:keys [declarations]}]
-  (let [definitions (function-definitions declarations)]
+(defn- analyze* [min-calls {:keys [declarations declarations-in-run]}]
+  (let [definitions (function-definitions (or declarations-in-run declarations))]
     {:nested-call-chain
      (->> declarations
           (filter #(= ::chain (:type %)))
