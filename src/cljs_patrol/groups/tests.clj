@@ -66,16 +66,15 @@
 (defn- namespace-name?
   "True when `ns` reads as a namespace name.
 
-  The shared reader keeps the text of a namespace it could not read, such as one written
-  behind a reader conditional, and that tells nothing."
+  Only a namespace name is evidence against a test role; unreadable import text gives none."
   [ns]
   (boolean (re-matches #"[^\s()\[\]{}\"'@^`~\\;]+" ns)))
 
 (defn- ns-form-conditional?
   "True when the file's ns form holds a reader conditional.
 
-  The shared reader leaves the imports behind one unread, so an alias it does read cannot
-  show what a call through that alias means: a macro alias of the same name may be unread."
+  Keep CP-0090's fail-open behavior when an alias points elsewhere in the default view;
+  a separate change can retire this fallback after checking the exact per-platform imports."
   [loc]
   @(deref
     (parser/file-state
@@ -91,11 +90,11 @@
 (defn- test-head
   "Return a test role unless the file clearly gives the head another meaning.
 
-  Bare names stay eligible unless defined in the file: local bindings and imports are
-  not reliable enough to hide findings. Unknown aliases also stay eligible, and so does a
-  known alias when the ns form has a reader conditional. A dotted prefix is treated as a
-  full namespace only when no alias matches."
-  [lint-as loc {:keys [aliases refers macro-aliases macro-refers]}]
+  Bare names stay eligible unless defined in the file. Unknown aliases and known aliases
+  in conditional ns forms keep CP-0090's fail-open behavior. Exact renamed imports are
+  checked before that fallback. A dotted prefix is a full namespace only when no alias matches."
+  [lint-as loc {:keys [aliases refers macro-aliases macro-refers]
+                :as ns-info}]
   (when-let [head-name (some-> loc z/down parser/sym-name)]
     (let [written (symbol (parser/raw (z/down loc)))
           prefix (namespace written)
@@ -106,7 +105,11 @@
                  (some-> (or (get lint-as full) (test-heads full)) name))]
       (when-not (and (nil? prefix)
                      (contains? (defined-test-names loc) head-name))
-        (or (some #(role (symbol % head-name)) namespaces)
+        (or (when (or (:platform-ns-info ns-info)
+                      (not= head-name (get (:refer-names ns-info) head-name head-name))
+                      (not= head-name (get (:macro-refer-names ns-info) head-name head-name)))
+              (role (heads/resolve-head loc ns-info (into test-heads (keys lint-as)))))
+            (some #(role (symbol % head-name)) namespaces)
             (when (or (nil? prefix) (empty? namespaces) (ns-form-conditional? loc))
               (or (role written)
                   (when (and (or (nil? prefix) (seq namespaces) (not (str/includes? prefix ".")))

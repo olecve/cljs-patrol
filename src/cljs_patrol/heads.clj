@@ -252,9 +252,11 @@
 
 (defn core-name-shadowed?
   "True when the ns form may take the unqualified name from somewhere other than core."
-  [{:keys [shadowed-core]} unqualified-name]
-  (or (= :all shadowed-core)
-      (contains? shadowed-core unqualified-name)))
+  [{:keys [shadowed-core platform-ns-info]} unqualified-name]
+  (if platform-ns-info
+    (boolean (some #(core-name-shadowed? % unqualified-name) (vals platform-ns-info)))
+    (or (= :all shadowed-core)
+        (contains? shadowed-core unqualified-name))))
 
 (def ^:private special-forms
   "Forms no ns form or binding can shadow: the compiler reads them before any var or local."
@@ -273,7 +275,7 @@
 
   `core-name?` is asked only of an unqualified name nothing else decides: no special form, no
   alias or refer, no interop, and no name the ns form may shadow."
-  [loc ns-info core-name?]
+  [loc ns-info core-name? candidates]
   (let [head (some-> loc z/down)
         head-name (parser/sym-name head)
         head-str (some-> head parser/raw)
@@ -281,9 +283,16 @@
         resolved (when head-name
                    (or (when (and bare? (contains? special-forms head-name))
                          (symbol "cljs.core" head-name))
-                       (parser/resolve-full-symbol head-str ns-info)
-                       (parser/resolve-full-symbol head-str {:aliases (:macro-aliases ns-info)
-                                                             :refers (:macro-refers ns-info)})
+                       (when (or (seq (:macro-aliases ns-info))
+                                 (seq (:macro-refers ns-info))
+                                 (seq (:macro-refer-alls ns-info)))
+                         (parser/resolve-full-symbol head-str
+                                                     {:aliases (:macro-aliases ns-info)
+                                                      :refers (:macro-refers ns-info)
+                                                      :refer-names (:macro-refer-names ns-info)
+                                                      :refer-alls (:macro-refer-alls ns-info)}
+                                                     candidates))
+                       (parser/resolve-full-symbol head-str ns-info candidates)
                        (when-not (or (not bare?)
                                      (interop-name? head-name)
                                      (core-name-shadowed? ns-info head-name)
@@ -294,15 +303,21 @@
       (symbol "cljs.core" (name resolved))
       resolved)))
 
+(defn- consistent-head [loc ns-info resolve-in]
+  (let [resolved (seq (map resolve-in (parser/ns-infos-at loc ns-info)))]
+    (when (and resolved (apply = resolved))
+      (first resolved))))
+
 (defn resolve-head
   "Return the fully qualified symbol the form at `loc` opens with, core's read as `cljs.core`.
 
-  The head resolves through the ns form's aliases and refers, its macro ones after. An
+  The head resolves through macro aliases and refers first, then regular imports. An
   unqualified name nothing refers is core's unless the ns form or a binding around the form
   may shadow it, so Schema's `defn`, which writes a return schema before its parameters, is
   never read as core's. A special form is core's always, and an interop head such as
   `.method` or `Class.` never. Any other symbol is returned as written, and a head that is
-  no symbol gives nil.
+  no symbol gives nil. A shared written head resolves only when its active platforms agree,
+  so a rewrite cannot change a different var on the other platform.
 
   Given `candidates`, a set of fully qualified symbols, the symbol is returned only when it is
   one of them, and nil otherwise. The bindings around the form are then read only for a name
@@ -310,10 +325,16 @@
   matching a few forms. Pass `bound?` when the caller already knows how to test whether a
   bare name is in scope at this call."
   ([loc ns-info]
-   (resolve-head-with loc ns-info #(not (locally-bound? loc %))))
+   (if (:platform-ns-info ns-info)
+     (consistent-head loc ns-info #(resolve-head-with loc % (fn [head] (not (locally-bound? loc head))) nil))
+     (resolve-head-with loc ns-info #(not (locally-bound? loc %)) nil)))
   ([loc ns-info candidates]
    (resolve-head loc ns-info candidates (partial locally-bound? loc)))
   ([loc ns-info candidates bound?]
-   (let [resolved (resolve-head-with loc ns-info #(and (contains? candidates (symbol "cljs.core" %))
-                                                       (not (bound? %))))]
-     (when (contains? candidates resolved) resolved))))
+   (let [resolve-in (fn [info]
+                      (let [resolved (resolve-head-with loc info #(and (contains? candidates (symbol "cljs.core" %))
+                                                                       (not (bound? %))) candidates)]
+                        (when (contains? candidates resolved) resolved)))]
+     (if (:platform-ns-info ns-info)
+       (consistent-head loc ns-info resolve-in)
+       (resolve-in ns-info)))))

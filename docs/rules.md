@@ -136,6 +136,23 @@ The language groups, `docstrings`, `tests`, `layout`, `idioms`, and `comments`, 
 reading all branches. A rule keeps a finding in a `.cljc` file when it supports either platform. This behavior does not
 depend on `--experimental-clj`.
 
+Namespace imports are read separately for Clojure and ClojureScript. A call inside a reader branch uses that platform's
+aliases and refers. A shared head resolves only when its active platforms agree, so a rewrite does not change a
+different var on the other platform. Imports behind `#?` and `#?@`, including nested conditionals, keep their libspec
+options together. ClojureScript groups use only the projected ClojureScript imports.
+
+The shared reader reads `:require`, `:require-macros`, `:use` and `:use-macros`, including prefix lists. It reads
+options in pairs and ignores trailing flags such as `:reload`. It keeps `:as` and `:as-alias`, selected imports
+(`:refer`, `:only` and `:refer-macros`), exclusions and renames. A renamed import resolves to the original var; its old
+name is no longer imported. Wildcard imports (`:refer :all` and `:use` without `:only`) keep their namespace and
+exclusions. Rules can match them against the library vars they check, without loading the library or evaluating its
+code.
+
+Regular and macro imports stay separate. A call through an alias shared by both resolves through the macro alias;
+auto-resolved keywords use the regular alias. Definitions inside discarded forms, quotes and `comment` forms do not
+shadow imports or core names. The tests group still checks unknown test-like heads as described in
+[Tests](rules/tests.md).
+
 ## Experimental: reading `.clj` files
 
 The tool reads `.cljs` and `.cljc`. Five of its groups are not about ClojureScript at all: `docstrings` enforces the

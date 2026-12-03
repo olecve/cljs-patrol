@@ -295,19 +295,23 @@
     (keyword ns-name sym-str)))
 
 (defn resolve-full-symbol
-  "Return the fully qualified symbol `head-str` names through the ns form's aliases or refers, or nil."
-  [head-str {:keys [aliases refers]}]
-  (cond
-    (str/includes? head-str "/")
-    (let [slash (str/index-of head-str "/")
-          alias-part (subs head-str 0 slash)
-          name-part (subs head-str (inc slash))]
-      (when-let [full-ns (get aliases alias-part)]
-        (symbol full-ns name-part)))
+  "Resolve an imported symbol, retaining its original name after a rename.
 
-    :else
-    (when-let [full-ns (get refers head-str)]
-      (symbol full-ns head-str))))
+  Wildcard imports resolve only among supplied candidates: reading an ns form does not
+  reveal which vars another namespace exports."
+  ([head-str ns-info] (resolve-full-symbol head-str ns-info nil))
+  ([head-str {:keys [aliases refers refer-names refer-alls]} candidates]
+   (if-let [slash (str/index-of head-str "/")]
+     (when-let [full-ns (get aliases (subs head-str 0 slash))]
+       (symbol full-ns (subs head-str (inc slash))))
+     (or (when-let [full-ns (get refers head-str)]
+           (symbol full-ns (get refer-names head-str head-str)))
+         (some (fn [{:keys [ns excludes]}]
+                 (let [candidate (symbol ns head-str)]
+                   (when (and (contains? candidates candidate)
+                              (not (contains? excludes head-str)))
+                     candidate)))
+               refer-alls)))))
 
 (defn extract-kw-from-vector
   "Return {:kw resolved-kw :dynamic? bool} based on the first element of vec-zloc.
@@ -322,61 +326,70 @@
         {:kw nil
          :dynamic? true}))))
 
-(defn- parse-require [req-vec]
-  (when (vector? req-vec)
-    (when-let [ns-sym (first req-vec)]
-      (loop [pairs (rest req-vec)
-             as-alias nil
-             refers []
-             macro-refers []]
-        (if (< (count pairs) 2)
-          {:full-ns (str ns-sym)
-           :as as-alias
-           :refers refers
-           :macro-refers macro-refers}
-          (let [k (first pairs)
-                v (second pairs)]
-            (cond
-              (= :as k) (recur (drop 2 pairs) (str v) refers macro-refers)
-              (and (= :refer k) (sequential? v))
-              (recur (drop 2 pairs) as-alias (into refers (map str) v) macro-refers)
-              (and (= :refer-macros k) (sequential? v))
-              (recur (drop 2 pairs) as-alias refers (into macro-refers (map str) v))
-              :else (recur (drop 2 pairs) as-alias refers macro-refers))))))))
+(defn- parse-require [libspec use?]
+  (let [[lib & options] (if (vector? libspec) libspec [libspec])]
+    (when (or (symbol? lib) (string? lib))
+      (let [opts (into {} (map vec) (partition 2 options))
+            referred (if use? (:only opts) (:refer opts))
+            all? (or (= :all referred) (and use? (nil? referred)))
+            excludes (->> opts :exclude (map str) set)
+            renames (into {} (map (fn [[from to]] [(str from) (str to)])) (:rename opts))
+            names (if all? (keys renames) (map str referred))
+            imports (into {} (for [original names
+                                   :when (not (contains? excludes original))]
+                               [(get renames original original) original]))]
+        {:full-ns (str lib)
+         :as (some-> (or (:as opts) (:as-alias opts)) str)
+         :imports imports
+         :macro-imports (into {} (map #(vector (str %) (str %))) (:refer-macros opts))
+         :refer-all? all?
+         :excludes (into excludes (keys renames))}))))
+
+(defn- expand-libspec [libspec]
+  (if (seq? libspec)
+    (let [[prefix & children] libspec]
+      (mapcat (fn [child]
+                (let [[lib & options] (if (vector? child) child [child])]
+                  (expand-libspec (into [(symbol (str prefix "." lib))] options))))
+              children))
+    [libspec]))
 
 (defn- parse-ns-form
-  "Return the ns name, and the aliases and refers its `:require` and `:require-macros` clauses write.
+  "Read namespace imports, keeping regular and macro bindings in separate maps.
 
-  {:ns-name str :aliases {alias-str full-ns-str} :refers {refer-name-str full-ns-str}
-   :macro-aliases {…} :macro-refers {…}}. Macro aliases and refers are kept apart, so a
-  `:require-macros` alias never replaces the `:require` alias of the same name."
+  Refers map the local name to its namespace; refer-names retain each original var name.
+  Wildcards retain the namespace and excluded names without loading the imported library."
   [ns-sexpr]
-  (let [requires-in (fn [clause-key]
+  (let [requires-in (fn [clause-keys]
                       (for [clause (rest ns-sexpr)
-                            :when (and (seq? clause) (= clause-key (first clause)))
-                            req (rest clause)
-                            :let [parsed (parse-require req)]
+                            :when (and (seq? clause) (contains? clause-keys (first clause)))
+                            libspec (mapcat expand-libspec (rest clause))
+                            :let [parsed (parse-require libspec (contains? #{:use :use-macros} (first clause)))]
                             :when parsed]
                         parsed))
         aliases-of (fn [requires]
-                     (into {}
-                           (keep (fn [{:keys [full-ns as]}]
-                                   (when as [as full-ns])))
-                           requires))
-        refers-of (fn [requires refers-key]
-                    (into {}
-                          (mapcat (fn [{:keys [full-ns]
-                                        :as parsed}]
-                                    (map (fn [r] [r full-ns]) (get parsed refers-key))))
-                          requires))
-        requires (requires-in :require)
-        macro-requires (requires-in :require-macros)]
+                     (into {} (keep (fn [{:keys [full-ns as]}] (when as [as full-ns]))) requires))
+        refers-of (fn [requires imports-key]
+                    (into {} (mapcat (fn [{:keys [full-ns]
+                                           :as parsed}]
+                                       (for [local (keys (get parsed imports-key))] [local full-ns]))) requires))
+        names-of (fn [requires imports-key] (into {} (mapcat imports-key) requires))
+        alls-of (fn [requires]
+                  (vec (for [{:keys [full-ns refer-all? excludes]} requires
+                             :when refer-all?]
+                         {:ns full-ns
+                          :excludes excludes})))
+        requires (requires-in #{:require :use})
+        macros (requires-in #{:require-macros :use-macros})]
     {:ns-name (str (second ns-sexpr))
      :aliases (aliases-of requires)
-     :refers (refers-of requires :refers)
-     :macro-aliases (aliases-of macro-requires)
-     :macro-refers (merge (refers-of macro-requires :refers)
-                          (refers-of requires :macro-refers))}))
+     :refers (refers-of requires :imports)
+     :refer-names (names-of requires :imports)
+     :refer-alls (alls-of requires)
+     :macro-aliases (aliases-of macros)
+     :macro-refers (merge (refers-of macros :imports) (refers-of requires :macro-imports))
+     :macro-refer-names (merge (names-of macros :imports) (names-of requires :macro-imports))
+     :macro-refer-alls (alls-of macros)}))
 
 (def ^:private empty-ns-info {:ns-name "unknown"
                               :aliases {}
@@ -437,25 +450,19 @@
      (when (some-> head (str/starts-with? "def"))
        (keep written-name [(first arguments)])))))
 
-(defn- shadowed-by-other-forms
-  "Return the core names the top-level forms besides the ns form may shadow, or :all.
+(defn- binding-nodes [node]
+  (tree-seq #(and (n/inner? %)
+                  (not (contains? #{:uneval :quote :syntax-quote} (n/tag %)))
+                  (not (contains? #{"quote" "comment"} (list-head-name %))))
+            n/children node))
 
-  A second ns form, an `in-ns` or a top-level `require` can bring in any name. Every var
-  the file defines has its name shadowed too, at any depth: the rules settle a top-level
-  `def` the same way, and read none in a `do`, a reader conditional or a function body,
-  nor a `declare` or a protocol's methods, which replace core's var all the same."
+(defn- shadowed-by-other-forms
+  "Return core names defined by executable forms, or :all after a namespace-changing call."
   [top-level-nodes]
-  (let [inner-lists (fn [node]
-                      (if (= :reader-macro (n/tag node))
-                        (filter #(= :list (n/tag %)) (tree-seq n/inner? n/children node))
-                        [node]))
-        lists (mapcat inner-lists top-level-nodes)]
-    (if (some #(contains? namespace-changing-heads (list-head-name %)) lists)
+  (let [lists (->> top-level-nodes (mapcat binding-nodes) (filter #(= :list (n/tag %))))]
+    (if (some #(contains? namespace-changing-heads (list-head-name %)) top-level-nodes)
       :all
-      (->> (mapcat #(tree-seq n/inner? n/children %) top-level-nodes)
-           (filter #(= :list (n/tag %)))
-           (mapcat defined-names)
-           set))))
+      (set (mapcat defined-names lists)))))
 
 (defn- shadowed-core
   "Return the core names a file may shadow, or :all when it may shadow any."
@@ -466,34 +473,53 @@
       :all
       (into by-ns by-others))))
 
-(defn- cljs-ns-form [loc]
-  (case (z/tag loc)
-    :list (apply list (map cljs-ns-form (cljs-child-locs loc)))
-    :vector (mapv cljs-ns-form (cljs-child-locs loc))
-    (z/sexpr loc)))
-
-(defn cljs-ns-info
-  "Read the aliases and refers in the active CLJS branch of a written ns form."
-  [first-form]
-  (when-let [ns-loc (some #(when (and (= :list (z/tag %)) (= "ns" (sym-name (z/down %)))) %)
-                          (take-while some? (iterate z/right first-form)))]
-    (try (parse-ns-form (cljs-ns-form ns-loc))
-         (catch Exception _ nil))))
+(defn- ns-info-from-nodes [nodes]
+  (when-let [ns-node (first (filter #(= "ns" (list-head-name %)) nodes))]
+    (assoc (parse-ns-form (n/sexpr ns-node))
+           :shadowed-core (shadowed-core ns-node (remove #(identical? ns-node %) nodes)))))
 
 (defn find-ns-info
-  "Find and parse the ns form from a rewrite-clj zip.
+  "Read namespace imports separately for each platform when the written file has conditionals.
 
-  rewrite-clj positions at the first top-level form (not a :forms wrapper).
-  Walk top-level siblings with z/right until the ns form is found."
+  The outer maps describe ClojureScript for callers reading a projected view. Written-source
+  head resolution uses platform-ns-info and the reader branches enclosing the call."
   [zloc]
-  (let [top-level (take-while #(and % (not (z/end? %))) (iterate z/right zloc))]
-    (when-let [ns-loc (first (filter #(and (= :list (z/tag %)) (= "ns" (sym-name (z/down %)))) top-level))]
-      (try (assoc (parse-ns-form (z/sexpr ns-loc))
-                  :shadowed-core (shadowed-core (z/node ns-loc)
-                                                (->> top-level
-                                                     (remove #(identical? (z/node %) (z/node ns-loc)))
-                                                     (map z/node))))
-           (catch Exception _ empty-ns-info)))))
+  (let [nodes (map z/node (take-while some? (iterate z/right zloc)))]
+    (if (some #(and (= :reader-macro (n/tag %))
+                    (contains? #{"?" "?@"} (some-> % source-children first n/string)))
+              (mapcat binding-nodes nodes))
+      (let [cljs (ns-info-from-nodes (mapcat #(platform-nodes ":cljs" %) nodes))
+            clj (ns-info-from-nodes (mapcat #(platform-nodes ":clj" %) nodes))]
+        (when (or cljs clj)
+          (assoc (or cljs clj) :platform-ns-info {:cljs cljs
+                                                  :clj clj})))
+      (ns-info-from-nodes nodes))))
+
+(defn cljs-ns-info
+  "Read imports in the projected ClojureScript view of a written file."
+  [first-form]
+  (find-ns-info (cljs-view first-form)))
+
+(defn- platform-active? [platform loc]
+  (loop [current loc]
+    (if-let [parent (z/up current)]
+      (if-let [reader (branch-reader current)]
+        (let [branches (reader-conditional-branches reader)
+              selected (or (some (fn [[feature branch]] (when (= platform (raw feature)) branch)) branches)
+                           (some (fn [[feature branch]] (when (= ":default" (raw feature)) branch)) branches))]
+          (and (= current selected) (recur reader)))
+        (recur parent))
+      true)))
+
+(defn ns-infos-at
+  "Return imports for the platforms whose reader branches contain loc."
+  [loc ns-info]
+  (if-let [platforms (:platform-ns-info ns-info)]
+    (keep (fn [platform]
+            (when (platform-active? (str ":" (name platform)) loc)
+              (get platforms platform)))
+          [:cljs :clj])
+    [ns-info]))
 
 (def ^:private empty-result {:decls []
                              :usages []
