@@ -118,7 +118,7 @@
   (->> result
        (map (fn [[k v]]
               [k (if (sequential? v)
-                   (filterv #(contains? files-set (fs/absolute (fs/path file-system (:file %)))) v)
+                   (filterv #(contains? files-set (fs/normalized-absolute (fs/path file-system (:file %)))) v)
                    v)]))
        (into {})))
 
@@ -127,7 +127,7 @@
 
   A text that names no file, such as the empty string, keeps no finding."
   [run-results file-system files]
-  (let [files-set (set (keep #(some-> (fs/parse-path file-system %) fs/absolute) files))]
+  (let [files-set (set (keep #(some-> (fs/parse-path file-system %) fs/normalized-absolute) files))]
     (mapv (fn [rr]
             (update rr :group-results #(mapv (fn [r] (filter-result r file-system files-set)) %)))
           run-results)))
