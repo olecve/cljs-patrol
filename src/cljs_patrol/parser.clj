@@ -182,6 +182,11 @@
 (defn- source-children [node]
   (remove #(or (n/whitespace-or-comment? %) (= :uneval (n/tag %))) (n/children node)))
 
+(defn- unmeta-node [node]
+  (if (= :meta (some-> node n/tag))
+    (recur (last (source-children node)))
+    node))
+
 (defn- splice-children [node]
   (if (= :meta (n/tag node))
     (recur (last (source-children node)))
@@ -195,28 +200,34 @@
   #{:forms :list :vector :map :set :fn})
 
 (defn- platform-nodes [platform node]
-  (let [marker (when (= :reader-macro (n/tag node)) (some-> node source-children first n/string))]
-    (if (contains? #{"?" "?@"} marker)
-      (let [branches (->> node source-children second source-children (partition 2))
-            branch (or (some (fn [[feature branch]] (when (= platform (n/string feature)) branch)) branches)
-                       (some (fn [[feature branch]] (when (= ":default" (n/string feature)) branch)) branches))
-            projected (when branch (platform-nodes platform branch))]
-        (if (= "?@" marker) (mapcat splice-children projected) projected))
-      (cond
-        (= :uneval (n/tag node))
-        [node]
+  (try
+    ;; Splice failures can be deferred by mapcat, so realize them inside this boundary.
+    (vec
+     (let [marker (when (= :reader-macro (n/tag node)) (some-> node source-children first n/string))]
+       (if (contains? #{"?" "?@"} marker)
+         (let [branches (->> node source-children second source-children (partition 2))
+               branch (or (some (fn [[feature branch]] (when (= platform (n/string feature)) branch)) branches)
+                          (some (fn [[feature branch]] (when (= ":default" (n/string feature)) branch)) branches))
+               projected (when branch (platform-nodes platform branch))]
+           (if (= "?@" marker) (mapcat splice-children projected) projected))
+         (cond
+           (= :uneval (n/tag node))
+           [node]
 
-        (n/inner? node)
-        (let [children (n/children node)
-              projected (mapcat #(platform-nodes platform %) children)]
-          (if (or (contains? collection-tags (n/tag node))
-                  (= (count (remove n/whitespace-or-comment? children))
-                     (count (remove n/whitespace-or-comment? projected))))
-            [(n/replace-children node projected)]
-            []))
+           (n/inner? node)
+           (let [children (n/children node)
+                 projected (mapcat #(platform-nodes platform %) children)]
+             (if (or (contains? collection-tags (n/tag node))
+                     (= (count (remove n/whitespace-or-comment? children))
+                        (count (remove n/whitespace-or-comment? projected))))
+               [(n/replace-children node projected)]
+               []))
 
-        :else
-        [node]))))
+           :else
+           [node]))))
+    (catch Exception _
+      ;; Keep the written form for analysis without trusting imports from its partial projection.
+      [(vary-meta node assoc ::unreadable true)])))
 
 (defn cljs-view
   "Project a file zipper to its ClojureScript forms without reparsing or changing node positions.
@@ -329,24 +340,27 @@
 (defn- invalid-ns! []
   (throw (ex-info "Malformed namespace imports" {::invalid-ns true})))
 
-(defn- symbol-list? [value]
-  (and (sequential? value) (every? symbol? value)))
+(defn- symbol-list?
+  ([value] (symbol-list? value false))
+  ([value allow-set?]
+   (and (or (sequential? value) (and allow-set? (set? value))) (every? symbol? value))))
 
 (defn- parse-require [libspec use?]
   (let [[lib & options] (if (vector? libspec) libspec [libspec])]
     (if (or (symbol? lib) (string? lib))
       (let [opts (into {} (map vec) (partition 2 options))
+            referred (or (:refer opts) (when use? (:only opts)))
+            all? (or (= :all (:refer opts)) (and use? (nil? referred)))
             _ (when-not (and (every? keyword? (keys opts))
                              (every? #(or (nil? %) (symbol? %)) [(:as opts) (:as-alias opts)])
-                             (every? #(or (nil? %) (= :all %) (symbol-list? %)) [(:refer opts) (:only opts)])
-                             (every? #(or (nil? %) (symbol-list? %)) [(:exclude opts) (:refer-macros opts)])
+                             (or (nil? referred) all? (symbol-list? referred))
+                             (or (nil? (:exclude opts)) (symbol-list? (:exclude opts) true))
+                             (or (nil? (:refer-macros opts)) (symbol-list? (:refer-macros opts)))
                              (or (nil? (:rename opts))
                                  (and (map? (:rename opts))
                                       (every? symbol? (keys (:rename opts)))
                                       (every? symbol? (vals (:rename opts))))))
                 (invalid-ns!))
-            referred (if use? (:only opts) (:refer opts))
-            all? (or (= :all referred) (and use? (nil? referred)))
             excludes (->> opts :exclude (map str) set)
             renames (into {} (map (fn [[from to]] [(str from) (str to)])) (:rename opts))
             names (if all? (keys renames) (map str referred))
@@ -361,30 +375,52 @@
          :excludes (into excludes (keys renames))})
       (invalid-ns!))))
 
-(defn- expand-libspec [libspec]
-  (if (seq? libspec)
-    (let [[prefix & children] libspec]
-      (when-not (and (symbol? prefix) (seq children)) (invalid-ns!))
-      (mapcat (fn [child]
-                (let [[lib & options] (if (vector? child) child [child])]
-                  (when-not (symbol? lib) (invalid-ns!))
-                  (expand-libspec (into [(symbol (str prefix "." lib))] options))))
-              children))
-    [libspec]))
+(defn- expand-libspec
+  ([node] (expand-libspec node nil))
+  ([node prefix]
+   (try
+     (let [node (unmeta-node node)
+           children (when (contains? #{:list :vector} (n/tag node)) (source-children node))
+           [lib option] children
+           prefix? (or (= :list (n/tag node))
+                       (and option
+                            (not (and (= :token (n/tag option))
+                                      (or (= "nil" (n/string option))
+                                          (str/starts-with? (n/string option) ":"))))))
+           full-name (fn [lib] (if prefix (symbol (str prefix "." lib)) lib))]
+       (if prefix?
+         (let [lib (n/sexpr lib)]
+           (when-not (and (symbol? lib) (next children)) (invalid-ns!))
+           (mapcat #(expand-libspec % (full-name lib)) (rest children)))
+         (let [_ (when (some #(-> % meta ::unreadable) (tree-seq n/inner? n/children node))
+                   (invalid-ns!))
+               libspec (n/sexpr node)]
+           (if prefix
+             (let [[lib & options] (if (vector? libspec) libspec [libspec])]
+               (when-not (symbol? lib) (invalid-ns!))
+               [(into [(full-name lib)] options)])
+             [libspec]))))
+     (catch Exception _ [::unreadable-libspec]))))
 
 (defn- parse-ns-form
   "Read namespace imports, keeping regular and macro bindings in separate maps.
 
   Refers map the local name to its namespace; refer-names retain each original var name.
   Wildcards retain the namespace and excluded names without loading the imported library."
-  [ns-sexpr]
-  (when-not (symbol? (second ns-sexpr)) (invalid-ns!))
-  (let [requires-in (fn [clause-keys]
-                      (for [clause (rest ns-sexpr)
-                            :when (and (seq? clause) (contains? clause-keys (first clause)))
-                            libspec (->> clause rest (remove #{:reload :reload-all :verbose}) (mapcat expand-libspec))
-                            :let [parsed (parse-require libspec (contains? #{:use :use-macros} (first clause)))]
-                            :when parsed]
+  [ns-node]
+  (let [children (source-children ns-node)
+        ns-name (try (n/sexpr (unmeta-node (second children))) (catch Exception _ nil))
+        _ (when-not (symbol? ns-name) (invalid-ns!))
+        requires-in (fn [clause-keys]
+                      (for [clause (map unmeta-node (rest children))
+                            :when (= :list (n/tag clause))
+                            :let [[head & libspecs] (source-children clause)
+                                  clause-key (try (n/sexpr head) (catch Exception _ nil))]
+                            :when (contains? clause-keys clause-key)
+                            libspec (mapcat expand-libspec (remove #(contains? #{":reload" ":reload-all" ":verbose"}
+                                                                               (n/string %)) libspecs))
+                            :let [parsed (try (parse-require libspec (contains? #{:use :use-macros} clause-key))
+                                              (catch Exception _ {::invalid-import true}))]]
                         parsed))
         aliases-of (fn [requires]
                      (into {} (keep (fn [{:keys [full-ns as]}] (when as [as full-ns]))) requires))
@@ -400,7 +436,8 @@
                           :excludes excludes})))
         requires (requires-in #{:require :use})
         macros (requires-in #{:require-macros :use-macros})]
-    {:ns-name (str (second ns-sexpr))
+    {:ns-name (str ns-name)
+     :shadowed-core (when (some ::invalid-import (concat requires macros)) :all)
      :aliases (aliases-of requires)
      :refers (refers-of requires :imports)
      :refer-names (names-of requires :imports)
@@ -505,13 +542,12 @@
 
 (defn- ns-info-from-nodes [nodes]
   (when-let [ns-node (first (filter #(= "ns" (list-head-name %)) nodes))]
-    (let [sexpr (try (n/sexpr ns-node) (catch Exception _ nil))
-          parsed (when sexpr
-                   (try (parse-ns-form sexpr)
-                        (catch clojure.lang.ExceptionInfo e
-                          (when-not (::invalid-ns (ex-data e)) (throw e)))))]
+    (let [parsed (try (parse-ns-form ns-node)
+                      (catch clojure.lang.ExceptionInfo e
+                        (when-not (::invalid-ns (ex-data e)) (throw e))))]
       (if parsed
-        (assoc parsed :shadowed-core (shadowed-core ns-node (remove #(identical? ns-node %) nodes)))
+        (assoc parsed :shadowed-core (or (:shadowed-core parsed)
+                                         (shadowed-core ns-node (remove #(identical? ns-node %) nodes))))
         empty-ns-info))))
 
 (defn- ns-platform-nodes [platform nodes]

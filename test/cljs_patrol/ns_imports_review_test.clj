@@ -22,15 +22,32 @@
                                     {"app.clj" (str ns-source " (is true \"message\")")})
                  [:results :assertion-message-inline])))
 
+(defn- isolated-import [libspec]
+  (let [info (parser/find-ns-info
+              (z/of-string (str "(ns app (:require " libspec " [clojure.core :as c :refer [keep]]))")))]
+    (is (= "app" (:ns-name info))
+        "valid namespace name survives malformed import")
+    (is (= {"c" "clojure.core"} (:aliases info))
+        "valid alias survives without importing malformed alias")
+    (is (= {"keep" "clojure.core"} (:refers info))
+        "valid refer survives without importing malformed names")
+    (is (= {} (:macro-refers info))
+        "malformed macro names stay unresolved")
+    (is (= :all (:shadowed-core info))
+        "malformed imports keep core names uncertain")))
+
 (deftest malformed-refer-keeps-file-analysis
+  (isolated-import "[foo :refer :bogus]")
   (is (= 1 (assertion-count "(ns app (:require [foo :refer :bogus]))"))
       "malformed refer keeps assertion finding"))
 
 (deftest malformed-exclude-keeps-file-analysis
+  (isolated-import "[foo :exclude :bogus]")
   (is (= 1 (assertion-count "(ns app (:require [foo :exclude :bogus]))"))
       "malformed exclude keeps assertion finding"))
 
 (deftest malformed-rename-keeps-file-analysis
+  (isolated-import "[foo :rename [x y]]")
   (is (= 1 (assertion-count "(ns app (:require [foo :rename [x y]]))"))
       "malformed rename keeps assertion finding"))
 
@@ -43,8 +60,7 @@
       "malformed namespace discards partial imports"))
 
 (deftest unreadable-namespace-value-is-conservative
-  (is (= :all (:shadowed-core (parser/find-ns-info (z/of-string "(ns app (:require [foo :rename {x}]))"))))
-      "unreadable namespace value keeps conservative boundary"))
+  (isolated-import "[foo :rename {x}]"))
 
 (deftest branch-alias-does-not-suggest-core-rewrite
   (is (empty? (idiom-findings "(ns app (:require #?(:cljs [cljs.core :as c] :clj [other.core :as c])))
@@ -109,36 +125,28 @@
       "quoted import does not change namespace"))
 
 (deftest malformed-alias-is-conservative
-  (is (= "unknown" (:ns-name (parser/find-ns-info (z/of-string "(ns app (:require [foo :as [:f]]))"))))
-      "invalid alias discards partial imports"))
+  (isolated-import "[foo :as [:f]]"))
 
 (deftest malformed-rename-source-is-conservative
-  (is (= "unknown" (:ns-name (parser/find-ns-info (z/of-string "(ns app (:require [foo :rename {:x y}]))"))))
-      "invalid original name discards partial imports"))
+  (isolated-import "[foo :rename {:x y}]"))
 
 (deftest malformed-rename-target-is-conservative
-  (is (= "unknown" (:ns-name (parser/find-ns-info (z/of-string "(ns app (:require [foo :rename {x :y}]))"))))
-      "invalid local name discards partial imports"))
+  (isolated-import "[foo :rename {x :y}]"))
 
 (deftest malformed-selected-name-is-conservative
-  (is (= "unknown" (:ns-name (parser/find-ns-info (z/of-string "(ns app (:require [foo :refer [:x]]))"))))
-      "invalid selected name discards partial imports"))
+  (isolated-import "[foo :refer [:x]]"))
 
 (deftest malformed-macro-selection-is-conservative
-  (is (= "unknown" (:ns-name (parser/find-ns-info (z/of-string "(ns app (:require [foo :refer-macros :bogus]))"))))
-      "invalid macro selection discards partial imports"))
+  (isolated-import "[foo :refer-macros :bogus]"))
 
 (deftest malformed-libspec-is-conservative
-  (is (= "unknown" (:ns-name (parser/find-ns-info (z/of-string "(ns app (:require [:foo :as f]))"))))
-      "invalid library name discards partial imports"))
+  (isolated-import "[:foo :as f]"))
 
 (deftest malformed-prefix-is-conservative
-  (is (= "unknown" (:ns-name (parser/find-ns-info (z/of-string "(ns app (:require (:foo [bar :as b])))"))))
-      "invalid prefix discards partial imports"))
+  (isolated-import "(:foo [bar :as b])"))
 
 (deftest malformed-prefix-child-is-conservative
-  (is (= "unknown" (:ns-name (parser/find-ns-info (z/of-string "(ns app (:require (foo [:bar :as b])))"))))
-      "invalid prefix child discards partial imports"))
+  (isolated-import "(foo [:bar :as b])"))
 
 (deftest renamed-constant-retains-original-identity
   (let [results (:results
@@ -356,3 +364,9 @@ x))"}))]
   (is (= 1 (count (idiom-findings "(ns app) #?(:clj (defmacro cond [& clauses] nil))
 #?(:cljs (cond ok 1 :else nil))" :cond-else-nil)))
       "clj definition does not hide cljs core idiom"))
+
+(deftest mixed-rename-sources-keep-valid-neighbor
+  (isolated-import "[foo :as f :rename {x y :bad good}]"))
+
+(deftest mixed-rename-targets-keep-valid-neighbor
+  (isolated-import "[foo :as f :rename {x y bad :wrong}]"))
