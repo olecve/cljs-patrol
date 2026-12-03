@@ -11,6 +11,9 @@ are read from `subscribe`, `dispatch`, `dispatch-sync`, `:<-` signal inputs, `:f
 
 Run this group alone with `--only re-frame`.
 
+Registrations and uses are joined across all source directories passed in one run. Unused, phantom and duplicate checks
+use that combined evidence. Each finding is reported once, in the directory containing its source site.
+
 ## Rules
 
 ### Unused subscriptions

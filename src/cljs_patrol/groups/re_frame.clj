@@ -417,8 +417,11 @@
        (mapcat val)
        vec))
 
-(defn- analyze* [{:keys [declarations dynamic-sites usages]}]
-  (let [sub-decls (filter #(= :sub (:type %)) declarations)
+(defn- analyze* [{:keys [declarations declarations-in-run dynamic-sites usages usages-in-run]}]
+  (let [local-files (set (map :file (concat declarations usages dynamic-sites)))
+        declarations (sort-by (juxt :file :row) (or declarations-in-run declarations))
+        usages (sort-by (juxt :file :row) (or usages-in-run usages))
+        sub-decls (filter #(= :sub (:type %)) declarations)
         event-decls (filter #(= :event (:type %)) declarations)
 
         sub-usage-kws (->> usages (filter #(= :sub (:type %))) (map :kw) set)
@@ -451,20 +454,22 @@
                               (filter #(contains? public-defns ((juxt :file :fn) %)))
                               (map #(assoc % :hint (str (:fn %) " is public. Inline it into reg-fx and dispatch an event "
                                                         "that returns the fx."))))]
-    {:duplicate-subs (find-duplicates sub-decls)
-     :duplicate-events (find-duplicates event-decls)
-     :unused-subs (parser/distinct-by :kw unused-subs)
-     :unused-events (parser/distinct-by :kw unused-events)
-     :phantom-subs (parser/distinct-by :kw phantom-subs)
-     :phantom-events (parser/distinct-by :kw phantom-events)
-     :deprecated-effects deprecated-effects
-     :dynamic-sites dynamic-dispatch
-     :reg-sub-=>-1-arity (parser/distinct-by :kw sugar-mismatches)
-     :reg-event-fx-db-only (parser/distinct-by :kw event-fx-db-only)
-     :reg-event-fx-empty (parser/distinct-by :kw event-fx-empty)
-     :reg-event-db-empty (parser/distinct-by :kw event-db-empty)
-     :reg-event-db-returning-effects (parser/distinct-by :kw event-db-returning-effects)
-     :reg-fx-public-fn (parser/distinct-by :kw reg-fx-public-fn)}))
+    (update-vals
+     {:duplicate-subs (find-duplicates sub-decls)
+      :duplicate-events (find-duplicates event-decls)
+      :unused-subs (parser/distinct-by :kw unused-subs)
+      :unused-events (parser/distinct-by :kw unused-events)
+      :phantom-subs (parser/distinct-by :kw phantom-subs)
+      :phantom-events (parser/distinct-by :kw phantom-events)
+      :deprecated-effects deprecated-effects
+      :dynamic-sites dynamic-dispatch
+      :reg-sub-=>-1-arity (parser/distinct-by :kw sugar-mismatches)
+      :reg-event-fx-db-only (parser/distinct-by :kw event-fx-db-only)
+      :reg-event-fx-empty (parser/distinct-by :kw event-fx-empty)
+      :reg-event-db-empty (parser/distinct-by :kw event-db-empty)
+      :reg-event-db-returning-effects (parser/distinct-by :kw event-db-returning-effects)
+      :reg-fx-public-fn (parser/distinct-by :kw reg-fx-public-fn)}
+     #(filterv (fn [item] (contains? local-files (:file item))) %))))
 
 (defn- summary-lines*
   [{:keys [deprecated-effects duplicate-events duplicate-subs dynamic-sites

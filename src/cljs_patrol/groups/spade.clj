@@ -310,22 +310,25 @@
                      :row row
                      :context context}]})))))
 
-(defn- analyze* [{:keys [declarations usages]}]
+(defn- analyze* [{:keys [declarations declarations-in-run usages usages-in-run]}]
   (let [style-decls (filter #(contains? #{:defclass :defattrs} (:type %)) declarations)
+        run-style-decls (->> (or declarations-in-run declarations)
+                             (filter #(contains? #{:defclass :defattrs} (:type %)))
+                             (sort-by (juxt :file :row)))
         pseudo-in-main-map (filter #(= :pseudo-in-main-map (:type %)) declarations)
         consecutive-self-selectors (filter #(= :consecutive-self-selectors (:type %)) declarations)
         ampersand-not-at-start (filter #(= :spade-ampersand-not-at-start (:type %)) declarations)
         keyword-combinator (filter #(= :spade-keyword-combinator-selector (:type %)) declarations)
-        style-calls (filter #(= :style-call (:type %)) usages)
+        style-calls (filter #(= :style-call (:type %)) (or usages-in-run usages))
         style-call-kws (set (map :kw style-calls))
-        unused-styles (remove #(contains? style-call-kws (:kw %)) style-decls)
+        unused-styles (remove #(contains? style-call-kws (:kw %)) run-style-decls)
         usages-by-kw (group-by :kw style-calls)
         defattrs-as-data (for [decl style-decls
                                :when (= :defattrs (:type decl))
                                :when (some #(= :as-data (:context %))
                                            (get usages-by-kw (:kw decl)))]
                            decl)]
-    {:unused-styles (parser/distinct-by :kw unused-styles)
+    {:unused-styles (filterv (set style-decls) (parser/distinct-by :kw unused-styles))
      :defattrs-as-data (vec defattrs-as-data)
      :pseudo-in-main-map (vec pseudo-in-main-map)
      :consecutive-self-selectors (vec consecutive-self-selectors)

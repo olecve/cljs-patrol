@@ -1,0 +1,155 @@
+(ns cljs-patrol.join-roots-test
+  (:require
+   [cljs-patrol.core :as core]
+   [cljs-patrol.groups.idioms :as idioms]
+   [cljs-patrol.groups.re-frame :as re-frame]
+   [cljs-patrol.groups.reagent :as reagent]
+   [cljs-patrol.groups.spade :as spade]
+   [cljs-patrol.memory-fs :as memory-fs]
+   [clojure.test :refer [deftest is]]))
+
+(defn- root-results [rule-group files roots]
+  (with-open [file-system (memory-fs/unix)]
+    (doseq [[file source] files]
+      (memory-fs/write! (memory-fs/path file-system (str "/work/" file)) source))
+    (let [sources (mapv #(memory-fs/typed (memory-fs/path file-system (str "/work/" %))) roots)]
+      (binding [*err* (java.io.StringWriter.)]
+        (mapv #(first (:group-results %)) (core/run-all sources [rule-group]))))))
+
+(deftest event-dispatched-across-roots
+  (let [results (root-results re-frame/group
+                              {"src/events.cljs" "(ns app.events) (reg-event-db ::save (fn [db _] db))"
+                               "test/events_test.cljs"
+                               "(ns app.events-test (:require [app.events :as events])) (dispatch [::events/save])"}
+                              ["src" "test"])]
+    (is (= [[] []] (mapv :unused-events results))
+        "dispatch in another root uses registration")
+    (is (= [[] []] (mapv :phantom-events results))
+        "registration in another root resolves dispatch")))
+
+(deftest subscription-used-across-roots
+  (let [results (root-results re-frame/group
+                              {"src/subs.cljs" "(ns app.subs) (reg-sub ::total (fn [db] (:total db)))"
+                               "test/subs_test.cljs"
+                               "(ns app.subs-test (:require [app.subs :as subs])) (subscribe [::subs/total])"}
+                              ["src" "test"])]
+    (is (= [[] []] (mapv :unused-subs results))
+        "subscription in another root uses registration")
+    (is (= [[] []] (mapv :phantom-subs results))
+        "registration in another root resolves subscription")))
+
+(deftest unregistered-dispatch-stays-in-own-root
+  (let [results (root-results re-frame/group
+                              {"src/events.cljs" "(ns app.events)"
+                               "test/events_test.cljs" "(ns app.events-test) (dispatch [:missing])"}
+                              ["src" "test"])]
+    (is (= [0 1] (mapv #(count (:phantom-events %)) results))
+        "phantom dispatch appears once in its root")
+    (is (= ["/work/test/events_test.cljs"] (->> results second :phantom-events (mapv :file)))
+        "phantom dispatch retains source file")))
+
+(deftest unused-registration-stays-in-own-root
+  (let [results (root-results re-frame/group
+                              {"src/events.cljs" "(ns app.events) (reg-event-db ::unused (fn [db _] db))"
+                               "test/events_test.cljs" "(ns app.events-test)"}
+                              ["src" "test"])]
+    (is (= [1 0] (mapv #(count (:unused-events %)) results))
+        "unused registration appears once in its root")
+    (is (= ["/work/src/events.cljs"] (->> results first :unused-events (mapv :file)))
+        "unused registration retains source file")))
+
+(deftest repeated-phantoms-reported-once-across-roots
+  (let [files {"src/view.cljs" "(ns app.view) (dispatch [:missing]) (subscribe [:missing])"
+               "test/view_test.cljs" "(ns app.view-test) (dispatch [:missing]) (subscribe [:missing])"}
+        results (root-results re-frame/group files ["src" "test"])
+        parent (root-results re-frame/group files [""])]
+    (doseq [rule [:phantom-events :phantom-subs]]
+      (is (= [0 1] (mapv #(count (rule %)) results))
+          "repeated keyword has one representative across roots")
+      (is (= (mapcat rule parent) (mapcat rule results))
+          "split roots retain parent scan representative"))))
+
+(deftest duplicate-registrations-across-roots
+  (let [source "(ns app.events) (reg-event-db ::save (fn [db _] db)) (reg-sub ::total identity)"
+        files {"src/events.cljs" source
+               "test/events.cljs" source}
+        results (root-results re-frame/group files ["src" "test"])]
+    (doseq [rule [:duplicate-events :duplicate-subs]]
+      (is (= [1 1] (mapv #(count (rule %)) results))
+          "duplicate registration sites appear once in their roots"))
+    (doseq [rule [:unused-events :unused-subs]]
+      (is (= [0 1] (mapv #(count (rule %)) results))
+          "unused keyword has one representative across roots"))))
+
+(deftest registration-diagnostics-reported-once-across-roots
+  (let [source "(ns app.events) (reg-event-fx ::save (fn [_ _] {})) (reg-sub ::total :=> first)"
+        results (root-results re-frame/group
+                              {"src/events.cljs" source
+                               "test/events.cljs" source}
+                              ["src" "test"])]
+    (doseq [rule [:reg-event-fx-empty :reg-sub-=>-1-arity]]
+      (is (= [0 1] (mapv #(count (rule %)) results))
+          "keyword diagnostic has one representative across roots"))))
+
+(deftest spade-call-across-roots
+  (let [results (root-results spade/group
+                              {"src/styles.cljs" "(ns app.styles) (defattrs button [] {:color :red})"
+                               "test/styles_test.cljs"
+                               "(ns app.styles-test (:require [app.styles :as styles])) (assoc (styles/button) :id :save)"}
+                              ["src" "test"])]
+    (is (= [[] []] (mapv #(vec (:unused-styles %)) results))
+        "call in another root uses style")
+    (is (= [1 0] (mapv #(count (:defattrs-as-data %)) results))
+        "map use in another root reports declaration once")))
+
+(deftest repeated-unused-style-reported-once-across-roots
+  (let [source "(ns app.styles) (defclass button [] {:color :red})"
+        results (root-results spade/group
+                              {"src/styles.cljs" source
+                               "test/styles.cljs" source}
+                              ["src" "test"])]
+    (is (= [0 1] (mapv #(count (:unused-styles %)) results))
+        "unused style keyword has one representative across roots")))
+
+(deftest reagent-sole-attr-use-across-roots
+  (let [files {"src/styles.cljs" "(ns app.styles) (defclass button [] {:color :red})"
+               "test/styles_test.cljs"
+               "(ns app.styles-test (:require [app.styles :as styles])) [:button {:class (styles/button)}]"}
+        results (root-results reagent/group files ["src" "test"])]
+    (is (= [1 0] (mapv #(count (:defclass-as-sole-attr %)) results))
+        "sole attr use in another root reports declaration once")))
+
+(deftest reagent-other-use-across-roots
+  (let [results (root-results reagent/group
+                              {"src/styles.cljs"
+                               "(ns app.styles) (defclass button [] {:color :red}) [:button {:class (button)}]"
+                               "test/styles_test.cljs"
+                               "(ns app.styles-test (:require [app.styles :as styles])) [:button {:class (styles/button) :id :save}]"}
+                              ["src" "test"])]
+    (is (= [[] []] (mapv :defclass-as-sole-attr results))
+        "other props in another root prevent sole attr finding")))
+
+(deftest idioms-function-definition-across-roots
+  (let [results (root-results idioms/group
+                              {"src/functions.cljs" "(ns app.functions) (defn f [x] x) (defn g [x] x) (defn h [x] x)"
+                               "test/functions_test.cljs"
+                               "(ns app.functions-test (:require [app.functions :as f])) (f/f (f/g (f/h xs)))"}
+                              ["src" "test"])]
+    (is (= [0 1] (mapv #(count (:nested-call-chain %)) results))
+        "function definitions in another root settle call chain")))
+
+(deftest root-order-keeps-parent-representatives
+  (let [source "(ns app.same)
+                (dispatch [:missing])
+                (subscribe [:missing])
+                (reg-event-fx ::save (fn [_ _] {}))
+                (reg-sub ::total :=> first)
+                (defclass button [] {:color :red})"
+        files {"src/shared.cljs" source
+               "test/shared.cljs" source}]
+    (doseq [rule-group [re-frame/group spade/group]
+            roots [["src" "test"] ["test" "src"]]]
+      (let [parent (-> (root-results rule-group files [""]) first (update-vals frequencies))
+            split (-> (apply merge-with into (root-results rule-group files roots)) (update-vals frequencies))]
+        (is (= parent split)
+            "root order retains parent finding sites and counts")))))

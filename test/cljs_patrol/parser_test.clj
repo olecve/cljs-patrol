@@ -90,7 +90,7 @@
         "clj branch and splice contribute their forms")
     (is (= [[[1 1] [4 8]] [[1 2] [1 8]] [[2 10] [2 13]]
             [[2 11] [2 12]] [[3 12] [3 13]] [[4 2] [4 7]]]
-           (mapv parser/position-span (cons view (parser/descendant-locs view))))
+           (->> view parser/descendant-locs (cons view) (mapv parser/position-span)))
         "retained containers and tokens preserve original source spans")))
 
 (deftest cljs-view-selects-cljs-branch
