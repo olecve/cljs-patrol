@@ -4,7 +4,7 @@ title: "Flag a multi-sentence docstring body without a blank line"
 status: Idea
 labels: ["docstrings", "clj", "cljs"]
 created_date: ""
-updated_date: ""
+updated_date: "2026-12-03"
 references: []
 ---
 
@@ -28,6 +28,16 @@ A review of PR 153 caught it by hand in cljs-patrol's own source.
   "Reads the name of a control.
   A vector calling a local component is also read. Hidden text carries nothing."
   [x] …)
+```
+
+Also flagged, a predicate with its summary on line 1 and two body sentences right under it:
+
+```clojure
+(defn draft?
+  "True when the document has unsaved changes.
+  A document opened read-only is never a draft. Autosave clears the flag."
+  [document]
+  (:dirty? document))
 ```
 
 ### Fix
