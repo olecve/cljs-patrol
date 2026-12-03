@@ -417,8 +417,10 @@
        (mapcat val)
        vec))
 
-(defn- analyze* [{:keys [declarations declarations-in-run dynamic-sites usages usages-in-run]}]
-  (let [local-files (set (map :file (concat declarations usages dynamic-sites)))
+(defn- analyze* [{:keys [declarations declarations-in-run dynamic-sites usages usages-in-run reportable-file?]}]
+  (let [representatives (fn [items]
+                          (parser/distinct-by :kw (filter (comp (or reportable-file? (constantly true)) :file) items)))
+        local-files (set (map :file (concat declarations usages dynamic-sites)))
         declarations (sort-by (juxt :file :row) (or declarations-in-run declarations))
         usages (sort-by (juxt :file :row) (or usages-in-run usages))
         sub-decls (filter #(= :sub (:type %)) declarations)
@@ -457,18 +459,18 @@
     (update-vals
      {:duplicate-subs (find-duplicates sub-decls)
       :duplicate-events (find-duplicates event-decls)
-      :unused-subs (parser/distinct-by :kw unused-subs)
-      :unused-events (parser/distinct-by :kw unused-events)
-      :phantom-subs (parser/distinct-by :kw phantom-subs)
-      :phantom-events (parser/distinct-by :kw phantom-events)
+      :unused-subs (representatives unused-subs)
+      :unused-events (representatives unused-events)
+      :phantom-subs (representatives phantom-subs)
+      :phantom-events (representatives phantom-events)
       :deprecated-effects deprecated-effects
       :dynamic-sites dynamic-dispatch
-      :reg-sub-=>-1-arity (parser/distinct-by :kw sugar-mismatches)
-      :reg-event-fx-db-only (parser/distinct-by :kw event-fx-db-only)
-      :reg-event-fx-empty (parser/distinct-by :kw event-fx-empty)
-      :reg-event-db-empty (parser/distinct-by :kw event-db-empty)
-      :reg-event-db-returning-effects (parser/distinct-by :kw event-db-returning-effects)
-      :reg-fx-public-fn (parser/distinct-by :kw reg-fx-public-fn)}
+      :reg-sub-=>-1-arity (representatives sugar-mismatches)
+      :reg-event-fx-db-only (representatives event-fx-db-only)
+      :reg-event-fx-empty (representatives event-fx-empty)
+      :reg-event-db-empty (representatives event-db-empty)
+      :reg-event-db-returning-effects (representatives event-db-returning-effects)
+      :reg-fx-public-fn (representatives reg-fx-public-fn)}
      #(filterv (fn [item] (contains? local-files (:file item))) %))))
 
 (defn- summary-lines*

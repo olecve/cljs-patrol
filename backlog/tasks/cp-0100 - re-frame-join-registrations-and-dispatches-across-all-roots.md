@@ -56,6 +56,15 @@ across files, and every other group that decides from cross-file evidence.
 
 ### Notes
 
+Overlapping roots (`src src/app` or `src src`) contribute each absolute file path once to run-wide declarations and
+usages, in `core/run-all`. Per-root findings keep main's behavior: a finding in a shared file appears in each supplied
+root that contains it. This preserves each root's baseline identities without inventing duplicate registrations or
+multiple namespace forms.
+
+In `--files` mode, all files still supply evidence. Rules that choose one site per keyword choose among reportable files
+before deduplicating: re-frame's unused, phantom and registration diagnostics, and spade's unused styles. Reagent's
+sole-attribute rule and idioms' call-chain rule report their local sites without choosing a run-wide representative.
+
 Acceptance: for each test project and each real project checked, the findings of `src test` passed as two roots equal
 the findings of their common parent passed as one root, apart from the paths.
 

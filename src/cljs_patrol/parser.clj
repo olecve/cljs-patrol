@@ -732,7 +732,7 @@
         result (binding [*err* errors]
                  (analyze-file file enabled-groups recorder))]
     {:errors (str errors)
-     :result result}))
+     :result (when result (assoc result :file (str file)))}))
 
 (defn- await-task
   "Wait for task, throwing what the task threw rather than the ExecutionException around it."
@@ -770,11 +770,12 @@
   "Analyze all source files under the source folder `source` using enabled-groups.
 
   `source` is {:path the `Path` to read, :text the folder as typed}, and the progress line prints that text.
-  Returns {:declarations :usages :dynamic-sites} across all files. With a `recorder`, the
+  Returns {:declarations :usages :dynamic-sites} across all files and `:file-results`,
+  the parsed evidence with its source `:file`, including records that carry no file themselves. With a `recorder`, the
   time discovery and each file took is added to it. Up to `jobs` files are read at once,
   one by default."
   ([source enabled-groups] (analyze-project source enabled-groups nil))
-  ([source enabled-groups recorder] (analyze-project source enabled-groups recorder 1))
+  ([source enabled-groups recorder] (analyze-project source enabled-groups recorder 1)) ; mutate: skip 1: worker pool clamps both zero and one to one worker
   ([{:keys [path text]} enabled-groups recorder jobs]
    (let [discover #(fs/source-paths path (enabled-extensions enabled-groups))
          files (if recorder (timings/timed recorder :discovery discover) (discover))]
@@ -783,7 +784,8 @@
      (let [results (analyze-files files enabled-groups recorder jobs)]
        {:declarations (mapcat :declarations results)
         :usages (mapcat :usages results)
-        :dynamic-sites (mapcat :dynamic-sites results)}))))
+        :dynamic-sites (mapcat :dynamic-sites results)
+        :file-results results}))))
 
 (defn descendant-locs
   "Return the locs strictly inside `loc`, confined to it."

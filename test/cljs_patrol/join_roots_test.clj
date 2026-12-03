@@ -6,15 +6,18 @@
    [cljs-patrol.groups.reagent :as reagent]
    [cljs-patrol.groups.spade :as spade]
    [cljs-patrol.memory-fs :as memory-fs]
+   [cljs-patrol.timings :as timings]
    [clojure.test :refer [deftest is]]))
 
-(defn- root-results [rule-group files roots]
-  (with-open [file-system (memory-fs/unix)]
-    (doseq [[file source] files]
-      (memory-fs/write! (memory-fs/path file-system (str "/work/" file)) source))
-    (let [sources (mapv #(memory-fs/typed (memory-fs/path file-system (str "/work/" %))) roots)]
-      (binding [*err* (java.io.StringWriter.)]
-        (mapv #(first (:group-results %)) (core/run-all sources [rule-group]))))))
+(defn- root-results
+  ([rule-group files roots] (root-results rule-group files roots nil))
+  ([rule-group files roots report-files]
+   (with-open [file-system (memory-fs/unix)]
+     (doseq [[file source] files]
+       (memory-fs/write! (memory-fs/path file-system (str "/work/" file)) source))
+     (let [sources (mapv #(memory-fs/typed (memory-fs/path file-system (str "/work/" %))) roots)]
+       (binding [*err* (java.io.StringWriter.)]
+         (mapv #(first (:group-results %)) (core/run-all sources [rule-group] nil 1 report-files)))))))
 
 (deftest event-dispatched-across-roots
   (let [results (root-results re-frame/group
@@ -153,3 +156,80 @@
             split (-> (apply merge-with into (root-results rule-group files roots)) (update-vals frequencies))]
         (is (= parent split)
             "root order retains parent finding sites and counts")))))
+
+(deftest overlapping-roots-keep-per-root-findings
+  (let [files {"src/app/events.cljs"
+               "(ns app) (reg-event-db ::save (fn [db _] db)) (dispatch [::save])
+                (defn log! [x] x) (reg-fx ::log log!)"}]
+    (doseq [roots [["src" "src/app"] ["src/app" "src"] ["src" "src"]]]
+      (let [results (root-results re-frame/group files roots)
+            separate (mapv #(first (root-results re-frame/group files [%])) roots)]
+        (is (= [[] []] (mapv :duplicate-events results))
+            "overlapping files do not create duplicate registrations")
+        (is (= [1 1] (mapv #(count (:reg-fx-public-fn %)) results))
+            "shared file retains public fx finding in each root")
+        (is (= separate results)
+            "overlapping roots retain separate run finding sites and counts")))))
+
+(deftest files-mode-keeps-phantom-in-changed-file
+  (let [source "(ns app.view) (dispatch [:missing]) (subscribe [:missing])"
+        files {"src/view.cljs" source
+               "test/view_test.cljs" source}]
+    (doseq [roots [["src" "test"] ["test" "src"] [""]]
+            report-files [["/work/src/view.cljs"] ["/work/src/view.cljs" "/work/test/view_test.cljs"]]]
+      (let [results (root-results re-frame/group files roots report-files)]
+        (doseq [rule [:phantom-events :phantom-subs]]
+          (is (= [(last report-files)] (mapv :file (mapcat rule results)))
+              "phantom representative belongs to reportable files"))))))
+
+(deftest files-mode-keeps-unused-style-in-changed-file
+  (let [source "(ns app.styles) (defclass button [] {:color :red})"
+        files {"src/styles.cljs" source
+               "test/styles.cljs" source}]
+    (doseq [roots [["src" "test"] ["test" "src"] [""]]]
+      (let [results (root-results spade/group files roots ["/work/src/styles.cljs"])]
+        (is (= ["/work/src/styles.cljs"] (mapv :file (mapcat :unused-styles results)))
+            "unused style representative belongs to changed file")))))
+
+(deftest files-mode-keeps-registration-diagnostics-in-changed-file
+  (let [source "(ns app.events)
+                (reg-sub ::total :=> first)
+                (reg-event-fx ::db-only (fn [_ _] {:db {}}))
+                (reg-event-fx ::empty-fx (fn [_ _] {}))
+                (reg-event-db ::empty-db (fn [_ _] nil))
+                (reg-event-db ::effects (fn [_ _] {:db {} :dispatch [:save]}))
+                (defn log! [x] x) (reg-fx ::log log!)"
+        files {"src/events.cljs" source
+               "test/events.cljs" source}
+        results (root-results re-frame/group files ["src" "test"] ["/work/src/events.cljs"])]
+    (doseq [rule [:unused-subs :reg-sub-=>-1-arity :reg-event-fx-db-only
+                  :reg-event-fx-empty :reg-event-db-empty :reg-event-db-returning-effects :reg-fx-public-fn]]
+      (is (= ["/work/src/events.cljs"] (mapv :file (mapcat rule results)))
+          "registration diagnostic representative belongs to changed file"))
+    (is (= 4 (count (mapcat :unused-events results)))
+        "unused event representatives belong to changed file")
+    (is (every? #(= "/work/src/events.cljs" (:file %)) (mapcat :unused-events results))
+        "unused events retain changed file sites")))
+
+(deftest absolute-and-relative-roots-keep-per-root-findings
+  (with-open [file-system (memory-fs/unix)]
+    (memory-fs/write! (memory-fs/path file-system "/work/src/events.cljs")
+                      "(ns app) (reg-event-db ::save (fn [db _] db)) (dispatch [::save])
+                       (defn log! [x] x) (reg-fx ::log log!)")
+    (doseq [roots [["src" "/work/src"] ["/work/src" "src"]]]
+      (let [sources (mapv #(memory-fs/typed (memory-fs/path file-system %)) roots)
+            together (binding [*err* (java.io.StringWriter.)] (core/run-all sources [re-frame/group]))
+            separate (binding [*err* (java.io.StringWriter.)] (mapv #(core/run % [re-frame/group]) sources))]
+        (is (= separate together)
+            "absolute file identity preserves each root's finding paths")
+        (is (= [1 1] (mapv #(count (get-in % [:group-results 0 :reg-fx-public-fn])) together))
+            "relative and absolute roots retain shared fx finding")
+        (is (= [[] []] (mapv #(get-in % [:group-results 0 :duplicate-events]) together))
+            "relative and absolute paths contribute declarations once")))))
+
+(deftest main-creates-requested-timing-recorder
+  (with-redefs [timings/recorder (fn [] (throw (ex-info "requested timing recorder" {})))
+                core/run-all (fn [& _] (throw (ex-info "analysis without timings" {})))]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^requested timing recorder$"
+                          (core/-main "--timings" "--only" "re-frame" "test-projects/re-frame-spade-app/src"))
+        "timings request creates recorder before analysis")))

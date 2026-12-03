@@ -160,7 +160,9 @@ clojure -M:run --files src/app/subs.cljs,src/app/events.cljs src/cljs/myapp
 source directories to analyze. Do not pass file paths as positional source-dir arguments.
 
 All source directories in a run share cross-reference context. Passing `src test` joins registrations and uses across
-both folders, just as scanning their parent does. Each finding stays with the directory that contains it.
+both folders, just as scanning their parent does. Each finding stays with the directory that contains it. Overlapping
+roots contribute each file once to the evidence. A finding in a shared file appears in each supplied root that contains
+it. With `--files`, rules choose representative sites from the files being reported.
 
 This is useful in CI to surface only issues in files changed by a pull request, while phantom/duplicate detection still
 considers the whole codebase. Combinable with other flags:

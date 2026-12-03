@@ -12,7 +12,9 @@ are read from `subscribe`, `dispatch`, `dispatch-sync`, `:<-` signal inputs, `:f
 Run this group alone with `--only re-frame`.
 
 Registrations and uses are joined across all source directories passed in one run. Unused, phantom and duplicate checks
-use that combined evidence. Each finding is reported once, in the directory containing its source site.
+use that combined evidence. Each finding stays with the directory containing its selected source site. Overlapping roots
+contribute each file once to the evidence, while a finding in a shared file appears in each root that contains it. With
+`--files`, representative sites are chosen from the files being reported.
 
 ## Rules
 

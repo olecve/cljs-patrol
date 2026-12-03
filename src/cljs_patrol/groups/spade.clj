@@ -310,7 +310,7 @@
                      :row row
                      :context context}]})))))
 
-(defn- analyze* [{:keys [declarations declarations-in-run usages usages-in-run]}]
+(defn- analyze* [{:keys [declarations declarations-in-run usages usages-in-run reportable-file?]}]
   (let [style-decls (filter #(contains? #{:defclass :defattrs} (:type %)) declarations)
         run-style-decls (->> (or declarations-in-run declarations)
                              (filter #(contains? #{:defclass :defattrs} (:type %)))
@@ -321,7 +321,9 @@
         keyword-combinator (filter #(= :spade-keyword-combinator-selector (:type %)) declarations)
         style-calls (filter #(= :style-call (:type %)) (or usages-in-run usages))
         style-call-kws (set (map :kw style-calls))
-        unused-styles (remove #(contains? style-call-kws (:kw %)) run-style-decls)
+        unused-styles (->> run-style-decls
+                           (remove #(contains? style-call-kws (:kw %)))
+                           (filter (comp (or reportable-file? (constantly true)) :file)))
         usages-by-kw (group-by :kw style-calls)
         defattrs-as-data (for [decl style-decls
                                :when (= :defattrs (:type decl))
