@@ -21,13 +21,11 @@
 (defn- resolve-head
   "Return the namespace and name a call's head symbol resolves to through the ns form, or nil.
   A head may also name a throwing-query namespace in full, which needs no alias."
-  [head {:keys [aliases refers]}]
-  (if-let [slash (str/index-of head "/")]
-    (let [ns-part (subs head 0 slash)]
-      (when-let [full-ns (or (get aliases ns-part) (get library-namespaces ns-part))]
-        [full-ns (subs head (inc slash))]))
-    (when-let [full-ns (get refers head)]
-      [full-ns head])))
+  [head-loc ns-info]
+  (let [written (symbol (parser/raw head-loc))]
+    (when-let [resolved (or (parser/resolve-import-at head-loc ns-info)
+                            (when (contains? library-namespaces (namespace written)) written))]
+      [(namespace resolved) (name resolved)])))
 
 (def ^:private binding-vector-heads
   "Forms whose vector pairs a name with a value, so only the names, every other element, bind."
@@ -63,7 +61,7 @@
 (defn- library-lookup
   "Return [kind fn-name] for the library lookup `loc` calls, as in [\"get\" \"get-by-role\"], or nil."
   [loc ns-info]
-  (when-let [[full-ns fn-name] (some-> loc z/down parser/raw (resolve-head ns-info))]
+  (when-let [[full-ns fn-name] (some-> loc z/down (resolve-head ns-info))]
     (when (contains? library-namespaces full-ns)
       (when-let [[_ kind] (re-matches #"(get|query|find)(?:-all)?-by-[a-z-]+" fn-name)]
         [kind fn-name]))))
@@ -208,6 +206,9 @@
     (when-let [lookup (presence-checked-lookup loc)]
       (let [head (some-> lookup z/down parser/raw)
             library-fn (throwing-query lookup ns-info)
+            hint-head (if (and library-fn (not= library-fn (parser/sym-name (z/down lookup))))
+                        (str/join "/" (resolve-head (z/down lookup) ns-info))
+                        head)
             helper-fn (when (and (nil? library-fn) (= :list (z/tag lookup)) head)
                         (get (get-by-helpers loc ns-info) head))]
         (when-let [fn-name (or library-fn helper-fn)]
@@ -218,7 +219,7 @@
              :test (parser/enclosing-definition-name loc)
              :file file
              :row (parser/position-row loc)
-             :hint (presence-hint head fn-name (nil? library-fn))}))))))
+             :hint (presence-hint hint-head fn-name (nil? library-fn))}))))))
 
 (defn- test-id-arguments
   "Return the locs of the arguments a `*-by-test-id` lookup at `loc` is given from its test id on, or nil.
@@ -226,7 +227,7 @@
   [loc ns-info]
   (when-let [[_ fn-name] (library-lookup loc ns-info)]
     (when (str/ends-with? fn-name "-by-test-id")
-      (let [[full-ns] (resolve-head (parser/raw (z/down loc)) ns-info)
+      (let [[full-ns] (resolve-head (z/down loc) ns-info)
             arguments (remove #(= :uneval (z/tag %)) (parser/right-siblings (z/down loc)))]
         (seq (drop (if (= "react-testing-library-cljs.within" full-ns) 1 0) arguments))))))
 

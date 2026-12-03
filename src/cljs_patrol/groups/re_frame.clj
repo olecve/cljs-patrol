@@ -186,7 +186,7 @@
 (defn- handle-list
   "Detect re-frame declarations and usages from list nodes.
   Handles: reg-sub, reg-event-*, reg-fx, reg-cofx, subscribe, dispatch, dispatch-sync, and top-level ns and defn."
-  [loc {:keys [ns-name aliases]} file]
+  [loc ns-info file]
   (let [op-token (z/down loc)
         operator (parser/sym-name op-token)
         row (parser/position-row loc)]
@@ -209,7 +209,7 @@
       (let [kw-loc (z/right (z/down loc))
             decl-type (get decl-fn->type operator)]
         (when (parser/kw-node? kw-loc)
-          (when-let [resolved (parser/resolve-kw (parser/raw kw-loc) ns-name aliases)]
+          (when-let [resolved (parser/resolve-kw-at kw-loc ns-info)]
             (let [misused-fn (when (= "reg-sub" operator)
                                (find-=>-1-arity-misuse loc))
                   event-fx-shape (when (= "reg-event-fx" operator)
@@ -264,7 +264,7 @@
       (= "subscribe" operator)
       (let [vec-loc (z/right (z/down loc))]
         (when (= :vector (z/tag vec-loc))
-          (let [{:keys [dynamic? kw]} (parser/extract-kw-from-vector vec-loc ns-name aliases)]
+          (let [{:keys [dynamic? kw]} (parser/extract-kw-at vec-loc ns-info)]
             (if dynamic?
               {:decls []
                :usages []
@@ -281,7 +281,7 @@
       (contains? dispatch-fns operator)
       (let [vec-loc (z/right (z/down loc))]
         (when (= :vector (z/tag vec-loc))
-          (let [{:keys [dynamic? kw]} (parser/extract-kw-from-vector vec-loc ns-name aliases)]
+          (let [{:keys [dynamic? kw]} (parser/extract-kw-at vec-loc ns-info)]
             (if dynamic?
               {:decls []
                :usages []
@@ -298,7 +298,7 @@
 (defn- handle-vector
   "Detect event usages from :fx tuple vectors.
   Handles: [:dispatch [::kw]] / [:dispatch-n [[::kw]...]] / [:dispatch-later {:dispatch [::kw]}]."
-  [loc {:keys [ns-name aliases]} file]
+  [loc ns-info file]
   (let [first-elem (z/down loc)
         row (parser/position-row loc)]
     (when (parser/kw-node? first-elem)
@@ -308,7 +308,7 @@
           (= ":dispatch" first-raw)
           (when-let [vec-loc (z/right first-elem)]
             (when (= :vector (z/tag vec-loc))
-              (let [{:keys [dynamic? kw]} (parser/extract-kw-from-vector vec-loc ns-name aliases)]
+              (let [{:keys [dynamic? kw]} (parser/extract-kw-at vec-loc ns-info)]
                 (if dynamic?
                   {:decls []
                    :usages []
@@ -330,7 +330,7 @@
                              (if (nil? ev-loc)
                                acc
                                (let [result (when (= :vector (z/tag ev-loc))
-                                              (parser/extract-kw-from-vector ev-loc ns-name aliases))]
+                                              (parser/extract-kw-at ev-loc ns-info))]
                                  (if (and result (not (:dynamic? result)) (:kw result))
                                    (recur (z/right ev-loc)
                                           (conj acc {:kw (:kw result)
@@ -351,7 +351,7 @@
                   (if (and (parser/kw-node? kv-loc) (= ":dispatch" (parser/raw kv-loc)))
                     (when-let [v-loc (z/right kv-loc)]
                       (when (= :vector (z/tag v-loc))
-                        (let [{:keys [dynamic? kw]} (parser/extract-kw-from-vector v-loc ns-name aliases)]
+                        (let [{:keys [dynamic? kw]} (parser/extract-kw-at v-loc ns-info)]
                           (if dynamic?
                             {:decls []
                              :usages []
@@ -369,7 +369,7 @@
 (defn- handle-token
   "Detect usages from keyword tokens.
   Handles: :<- signal inputs in reg-sub, :on-success/:on-failure/:on-error http callbacks."
-  [loc {:keys [ns-name aliases]} file]
+  [loc ns-info file]
   (when (parser/kw-node? loc)
     (let [raw-str (parser/raw loc)
           row (parser/position-row loc)]
@@ -378,7 +378,7 @@
         (= ":<-" raw-str)
         (when-let [vec-loc (z/right loc)]
           (when (= :vector (z/tag vec-loc))
-            (let [{:keys [dynamic? kw]} (parser/extract-kw-from-vector vec-loc ns-name aliases)]
+            (let [{:keys [dynamic? kw]} (parser/extract-kw-at vec-loc ns-info)]
               (when (and (not dynamic?) kw)
                 {:decls []
                  :dynamics []
@@ -401,7 +401,7 @@
         (contains? http-callback-keys raw-str)
         (when-let [vec-loc (z/right loc)]
           (when (= :vector (z/tag vec-loc))
-            (let [{:keys [dynamic? kw]} (parser/extract-kw-from-vector vec-loc ns-name aliases)]
+            (let [{:keys [dynamic? kw]} (parser/extract-kw-at vec-loc ns-info)]
               (when (and (not dynamic?) kw)
                 {:decls []
                  :dynamics []

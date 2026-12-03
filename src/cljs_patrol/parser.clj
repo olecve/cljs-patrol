@@ -326,10 +326,25 @@
         {:kw nil
          :dynamic? true}))))
 
+(defn- invalid-ns! []
+  (throw (ex-info "Malformed namespace imports" {::invalid-ns true})))
+
+(defn- symbol-list? [value]
+  (and (sequential? value) (every? symbol? value)))
+
 (defn- parse-require [libspec use?]
   (let [[lib & options] (if (vector? libspec) libspec [libspec])]
-    (when (or (symbol? lib) (string? lib))
+    (if (or (symbol? lib) (string? lib))
       (let [opts (into {} (map vec) (partition 2 options))
+            _ (when-not (and (every? keyword? (keys opts))
+                             (every? #(or (nil? %) (symbol? %)) [(:as opts) (:as-alias opts)])
+                             (every? #(or (nil? %) (= :all %) (symbol-list? %)) [(:refer opts) (:only opts)])
+                             (every? #(or (nil? %) (symbol-list? %)) [(:exclude opts) (:refer-macros opts)])
+                             (or (nil? (:rename opts))
+                                 (and (map? (:rename opts))
+                                      (every? symbol? (keys (:rename opts)))
+                                      (every? symbol? (vals (:rename opts))))))
+                (invalid-ns!))
             referred (if use? (:only opts) (:refer opts))
             all? (or (= :all referred) (and use? (nil? referred)))
             excludes (->> opts :exclude (map str) set)
@@ -343,13 +358,16 @@
          :imports imports
          :macro-imports (into {} (map #(vector (str %) (str %))) (:refer-macros opts))
          :refer-all? all?
-         :excludes (into excludes (keys renames))}))))
+         :excludes (into excludes (keys renames))})
+      (invalid-ns!))))
 
 (defn- expand-libspec [libspec]
   (if (seq? libspec)
     (let [[prefix & children] libspec]
+      (when-not (and (symbol? prefix) (seq children)) (invalid-ns!))
       (mapcat (fn [child]
                 (let [[lib & options] (if (vector? child) child [child])]
+                  (when-not (symbol? lib) (invalid-ns!))
                   (expand-libspec (into [(symbol (str prefix "." lib))] options))))
               children))
     [libspec]))
@@ -360,10 +378,11 @@
   Refers map the local name to its namespace; refer-names retain each original var name.
   Wildcards retain the namespace and excluded names without loading the imported library."
   [ns-sexpr]
+  (when-not (symbol? (second ns-sexpr)) (invalid-ns!))
   (let [requires-in (fn [clause-keys]
                       (for [clause (rest ns-sexpr)
                             :when (and (seq? clause) (contains? clause-keys (first clause)))
-                            libspec (mapcat expand-libspec (rest clause))
+                            libspec (->> clause rest (remove #{:reload :reload-all :verbose}) (mapcat expand-libspec))
                             :let [parsed (parse-require libspec (contains? #{:use :use-macros} (first clause)))]
                             :when parsed]
                         parsed))
@@ -420,7 +439,7 @@
 
 (def ^:private namespace-changing-heads
   "Top-level calls that switch namespace, refer names, or define vars no form names after the ns form has run."
-  #{"ns" "in-ns" "require" "use" "refer" "refer-clojure" "load" "intern"})
+  #{"ns" "in-ns" "require" "use" "refer" "refer-clojure" "import" "load" "intern"})
 
 (defn- list-head-name
   "Return the name of the symbol heading list node, or nil."
@@ -457,10 +476,16 @@
             n/children node))
 
 (defn- shadowed-by-other-forms
-  "Return core names defined by executable forms, or :all after a namespace-changing call."
+  "Return core names defined by executable forms, or :all after a namespace-changing call.
+
+  Namespace changes count at top level and inside conditional bodies, as in the written
+  reader. An ordinary function body's calls do not change the file's namespace at load time."
   [top-level-nodes]
-  (let [lists (->> top-level-nodes (mapcat binding-nodes) (filter #(= :list (n/tag %))))]
-    (if (some #(contains? namespace-changing-heads (list-head-name %)) top-level-nodes)
+  (let [lists (->> top-level-nodes (mapcat binding-nodes) (filter #(= :list (n/tag %))))
+        namespace-sites (mapcat #(if (or (::reader-branch (meta %)) (= :reader-macro (n/tag %)))
+                                   (binding-nodes %) [%])
+                                top-level-nodes)]
+    (if (some #(contains? namespace-changing-heads (list-head-name %)) namespace-sites)
       :all
       (set (mapcat defined-names lists)))))
 
@@ -473,10 +498,29 @@
       :all
       (into by-ns by-others))))
 
+(defn- written-shadowed-core [nodes]
+  (if-let [ns-node (first (filter #(= "ns" (list-head-name %)) nodes))]
+    (shadowed-core ns-node (remove #(identical? ns-node %) nodes))
+    :all))
+
 (defn- ns-info-from-nodes [nodes]
   (when-let [ns-node (first (filter #(= "ns" (list-head-name %)) nodes))]
-    (assoc (parse-ns-form (n/sexpr ns-node))
-           :shadowed-core (shadowed-core ns-node (remove #(identical? ns-node %) nodes)))))
+    (let [sexpr (try (n/sexpr ns-node) (catch Exception _ nil))
+          parsed (when sexpr
+                   (try (parse-ns-form sexpr)
+                        (catch clojure.lang.ExceptionInfo e
+                          (when-not (::invalid-ns (ex-data e)) (throw e)))))]
+      (if parsed
+        (assoc parsed :shadowed-core (shadowed-core ns-node (remove #(identical? ns-node %) nodes)))
+        empty-ns-info))))
+
+(defn- ns-platform-nodes [platform nodes]
+  (mapcat (fn [node]
+            (let [projected (platform-nodes platform node)]
+              (if (= :reader-macro (n/tag node))
+                (map #(vary-meta % assoc ::reader-branch true) projected)
+                projected)))
+          nodes))
 
 (defn find-ns-info
   "Read namespace imports separately for each platform when the written file has conditionals.
@@ -488,11 +532,13 @@
     (if (some #(and (= :reader-macro (n/tag %))
                     (contains? #{"?" "?@"} (some-> % source-children first n/string)))
               (mapcat binding-nodes nodes))
-      (let [cljs (ns-info-from-nodes (mapcat #(platform-nodes ":cljs" %) nodes))
-            clj (ns-info-from-nodes (mapcat #(platform-nodes ":clj" %) nodes))]
+      (let [cljs (ns-info-from-nodes (ns-platform-nodes ":cljs" nodes))
+            clj (ns-info-from-nodes (ns-platform-nodes ":clj" nodes))]
         (when (or cljs clj)
-          (assoc (or cljs clj) :platform-ns-info {:cljs cljs
-                                                  :clj clj})))
+          (assoc (or cljs clj)
+                 :written-shadowed-core (written-shadowed-core nodes)
+                 :platform-ns-info {:cljs cljs
+                                    :clj clj})))
       (ns-info-from-nodes nodes))))
 
 (defn cljs-ns-info
@@ -512,14 +558,66 @@
       true)))
 
 (defn ns-infos-at
-  "Return imports for the platforms whose reader branches contain loc."
+  "Return imports for loc's active platforms, or both tracked contexts for an untracked branch.
+
+  A caller must require agreement before using a shared or untracked head for a rewrite."
   [loc ns-info]
   (if-let [platforms (:platform-ns-info ns-info)]
-    (keep (fn [platform]
-            (when (platform-active? (str ":" (name platform)) loc)
-              (get platforms platform)))
-          [:cljs :clj])
+    (or (seq (keep (fn [platform]
+                     (when (platform-active? (str ":" (name platform)) loc)
+                       (get platforms platform)))
+                   [:cljs :clj]))
+        (map #(update % :shadowed-core
+                      (fn [existing]
+                        (let [written (:written-shadowed-core ns-info)]
+                          (if (or (= :all existing) (= :all written))
+                            :all
+                            (into (set existing) written)))))
+             (keep platforms [:cljs :clj])))
     [ns-info]))
+
+(defn with-ns-infos
+  "Return f's result for loc when every applicable namespace context agrees, or nil."
+  [loc ns-info f]
+  (let [results (map f (ns-infos-at loc ns-info))]
+    (when (and (seq results) (apply = results))
+      (first results))))
+
+(defn macro-imports
+  "Return macro bindings in the shape used by [[resolve-full-symbol]]."
+  [ns-info]
+  {:aliases (:macro-aliases ns-info)
+   :refers (:macro-refers ns-info)
+   :refer-names (:macro-refer-names ns-info)
+   :refer-alls (:macro-refer-alls ns-info)})
+
+(defn resolve-import-at
+  "Return an imported token's original symbol when loc's namespace contexts agree.
+
+  With macro? true, read only macro imports. Otherwise read regular imports; keywords
+  and value references must not resolve through a macro alias sharing the same name."
+  ([loc ns-info] (resolve-import-at loc ns-info false))
+  ([loc ns-info macro?]
+   (with-ns-infos loc ns-info
+     #(resolve-full-symbol (raw loc) (if macro? (macro-imports %) %)))))
+
+(defn resolve-kw-at
+  "Resolve a keyword token through regular aliases when loc's namespace contexts agree."
+  [loc ns-info]
+  (with-ns-infos loc ns-info
+    (fn [{:keys [ns-name aliases]}]
+      (resolve-kw (raw loc) ns-name aliases))))
+
+(defn extract-kw-at
+  "Read a keyword vector with loc's imports; a non-keyword first element is dynamic."
+  [loc ns-info]
+  (when (= :vector (z/tag loc))
+    (when-let [first-elem (z/down loc)]
+      (if (kw-node? first-elem)
+        {:kw (resolve-kw-at first-elem ns-info)
+         :dynamic? false}
+        {:kw nil
+         :dynamic? true}))))
 
 (def ^:private empty-result {:decls []
                              :usages []

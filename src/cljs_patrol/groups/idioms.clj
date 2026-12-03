@@ -227,23 +227,30 @@
   only if the project defines it with `defn`. `:local` is unqualified and unreferred: the
   project's own definition in this namespace decides, and failing one it is read as core.
   `:other` is everything else."
-  [loc {:keys [ns-name aliases refers]}]
-  (let [text (parser/raw loc)
-        sym (parser/sym-name loc)]
-    (cond
-      (parser/kw-node? loc) {:kind :keyword}
-      (nil? sym) {:kind :other}
-      (and (str/includes? text "/") (pos? (str/index-of text "/")))
-      (let [[alias-part name-part] (str/split text #"/" 2)]
-        (if (or (contains? aliases alias-part) (not (interop-or-host? text)))
-          (describe-var (get aliases alias-part alias-part) name-part)
-          {:kind :host}))
-      (interop-or-host? text) {:kind :host
-                               :method? (str/starts-with? text ".")}
-      (contains? refers text) (describe-var (get refers text) text)
-      :else {:kind :local
-             :var (keyword ns-name text)
-             :name text})))
+  [loc ns-info]
+  (or
+   (parser/with-ns-infos
+     loc ns-info
+     (fn [{:keys [ns-name]
+           :as info}]
+       (let [text (parser/raw loc)
+             sym (parser/sym-name loc)
+             imported (when sym
+                        (or (parser/resolve-full-symbol text (parser/macro-imports info))
+                            (parser/resolve-full-symbol text info)))]
+         (cond
+           (parser/kw-node? loc) {:kind :keyword}
+           (nil? sym) {:kind :other}
+           imported (describe-var (namespace imported) (name imported))
+           (interop-or-host? text) {:kind :host
+                                    :method? (str/starts-with? text ".")}
+           (and (str/includes? text "/") (pos? (str/index-of text "/")))
+           (let [[full-ns var-name] (str/split text #"/" 2)]
+             (describe-var full-ns var-name))
+           :else {:kind :local
+                  :var (keyword ns-name text)
+                  :name text}))))
+   {:kind :other}))
 
 (defn- call-arguments
   "Return the argument locs of a list or `#(…)` with a token head, or nil."
@@ -431,8 +438,10 @@
 (defn- core-name-unshadowed?
   "True when no name the ns form takes and no local above loc hides core's unqualified-name."
   [loc ns-info unqualified-name]
-  (not (or (heads/core-name-shadowed? ns-info unqualified-name)
-           (heads/locally-bound? loc unqualified-name))))
+  (true? (parser/with-ns-infos
+           loc ns-info
+           #(not (or (heads/core-name-shadowed? % unqualified-name)
+                     (heads/locally-bound? loc unqualified-name))))))
 
 (defn- core-call-head
   "Return the head of loc when it may call core's core-name, or nil.
