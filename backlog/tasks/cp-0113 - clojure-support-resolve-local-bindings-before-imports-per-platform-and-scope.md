@@ -127,6 +127,10 @@ syntax-quote, and time grew exponentially with the nesting depth.
 
 ### Notes
 
+The last commit of PR 204 (`b72d4f1`, explicit `clojure.core` imports) was not mutation-tested; run one plain mutation
+run over `cljs-patrol.parser`, `cljs-patrol.heads` and `cljs-patrol.groups.idioms` with `-s` before starting here, so
+this task starts from known coverage.
+
 Settle the scope model first and test it on its own, then switch each lookup (heads, idioms, tests,
 react-testing-library-cljs, hiccup, reagent, a11y) to it. Compare every group with main on the test projects and on real
 projects, and time it on a large project.
