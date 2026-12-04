@@ -1479,6 +1479,7 @@
        (not (identical? (z/node loc) (some-> loc parser/top-level-loc parser/declared-name-loc z/node)))
        (not (hiccup/inside-unrendered-form? loc))
        (not (inside-comment-form? loc))
+       (not (heads/binding-declaration? loc))
        (not (heads/locally-bound? loc fn-name))))
 
 (defn- filled-shell-name?

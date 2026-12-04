@@ -394,17 +394,18 @@
   "Record what a top-level `def`-like form defines, or nil.
 
   A `defmethod` adds a method to a var that exists already, and defines nothing."
-  [list-loc {:keys [ns-name]} file]
+  [list-loc ns-info file]
   (let [head (some-> list-loc z/down parser/sym-name)]
     (when (and head
                (str/starts-with? head "def")
                (not= "defmethod" head)
                (= :forms (some-> list-loc z/up z/tag)))
       (when-let [defined (some-> (parser/declared-name-loc list-loc) parser/sym-name)]
-        {:type ::definition
-         :var (keyword ns-name defined)
-         :kind (get def-kinds head :other)
-         :file file}))))
+        (for [info (parser/ns-infos-at list-loc ns-info)]
+          {:type ::definition
+           :var (keyword (:ns-name info) defined)
+           :kind (get def-kinds head :other)
+           :file file})))))
 
 (defn- always-true?
   "True when node is a test no value can fail: a keyword or `true`."
@@ -966,8 +967,8 @@
 (defn- handle [min-calls loc ns-info file]
   (when-not (unevaluated? loc)
     (let [found (concat
-                 (keep identity [(when (= :list (z/tag loc)) (definition loc ns-info file))
-                                 (chain-candidate min-calls loc ns-info file)
+                 (when (= :list (z/tag loc)) (definition loc ns-info file))
+                 (keep identity [(chain-candidate min-calls loc ns-info file)
                                  (else-nil-candidate loc ns-info file)
                                  (negated-test-candidate loc ns-info file)
                                  (into-empty-candidate loc ns-info file)

@@ -28,36 +28,10 @@
       (when-not (and (nil? (namespace written)) (heads/locally-bound? (z/up head-loc) (name written)))
         [(namespace resolved) (name resolved)]))))
 
-(def ^:private binding-vector-heads
-  "Forms whose vector pairs a name with a value, so only the names, every other element, bind."
-  #{"let" "let*" "loop" "when-let" "if-let" "when-some" "if-some" "when-first" "binding" "with-redefs"
-    "with-open" "doseq" "for" "dotimes" "with-local-vars"})
-
-(defn- vector-tokens [loc]
-  (->> loc parser/descendant-locs (cons loc) (filter #(= :token (z/tag %)))))
-
-(defn- bound-name-locs
-  "Return the tokens a form binds through its vector: names, parameters, or a letfn's function names."
-  [form]
-  (let [head (some-> form z/down parser/sym-name)
-        vectors (filter #(= :vector (z/tag %)) (take-while some? (iterate z/right (z/down form))))]
-    (cond
-      (contains? binding-vector-heads head)
-      (some->> (first vectors) z/down (iterate z/right) (take-while some?) (take-nth 2) (mapcat vector-tokens))
-
-      (= "letfn" head)
-      (some->> (first vectors) z/down (iterate z/right) (take-while some?) (keep z/down))
-
-      (or (contains? #{"fn" "fn*"} head) (some-> head (str/starts-with? "def")))
-      (mapcat vector-tokens vectors))))
-
 (defn- rebound?
-  "True when a form enclosing `loc` binds `head`, so the name may not be what the ns form says.
-  A `let` or `fn` local, a `letfn` function, a `with-redefs` or a `binding` all count; a
-  vector that only uses the name, as a value, does not."
+  "True when a binding in scope at loc replaces head, including a qualified redefinition."
   [loc head]
-  (boolean (some (fn [form] (some #(= head (parser/raw %)) (bound-name-locs form)))
-                 (take-while some? (rest (iterate z/up loc))))))
+  (heads/locally-bound? loc head))
 
 (defn- library-lookup
   "Return [kind fn-name] for the library lookup `loc` calls, as in [\"get\" \"get-by-role\"], or nil."
