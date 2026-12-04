@@ -96,11 +96,11 @@
     (is (= {"one" "app.one"} (:aliases info))
         "option values are consumed with their keys")))
 
-(deftest macro-alias-wins-for-call
-  (is (= 'cljs.test/deftest
+(deftest regular-alias-wins-for-call
+  (is (= 'my.test/deftest
          (resolve-call "(ns app (:require [my.test :as t]) (:require-macros [cljs.test :as t]))
 (t/deftest check)" "t/deftest"))
-      "macro alias resolves call before regular alias"))
+      "regular alias resolves call before macro alias"))
 
 (deftest use-macros-only-resolves-macro
   (is (= 'cljs.test/testing

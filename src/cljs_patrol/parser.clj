@@ -169,21 +169,15 @@
         (recur parent))
       true)))
 
-(defn platform-child-locs
-  "Read written children for ns-info's reader platform, expanding splices; default to ClojureScript."
-  [loc ns-info]
-  (let [features #{(str ":" (name (or (:reader-platform ns-info) :cljs)))}]
-    (letfn [(expand [form]
-              (case (reader-conditional-kind form)
-                "?@" (platform-child-locs (reader-conditional-branch form features) ns-info)
-                "?" (when-let [branch (reader-conditional-branch form features)] (expand branch))
-                [form]))]
-      (mapcat expand (written-child-locs loc)))))
-
 (defn cljs-child-locs
   "Read the written children in the ClojureScript reader branch, expanding splices."
   [loc]
-  (platform-child-locs loc nil))
+  (mapcat (fn [form]
+            (case (reader-conditional-kind form)
+              "?@" (cljs-child-locs (reader-conditional-branch form #{":cljs"}))
+              "?" (when-let [branch (reader-conditional-branch form #{":cljs"})] [branch])
+              [form]))
+          (written-child-locs loc)))
 
 (defn- source-children [node]
   (remove #(or (n/whitespace-or-comment? %) (= :uneval (n/tag %))) (n/children node)))
@@ -242,11 +236,6 @@
           (.put cache platform projected)
           projected))
     [node]))
-
-(defn platform-node
-  "Project node to one reader platform, preserving source positions."
-  [node platform]
-  (first (platform-nodes (str ":" (name platform)) (conditional-nodes node) node)))
 
 (defn cljs-view
   "Project a file zipper to its ClojureScript forms without reparsing or changing node positions.
@@ -611,8 +600,8 @@
          (when (or cljs clj)
            (assoc (or cljs clj)
                   :written-shadowed-core (written-shadowed-core nodes)
-                  :platform-ns-info {:cljs (when cljs (assoc cljs :reader-platform :cljs))
-                                     :clj (when clj (assoc clj :reader-platform :clj))})))
+                  :platform-ns-info {:cljs cljs
+                                     :clj clj})))
        (ns-info-from-nodes nodes ns-cache)))))
 
 (defn cljs-ns-info

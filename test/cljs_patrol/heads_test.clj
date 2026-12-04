@@ -61,11 +61,11 @@
   (is (= 'cljs.core/let (resolve-in {} "(let [let 1] let)" []))
       "reads head its own form binds as core"))
 
-(deftest macro-aliases-resolve-before-require-aliases
-  (is (= 'app.macros/save (resolve-in {:aliases {"e" "app.events"}
+(deftest macro-aliases-resolve-after-require-aliases
+  (is (= 'app.events/save (resolve-in {:aliases {"e" "app.events"}
                                        :macro-aliases {"e" "app.macros"}}
                                       "(e/save x)" []))
-      "prefers macro alias for call through shared alias")
+      "prefers require alias over macro alias of same name")
   (is (= 'reagent.core/with-let (resolve-in {:macro-refers {"with-let" "reagent.core"}
                                              :shadowed-core #{"with-let"}}
                                             "(with-let [a 1] a)" []))

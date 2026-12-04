@@ -242,13 +242,11 @@
        (let [text (parser/raw loc)
              sym (parser/sym-name loc)
              imported (when sym
-                        (or (parser/resolve-full-symbol text (parser/macro-imports info))
-                            (parser/resolve-full-symbol text info)))
-             bound? (and imported (= text sym) (heads/locally-bound? (z/up loc) sym info))]
+                        (or (parser/resolve-full-symbol text info)
+                            (parser/resolve-full-symbol text (parser/macro-imports info))))]
          (cond
            (parser/kw-node? loc) {:kind :keyword}
            (nil? sym) {:kind :other}
-           bound? {:kind :other}
            imported (describe-var (namespace imported) (name imported))
            (interop-or-host? text) {:kind :host
                                     :method? (str/starts-with? text ".")}
@@ -285,7 +283,7 @@
       (if (= 1 (count arguments))
         [:either (first arguments) head]
         (let [[direction] (when (and (contains? #{:core :local} kind)
-                                     (not (and (= :local kind) (heads/locally-bound? loc name ns-info))))
+                                     (not (and (= :local kind) (heads/locally-bound? loc name))))
                             (get data-slots [(or library :core) name]))]
           (cond
             direction [direction (if (= :last direction) (last arguments) (first arguments)) head]
@@ -448,7 +446,7 @@
   (true? (parser/with-ns-infos
            loc ns-info
            #(not (or (heads/core-name-shadowed? % unqualified-name)
-                     (heads/locally-bound? loc unqualified-name %))))))
+                     (heads/locally-bound? loc unqualified-name))))))
 
 (defn- core-call-head
   "Return the head of loc when it may call core's core-name, or nil.

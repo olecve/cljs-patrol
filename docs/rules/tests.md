@@ -42,10 +42,10 @@ requires [`--experimental-clj`](../rules.md#experimental-reading-clj-files).
 <summary>Details</summary>
 
 The three rules `deftest-leading-article`, `assertion-message-inline` and `conditional-assertion` check `deftest`
-(including `deftest-`), `is` and `testing` forms. A bare name is left alone when a local binding shadows it or the file
-defines it at the top level with a `def` form or `declare`. A definition inside a discarded or quoted form or a
-`comment` block does not hide a test head. Refers do not hide otherwise unknown bare test heads. A mapped wrapper is
-checked as its `:lint-as` target.
+(including `deftest-`), `is` and `testing` forms. A bare name is left alone only when the file defines it at the top
+level with a `def` form or `declare`. A definition inside a discarded or quoted form or a `comment` block does not hide
+a test head. Local bindings and refers do not hide bare test heads. A mapped wrapper is checked as its `:lint-as`
+target.
 
 Qualified heads are checked when their alias or macro alias names `clojure.test` or `cljs.test`, or when the alias is
 unknown. A known alias from another namespace is left alone unless `:lint-as` maps it to a test var. A dotted prefix
@@ -102,10 +102,9 @@ checks.
 <details>
 <summary>Details</summary>
 
-An `is` form is checked unless a local binding shadows it, the file defines the bare name, or a qualified head names
-another namespace, as described under [`deftest` leading article](#deftest-leading-article). Assertions in helpers and
-fixtures count too; an enclosing `deftest` is not required. A wrapper is checked when `:lint-as` maps it to a test
-assertion.
+An `is` form is checked unless the file defines the bare name or a qualified head names another namespace, as described
+under [`deftest` leading article](#deftest-leading-article). Assertions in helpers and fixtures count too; an enclosing
+`deftest` is not required. A wrapper is checked when `:lint-as` maps it to a test assertion.
 
 An `(is …)` whose message shares a line with the expression it describes. The two say different things — one is what
 ran, the other why the answer matters — and a reader scanning a test body for either has to read past the other to find
@@ -418,8 +417,7 @@ Like clj-kondo's `:lint-as`, the target determines how the wrapper is checked. K
 must be `clojure.test` or `cljs.test` vars named `deftest`, `deftest-`, `is` or `testing`. A non-map or an invalid entry
 stops the run with a config error.
 
-Aliases, explicit refers and macro imports identify mapped wrappers. Local bindings and top-level definitions shadow
-unqualified wrapper heads. Fully qualified wrappers and known aliases from other namespaces are left alone without a
-mapping. Bare test heads are checked even when referred from another namespace. Imports the namespace reader cannot
-identify use the same unknown-name fallback as test heads; they do not resolve differently named wrappers to their
-targets.
+Aliases, explicit refers and macro imports identify mapped wrappers. Top-level definitions shadow unqualified wrapper
+heads. Fully qualified wrappers and known aliases from other namespaces are left alone without a mapping. Bare test
+heads are checked even when referred from another namespace. Imports the namespace reader cannot identify use the same
+unknown-name fallback as test heads; they do not resolve differently named wrappers to their targets.

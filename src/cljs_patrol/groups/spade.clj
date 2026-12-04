@@ -237,12 +237,11 @@
   A refer counts only for a name that the file does not declare as a style itself."
   [loc op-raw {:keys [ns-name]
                :as ns-info}]
-  (when-not (and (not (str/includes? op-raw "/")) (heads/locally-bound? loc op-raw))
-    (if (contains? (declared-style-names loc) op-raw)
-      (keyword ns-name op-raw)
-      (when-let [resolved (or (parser/resolve-import-at (z/down loc) ns-info)
-                              (when-not (str/includes? op-raw "/") (symbol ns-name op-raw)))]
-        (keyword (namespace resolved) (name resolved))))))
+  (if (contains? (declared-style-names loc) op-raw)
+    (keyword ns-name op-raw)
+    (when-let [resolved (or (parser/resolve-import-at (z/down loc) ns-info)
+                            (when-not (str/includes? op-raw "/") (symbol ns-name op-raw)))]
+      (keyword (namespace resolved) (name resolved)))))
 
 (defn- tagged-map?
   "True when the map at `loc` is a tagged literal, such as a `#js` object.

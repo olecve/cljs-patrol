@@ -156,15 +156,14 @@ potentially shadowed. Analysis continues for the rest of the file. Executable na
 The shared reader reads `:require`, `:require-macros`, `:use` and `:use-macros`, including prefix lists. It reads
 options in pairs and ignores trailing flags such as `:reload`. It keeps `:as` and `:as-alias`, selected imports
 (`:refer`, `:only` and `:refer-macros`), exclusions and renames. A renamed import resolves to the original var; its old
-name is no longer imported. An unqualified name bound locally resolves to that binding before any regular or macro
-import, including a renamed import. Wildcard imports (`:refer :all` and `:use` without `:only`) keep their namespace and
+name is no longer imported. Wildcard imports (`:refer :all` and `:use` without `:only`) keep their namespace and
 exclusions. Rules can match them against the library vars they check, without loading the library or evaluating its
 code.
 
-Regular and macro imports stay separate. A call through an alias shared by both resolves through the macro alias;
-auto-resolved keywords use the regular alias. Definitions inside discarded forms, quotes and `comment` forms do not
-shadow imports or core names. The tests group still checks unknown test-like heads as described in
-[Tests](rules/tests.md).
+Regular and macro imports stay separate. Head lookup checks regular imports before macro imports. The tests group also
+reads macro aliases when assigning test roles. Auto-resolved keywords use the regular alias. Definitions inside
+discarded forms, quotes and `comment` forms do not shadow imports or core names. The tests group still checks unknown
+test-like heads as described in [Tests](rules/tests.md).
 
 ## Experimental: reading `.clj` files
 

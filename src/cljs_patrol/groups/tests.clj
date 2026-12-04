@@ -117,8 +117,7 @@
                                                     (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
                                            head-name))))]
                       (when-not (and (nil? prefix)
-                                     (or (contains? (defined-test-names loc) head-name)
-                                         (some? (hiccup/lexically-bound-value loc head-name info))))
+                                     (contains? (defined-test-names loc) head-name))
                         resolved-role))))))]
         (.put cache node resolved-role)
         resolved-role))))
@@ -409,9 +408,7 @@
 
   That is a `:refer-macros` or `:require-macros` refer, or an alias of a macro namespace."
   [head-loc ns-info]
-  (and (some? (parser/resolve-import-at head-loc ns-info true))
-       (not (and (= (parser/raw head-loc) (parser/sym-name head-loc))
-                 (heads/locally-bound? (z/up head-loc) (parser/raw head-loc) ns-info)))))
+  (some? (parser/resolve-import-at head-loc ns-info true)))
 
 (defn- passing-name? [head-name]
   (or (contains? passing-heads head-name)
