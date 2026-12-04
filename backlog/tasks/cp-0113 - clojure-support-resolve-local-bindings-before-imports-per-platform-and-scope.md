@@ -127,9 +127,26 @@ syntax-quote, and time grew exponentially with the nesting depth.
 
 ### Notes
 
-The last commit of PR 204 (`b72d4f1`, explicit `clojure.core` imports) was not mutation-tested; run one plain mutation
-run over `cljs-patrol.parser`, `cljs-patrol.heads` and `cljs-patrol.groups.idioms` with `-s` before starting here, so
-this task starts from known coverage.
+The last commit of PR 204 (`b72d4f1`, explicit `clojure.core` imports) was mutation-tested with mutacio-clj v0.1.5 over
+`cljs-patrol.parser`, `cljs-patrol.heads` and `cljs-patrol.groups.idioms` (`-s b72d4f1^`): 50 mutants, 44 killed, 6
+survived, all in `idioms`. Four are equivalent: `first` to `last` and `every?` to `some` after an `(apply = ...)` guard
+(`describe-head` and `settle-head`; in `settle-head` the `if-let` over `(seq (keep ...))` also rules out the empty case
+where `every?` and `some` differ). Two are a real gap, which this task covers: in `describe-head`, the shared head of
+mixed descriptions can be the `:core` one instead of the `:local` one (`filter` to `remove`, `=` to `not=`), and no test
+fails. Callers check a local binding only when the head's kind is `:local`, so add this acceptance case:
+
+```clojure
+(ns app.core
+  (:require
+   #?(:clj [clojure.core :refer [map]])))
+
+(defn labels [xs]
+  (let [map (fn [f coll] (mapv f coll))]
+    (vec (map str xs))))
+```
+
+The `let` shadows `map` on both platforms, so `vec-of-map-filter` must not report `(vec (map str xs))`. Main reports
+nothing today; with the `filter` to `remove` mutant applied it reports the form, so this case kills both survivors.
 
 Settle the scope model first and test it on its own, then switch each lookup (heads, idioms, tests,
 react-testing-library-cljs, hiccup, reagent, a11y) to it. Compare every group with main on the test projects and on real
