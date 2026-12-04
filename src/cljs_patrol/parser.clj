@@ -526,7 +526,7 @@
 
   Namespace changes count at top level and inside conditional bodies, as in the written
   reader. An ordinary function body's calls do not change the file's namespace at load time."
-  [top-level-nodes]
+  [top-level-nodes core-comment?]
   (let [namespace-sites (mapcat #(if (or (::reader-branch (meta %)) (= :reader-macro (n/tag %)))
                                    (binding-nodes %) [%])
                                 top-level-nodes)]
@@ -543,15 +543,25 @@
                         names)
                 descend? (and (n/inner? node)
                               (not (contains? #{:uneval :quote :syntax-quote} tag))
-                              (not (contains? #{"quote" "comment"} head)))]
-            (recur (if descend? (into (pop pending) (n/children node)) (pop pending)) names))
+                              (not= "quote" head)
+                              (not (and core-comment? (= "comment" head))))
+                children (cond
+                           descend? (n/children node)
+                           (= :syntax-quote tag) (->> (tree-seq n/inner? n/children node)
+                                                      (filter #(contains? #{:unquote :unquote-splicing} (n/tag %)))))]
+            (recur (into (pop pending) children) names))
           names)))))
 
 (defn- shadowed-core
   "Return the core names a file may shadow, or :all when it may shadow any."
   [ns-node other-nodes]
   (let [by-ns (shadowed-by-ns-form ns-node)
-        by-others (shadowed-by-other-forms other-nodes)]
+        core-comment? (and (not= :all by-ns)
+                           (not (contains? by-ns "comment"))
+                           (not-any? #(and (some-> (list-head-name %) (str/starts-with? "def"))
+                                           (contains? (set (defined-names %)) "comment"))
+                                     other-nodes))
+        by-others (shadowed-by-other-forms other-nodes core-comment?)]
     (if (or (= :all by-ns) (= :all by-others))
       :all
       (into by-ns by-others))))

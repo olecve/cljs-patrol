@@ -370,3 +370,21 @@ x))"}))]
 
 (deftest mixed-rename-targets-keep-valid-neighbor
   (isolated-import "[foo :as f :rename {x y bad :wrong}]"))
+
+(deftest unquoted-definition-shadows-core
+  (is (empty? (idiom-findings "(ns app) `[~(def cond (fn [& xs] (count xs)))]
+(cond true 1 :else nil)" :cond-else-nil "clj"))
+      "definition inside evaluated unquote shadows core"))
+
+(deftest project-comment-function-runs-its-definitions
+  (is (empty? (idiom-findings "(ns app (:refer-clojure :exclude [comment]))
+(defn comment [x] x)
+(comment (def cond (fn [& xs] (count xs))))
+(cond true 1 :else nil)" :cond-else-nil "clj"))
+      "project comment function evaluates the definition it wraps"))
+
+(deftest core-comment-hides-its-definitions
+  (is (= 1 (count (idiom-findings "(ns app)
+(comment (def cond (fn [& xs] (count xs))))
+(cond true 1 :else nil)" :cond-else-nil "clj")))
+      "core comment body never defines cond"))
