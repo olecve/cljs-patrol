@@ -189,21 +189,26 @@
 
 (defn- parameter-vectors
   "Return the vectors binding parameters in a fn-like form, one per arity, read by [[heads/arities]]."
-  [list-loc]
-  (let [head (z/down list-loc)
-        start (skip-right (some-> head z/right)
-                          (get parameter-list-offsets (some-> head parser/sym-name) 0))]
-    (keep :params (heads/arities start))))
+  [list-loc ns-info]
+  (let [^IdentityHashMap cache @(parser/file-state [::parameter-vectors (:reader-platform ns-info)] (IdentityHashMap.))
+        node (z/node list-loc)]
+    (or (.get cache node)
+        (let [head (z/down list-loc)
+              start (skip-right (some-> head z/right)
+                                (get parameter-list-offsets (some-> head parser/sym-name) 0))
+              params (vec (keep :params (heads/arities start #(parser/platform-child-locs % ns-info))))]
+          (.put cache node params)
+          params))))
 
-(defn- cljs-binding-splice [loc]
-  (when (= "?@" (parser/reader-conditional-kind loc))
-    (parser/reader-conditional-branch loc #{":cljs"})))
+(defn- platform-binding-branch [loc ns-info]
+  (when (parser/reader-conditional-kind loc)
+    (parser/reader-conditional-branch loc #{(str ":" (name (or (:reader-platform ns-info) :cljs)))})))
 
-(defn- cljs-binding-names [loc]
-  (heads/binding-names (z/node loc) #(map z/node (parser/cljs-child-locs (z/of-node* %)))))
+(defn- platform-binding-names [loc ns-info]
+  (heads/binding-names (z/node loc) #(map z/node (parser/platform-child-locs (z/of-node* %) ns-info))))
 
-(defn- binding-pairs [bindings]
-  (partition-all 2 (parser/cljs-child-locs bindings)))
+(defn- binding-pairs [bindings ns-info]
+  (partition-all 2 (parser/platform-child-locs bindings ns-info)))
 
 (defn- before-binding? [cut [form init]]
   (not (or (same-site? form cut) (same-site? init cut))))
@@ -214,14 +219,14 @@
   `::shadowed` when a destructuring form binds it instead, nil when it is not bound
   here. Pairs from `cut` — the binding the usage itself sits in — on are not in scope
   yet, and the last binding left of it wins."
-  [bindings-loc symbol-name cut]
+  [bindings-loc symbol-name cut ns-info]
   (->> bindings-loc
-       binding-pairs
+       (#(binding-pairs % ns-info))
        (take-while (partial before-binding? cut))
        (reduce (fn [found [form init]]
                  (cond
                    (= symbol-name (unqualified-symbol-name form)) init
-                   (contains? (cljs-binding-names form) symbol-name) ::shadowed
+                   (contains? (platform-binding-names form ns-info) symbol-name) ::shadowed
                    :else found))
                nil)))
 
@@ -232,22 +237,24 @@
         child
         (recur (z/up child))))))
 
-(defn- binding-cut [bindings usage]
+(defn- binding-cut [bindings usage ns-info]
   (when-let [child (enclosing-child usage bindings)]
-    (if-let [branch (cljs-binding-splice child)]
-      (recur branch usage)
+    (if-let [branch (platform-binding-branch child ns-info)]
+      (if (= "?@" (parser/reader-conditional-kind child))
+        (recur branch usage ns-info)
+        branch)
       child)))
 
-(defn- comprehension-init [bindings symbol-name cut usage]
-  (let [[clauses [[modifier init]]] (split-with (partial before-binding? cut) (binding-pairs bindings))]
+(defn- comprehension-init [bindings symbol-name cut usage ns-info]
+  (let [[clauses [[modifier init]]] (split-with (partial before-binding? cut) (binding-pairs bindings ns-info))]
     (or (when (and (same-node? init cut) (= ":let" (parser/raw modifier)))
           (let [bindings (heads/unwrap-meta init)]
-            (bound-init bindings symbol-name (binding-cut bindings usage))))
+            (bound-init bindings symbol-name (binding-cut bindings usage ns-info) ns-info)))
         (reduce (fn [found [form value]]
                   (case (parser/raw form)
-                    ":let" (or (bound-init (heads/unwrap-meta value) symbol-name nil) found)
+                    ":let" (or (bound-init (heads/unwrap-meta value) symbol-name nil ns-info) found)
                     (":when" ":while") found
-                    (if (contains? (cljs-binding-names form) symbol-name)
+                    (if (contains? (platform-binding-names form ns-info) symbol-name)
                       ::shadowed
                       found)))
                 nil
@@ -268,21 +275,13 @@
            (str/includes? head-name "fn"))))
 
 (defn- parameter-list?
-  "True when a vector reads as a parameter list rather than as data.
-
-  Parameters are binding forms — a symbol, a destructuring map or vector, `&` — and
-  never a keyword, a string or a number, so the Hiccup value of `(def thumbnail
-  [:img props])` is not one. Metadata rides along on a parameter (`^js props`) and a
-  discarded one is not there at all, so neither disqualifies the list."
-  [vector-loc]
-  (loop [element (z/down vector-loc)]
-    (let [value (some-> element heads/unwrap-meta)]
-      (cond
-        (nil? element) true
-        (= :uneval (z/tag element)) (recur (z/right element))
-        (contains? #{:map :vector} (z/tag value)) (recur (z/right element))
-        (some? (unqualified-symbol-name value)) (recur (z/right element))
-        :else false))))
+  "True when a vector holds binding forms rather than data."
+  [vector-loc ns-info]
+  (every? (fn [element]
+            (let [value (heads/unwrap-meta element)]
+              (or (contains? #{:map :vector} (z/tag value))
+                  (some? (unqualified-symbol-name value)))))
+          (parser/platform-child-locs vector-loc ns-info)))
 
 (defn- unknown-form-parameters
   "Return the parameter lists a fn-like form binds for the body holding `child`.
@@ -291,10 +290,10 @@
   lets a var of the same name answer for what is really a parameter. Its vectors count
   except the one the usage itself sits in, which is the form's body, and except those
   holding something no parameter list holds, which are data it was handed."
-  [list-loc child]
-  (->> (parameter-vectors list-loc)
+  [list-loc child ns-info]
+  (->> (parameter-vectors list-loc ns-info)
        (remove #(same-node? % child))
-       (filter parameter-list?)))
+       (filter #(parameter-list? % ns-info))))
 
 (defn- letfn-spec-holder? [holder]
   (when (= :vector (some-> holder z/tag))
@@ -320,8 +319,8 @@
   unbound, so a binding there is not the one the usage sees."
   [head-name child binding-site then-branch]
   (or (not (contains? then-branch-binding-heads head-name))
-      (same-node? child binding-site)
-      (same-node? child then-branch)))
+      (same-site? child binding-site)
+      (same-site? child then-branch)))
 
 (defn- threaded-as-step? [loc]
   (let [site (heads/site loc)
@@ -330,76 +329,76 @@
     (and (contains? #{"->" "some->"} (some-> head parser/sym-name))
          (some #(same-node? site %) steps))))
 
-(defn- ordered-binding-names [loc]
+(defn- ordered-binding-names [loc ns-info]
   (let [loc (heads/unwrap-meta loc)
-        children (parser/cljs-child-locs loc)]
+        children (parser/platform-child-locs loc ns-info)]
     (case (z/tag loc)
       :map (mapcat (fn [[key value]]
                      (let [kw (when (parser/kw-node? key) (z/sexpr key))]
                        (cond
                          (= :or kw) nil
-                         (= :as kw) (ordered-binding-names value)
+                         (= :as kw) (ordered-binding-names value ns-info)
                          (and kw (contains? #{"keys" "syms" "strs"} (name kw)))
-                         (map #(name (z/sexpr %)) (parser/cljs-child-locs value))
-                         :else (ordered-binding-names key))))
+                         (map #(name (z/sexpr %)) (parser/platform-child-locs value ns-info))
+                         :else (ordered-binding-names key ns-info))))
                    (partition 2 children))
-      :vector (mapcat ordered-binding-names children)
+      :vector (mapcat #(ordered-binding-names % ns-info) children)
       (when-let [name (unqualified-symbol-name loc)] [name]))))
 
-(defn- default-binds? [form usage symbol-name]
+(defn- default-binds? [form usage symbol-name ns-info]
   (when (= :map (some-> form heads/unwrap-meta z/tag))
     (let [form (heads/unwrap-meta form)
           defaults (some (fn [[key value]] (when (= ":or" (parser/raw key)) value))
-                         (binding-pairs form))
+                         (binding-pairs form ns-info))
           default-name (some (fn [[key value]]
                                (when (or (same-node? usage value) (enclosing-child usage value))
                                  (unqualified-symbol-name key)))
-                             (when defaults (binding-pairs defaults)))]
+                             (when defaults (binding-pairs defaults ns-info)))]
       (and default-name
-           (some #{symbol-name} (take-while #(not= default-name %) (ordered-binding-names form)))))))
+           (some #{symbol-name} (take-while #(not= default-name %) (ordered-binding-names form ns-info)))))))
 
-(defn- parameters-bind? [params usage symbol-name]
-  (let [cut (binding-cut params usage)]
-    (or (default-binds? cut usage symbol-name)
-        (->> (parser/cljs-child-locs params)
+(defn- parameters-bind? [params usage symbol-name ns-info]
+  (let [cut (binding-cut params usage ns-info)]
+    (or (default-binds? cut usage symbol-name ns-info)
+        (->> (parser/platform-child-locs params ns-info)
              (take-while #(not (same-site? % cut)))
-             (some #(contains? (cljs-binding-names %) symbol-name))))))
+             (some #(contains? (platform-binding-names % ns-info) symbol-name))))))
 
 (defn- binder-lookup
   "Look up symbol-name in the bindings one enclosing form makes.
   `child` is the form's own child the usage descends from. A usage inside the binding
   vector sees only bindings to its left."
   [list-loc child usage symbol-name ns-info]
-  (let [[head & args] (parser/written-child-locs list-loc)
+  (let [[head & args] (parser/platform-child-locs list-loc ns-info)
         head-name (some-> head parser/sym-name)
         [binding-site then-branch] args
         bindings (heads/unwrap-meta binding-site)
         binding-vector? (= :vector (some-> bindings z/tag))
-        cut (when (and binding-vector? (same-node? child binding-site))
-              (binding-cut bindings usage))]
+        cut (when (and binding-vector? (same-site? child binding-site))
+              (binding-cut bindings usage ns-info))]
     (cond
       (and binding-vector?
            (or (contains? map-binding-heads head-name)
                (and ns-info (heads/resolve-head list-loc ns-info #{'reagent.core/with-let}))))
       (when (in-scope-branch? head-name child binding-site then-branch)
-        (if (default-binds? cut usage symbol-name)
+        (if (default-binds? cut usage symbol-name ns-info)
           ::shadowed
-          (bound-init bindings symbol-name cut)))
+          (bound-init bindings symbol-name cut ns-info)))
 
       (and binding-vector? (contains? #{"for" "doseq"} head-name))
-      (comprehension-init bindings symbol-name cut usage)
+      (comprehension-init bindings symbol-name cut usage ns-info)
 
       (and binding-vector? (contains? opaque-pair-binding-heads head-name))
-      (when (bound-init bindings symbol-name cut) ::shadowed)
+      (when (bound-init bindings symbol-name cut ns-info) ::shadowed)
 
       (and binding-vector? (= "with-redefs" head-name))
-      (when (and (not (same-node? child binding-site)) (bound-init bindings symbol-name nil))
+      (when (and (not (same-site? child binding-site)) (bound-init bindings symbol-name nil ns-info))
         ::shadowed)
 
       (and binding-vector? (= "letfn" head-name))
       (when (some #(= symbol-name (some->> % heads/unwrap-meta parser/written-child-locs
                                            first heads/unwrap-meta unqualified-symbol-name))
-                  (parser/cljs-child-locs bindings))
+                  (parser/platform-child-locs bindings ns-info))
         ::shadowed)
 
       (contains? symbol-binding-heads head-name)
@@ -408,7 +407,7 @@
                      (get symbol-binding-heads head-name))
             [bound & body] (drop offset args)]
         (when (and (= symbol-name (unqualified-symbol-name bound))
-                   (some #(same-node? child %) body))
+                   (some #(same-site? child %) body))
           ::shadowed))
 
       (or (contains? parameter-binding-heads head-name) (method-form? list-loc))
@@ -416,13 +415,13 @@
                      (= symbol-name (unqualified-symbol-name bindings)))
                 (some (fn [params]
                         (let [owner (z/up (heads/site params))]
-                          (and (or (same-node? owner list-loc) (same-node? owner child))
-                               (parameters-bind? params usage symbol-name))))
-                      (parameter-vectors list-loc)))
+                          (and (or (same-node? owner list-loc) (same-site? owner child))
+                               (parameters-bind? params usage symbol-name ns-info))))
+                      (parameter-vectors list-loc ns-info)))
         ::shadowed)
 
       (fn-like-head? head-name)
-      (when (some #(parameters-bind? % usage symbol-name) (unknown-form-parameters list-loc child))
+      (when (some #(parameters-bind? % usage symbol-name ns-info) (unknown-form-parameters list-loc child ns-info))
         ::shadowed))))
 
 (defn lexically-bound-value
@@ -433,7 +432,8 @@
   leaves a var of the same name free to answer. Innermost first. A fn is followed
   through, since a closure really does see the binding around it; what stops the
   search is a form that binds the name itself. Given ns-info, also read the initializers
-  of Reagent's resolved `with-let`, whose bindings persist across renders."
+  of Reagent's resolved `with-let`, whose bindings persist across renders. Reader
+  conditionals in bindings use ns-info's platform, defaulting to ClojureScript."
   ([loc symbol-name]
    (lexically-bound-value loc symbol-name nil))
   ([loc symbol-name ns-info]
@@ -635,8 +635,10 @@
   them. `(assoc base :k v)` makes `:k` final, `(merge {:k v} base)` does not."
   [list-loc]
   (when (= :list (z/tag list-loc))
-    (when-let [head (heads/resolve-head list-loc (file-ns-info list-loc) attr-construction-heads
-                                        #(some? (lexically-bound-value list-loc %)))]
+    (when-let [head (parser/with-ns-infos list-loc (file-ns-info list-loc)
+                      (fn [info]
+                        (heads/resolve-head list-loc info attr-construction-heads
+                                            #(some? (lexically-bound-value list-loc % info)))))]
       (let [args (rest (parser/written-child-locs list-loc))]
         (case (name head)
           "merge"
@@ -1004,7 +1006,7 @@
                                        (delay (-> loc file-root first-top-level-form parser/cljs-ns-info)))]
     (when (heads/resolve-head loc (or active-ns ns-info) re-frame-calls)
       (let [bare-name (some-> loc z/down unqualified-symbol-name)]
-        (not (and bare-name (lexically-bound-value loc bare-name)))))))
+        (not (and bare-name (lexically-bound-value loc bare-name (or active-ns ns-info))))))))
 
 (defn- cljs-parent
   "Find the parent a form sits in after the reader expands splices."
@@ -1110,15 +1112,17 @@
 
 (defn- resolved-binding-head [form ns-info candidates]
   (when (= :list (z/tag form))
-    (when-let [head (heads/resolve-head form ns-info candidates)]
-      (let [bare-name (some-> form z/down unqualified-symbol-name)]
-        (when-not (and bare-name (bounded-bound-value form bare-name ns-info))
-          head)))))
+    (parser/with-ns-infos form ns-info
+      (fn [info]
+        (when-let [head (heads/resolve-head form info candidates)]
+          (let [bare-name (some-> form z/down unqualified-symbol-name)]
+            (when-not (and bare-name (bounded-bound-value form bare-name info))
+              head)))))))
 
 (defn- re-frame-binding-uses [scope ns-info]
   (let [[head binding-site then-branch] (parser/cljs-child-locs scope)
         bindings (heads/unwrap-meta binding-site)
-        pairs (binding-pairs bindings)
+        pairs (binding-pairs bindings ns-info)
         before (IdentityHashMap.)
         uses (IdentityHashMap.)
         [body-values names]
@@ -1130,7 +1134,7 @@
                     (do
                       (when init (.put uses (z/node (heads/site init)) []))
                       [(assoc values symbol-name init) (conj names symbol-name)])
-                    [(into values (map #(vector % ::shadowed)) (cljs-binding-names bound)) names]))
+                    [(into values (map #(vector % ::shadowed)) (platform-binding-names bound ns-info)) names]))
                 [{} #{}] pairs)]
     (letfn [(children [form]
               (let [forms (parser/cljs-child-locs form)
@@ -1141,13 +1145,13 @@
                        (resolved-binding-head form ns-info pair-declaration-heads))
                   (concat (mapcat (fn [[bound init]]
                                     (if (unqualified-symbol-name bound) (when init [init]) [bound init]))
-                                  (binding-pairs binding-vector))
+                                  (binding-pairs binding-vector ns-info))
                           body)
 
                   (resolved-binding-head form ns-info parameter-declaration-heads)
                   ;; Destructuring defaults can still use an outer local.
                   (let [params (filter #(every? unqualified-symbol-name (parser/cljs-child-locs %))
-                                       (parameter-vectors form))]
+                                       (parameter-vectors form ns-info))]
                     (remove #(some (partial same-site? %) params) forms))
 
                   :else forms)))
@@ -1157,9 +1161,9 @@
                 (when parent
                   (let [found (if (same-node? parent scope)
                                 (when (in-scope-branch? (parser/sym-name head) child binding-site then-branch)
-                                  (if (same-node? child binding-site)
-                                    (let [cut (binding-cut bindings usage)]
-                                      (if (default-binds? cut usage symbol-name)
+                                  (if (same-site? child binding-site)
+                                    (let [cut (binding-cut bindings usage ns-info)]
+                                      (if (default-binds? cut usage symbol-name ns-info)
                                         ::shadowed
                                         (get (.get before (z/node (heads/site cut))) symbol-name)))
                                     (get body-values symbol-name)))

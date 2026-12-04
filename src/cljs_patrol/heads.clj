@@ -118,9 +118,9 @@
       (recur (some-> current z/down z/rightmost))
       current)))
 
-(defn- arity-list-node? [node]
+(defn- arity-list-node? [node children]
   (and (= :list (n/tag node))
-       (= :vector (some-> (first (code-forms node)) unwrap-meta-node n/tag))))
+       (= :vector (some-> (first (children node)) unwrap-meta-node n/tag))))
 
 (defn- arity-nodes
   "Return the arities among `forms`, the forms after a fn-like form's head.
@@ -129,25 +129,32 @@
   an attr map or a Rum mixin such as `(rum/local 0 ::n)`. A multi-arity form gives a list
   per arity, whose first child is that arity's parameters. A vector in a body, the return
   of a Hiccup view, is never a parameter list, since the parameters come before the body."
-  [forms]
-  (loop [remaining (seq forms)]
-    (let [form (first remaining)]
-      (cond
-        (nil? remaining) []
-        (= :vector (n/tag (unwrap-meta-node form))) [form]
-        (arity-list-node? form) (filter arity-list-node? remaining)
-        :else (recur (next remaining))))))
+  ([forms] (arity-nodes forms code-forms))
+  ([forms children]
+   (loop [remaining (seq forms)]
+     (let [form (first remaining)]
+       (cond
+         (nil? remaining) []
+         (= :vector (n/tag (unwrap-meta-node form))) [form]
+         (arity-list-node? form children) (filter #(arity-list-node? % children) remaining)
+         :else (recur (next remaining)))))))
 
 (defn arities
   "Return `{:params … :body […]}` for each arity of a function form, from `start`, the loc after its head.
   The arities are those [[arity-nodes]] finds; the body holds the forms after the parameters, in order."
-  [start]
-  (let [locs (take-while some? (iterate z/right start))]
-    (for [opening (arity-nodes (map z/node locs))
-          :let [loc (first (filter #(identical? opening (z/node %)) locs))
-                params (if (= :list (n/tag opening)) (z/down loc) loc)]]
-      {:params (unwrap-meta params)
-       :body (parser/right-siblings params)})))
+  ([start] (arities start parser/written-child-locs))
+  ([start children]
+   (let [sites (IdentityHashMap.)
+         _ (doseq [loc (take-while some? (iterate z/right start))]
+             (.put sites (z/node loc) true))
+         forms (filter #(.containsKey sites (z/node (site %)))
+                       (children (z/up start)))
+         nodes (fn [node] (map z/node (children (z/of-node* node))))]
+     (for [opening (arity-nodes (map z/node forms) nodes)
+           :let [loc (first (filter #(identical? opening (z/node %)) forms))
+                 params (if (= :list (n/tag opening)) (first (children loc)) loc)]]
+       {:params (unwrap-meta params)
+        :body (parser/right-siblings params)}))))
 
 (defn- parameter-vectors
   "Return the parameter vectors of a fn-like form from its arguments, those [[arity-nodes]] finds.
@@ -232,14 +239,16 @@
 
 (defn- binds-name?
   "True when the form at loc binds the unqualified name for what it holds."
-  [loc unqualified-name]
-  (let [^IdentityHashMap cache @(parser/file-state ::binding-names (IdentityHashMap.))
-        node (z/node loc)
-        names (if (.containsKey cache node)
-                (.get cache node)
-                (let [names (into (or (when (contains? #{:list :fn} (z/tag loc)) (names-bound-by node)) #{})
-                                  (when (method-definition? loc) (method-parameter-names loc)))]
-                  (.put cache node names)
+  [loc unqualified-name ns-info]
+  (let [platform (:reader-platform ns-info)
+        ^IdentityHashMap cache @(parser/file-state [::binding-names platform] (IdentityHashMap.))
+        written (z/node loc)
+        names (if (.containsKey cache written)
+                (.get cache written)
+                (let [node (if platform (parser/platform-node written platform) written)
+                      names (into (or (when (contains? #{:list :fn} (z/tag loc)) (names-bound-by node)) #{})
+                                  (when (method-definition? loc) (method-parameter-names (z/of-node* node))))]
+                  (.put cache written names)
                   names))]
     (contains? names unqualified-name)))
 
@@ -248,14 +257,17 @@
 
   Every binding form above loc is read, whatever part of it loc sits in: a local that shadows
   `filter` in one branch is reason enough to vouch for no `filter` there."
-  [loc unqualified-name]
-  (boolean (some #(binds-name? % unqualified-name) (take-while some? (iterate z/up (z/up loc))))))
+  ([loc unqualified-name] (locally-bound? loc unqualified-name nil))
+  ([loc unqualified-name ns-info]
+   (if (:platform-ns-info ns-info)
+     (boolean (some #(locally-bound? loc unqualified-name %) (parser/ns-infos-at loc ns-info)))
+     (boolean (some #(binds-name? % unqualified-name ns-info) (take-while some? (iterate z/up (z/up loc))))))))
 
 (defn bound-below?
   "True when a form between loc and `ancestor` binds the unqualified name, `ancestor` itself left out.
   A `let` inside a function that rebinds one of its parameters is such a form."
   [loc ancestor unqualified-name]
-  (boolean (some #(binds-name? % unqualified-name)
+  (boolean (some #(binds-name? % unqualified-name nil)
                  (take-while #(and (some? %) (not (identical? (z/node %) (z/node ancestor))))
                              (iterate z/up (z/up loc))))))
 
@@ -345,13 +357,13 @@
   bare name is in scope at this call."
   ([loc ns-info]
    (if (:platform-ns-info ns-info)
-     (consistent-head loc ns-info #(resolve-head-with loc % (constantly true) nil (partial locally-bound? loc)))
-     (resolve-head-with loc ns-info (constantly true) nil (partial locally-bound? loc))))
+     (consistent-head loc ns-info (fn [info] (resolve-head-with loc info (constantly true) nil #(locally-bound? loc % info))))
+     (resolve-head-with loc ns-info (constantly true) nil #(locally-bound? loc % ns-info))))
   ([loc ns-info candidates]
-   (resolve-head loc ns-info candidates (partial locally-bound? loc)))
+   (resolve-head loc ns-info candidates nil))
   ([loc ns-info candidates bound?]
    (let [resolve-in (fn [info]
-                      (let [resolved (resolve-head-with loc info #(contains? candidates (symbol "cljs.core" %)) candidates bound?)]
+                      (let [resolved (resolve-head-with loc info #(contains? candidates (symbol "cljs.core" %)) candidates (or bound? #(locally-bound? loc % info)))]
                         (when (contains? candidates resolved) resolved)))]
      (if (:platform-ns-info ns-info)
        (consistent-head loc ns-info resolve-in)
