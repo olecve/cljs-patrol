@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.0.66] - 2026-12-04
+
+* Treat a let-bound vector passed to re-frame as data, also in a11y by @olecve in https://github.com/olecve/cljs-patrol/pull/202
+* Join cross-file evidence across all roots by @olecve in https://github.com/olecve/cljs-patrol/pull/203
+* Use mutacio-clj v0.1.4 by @olecve in https://github.com/olecve/cljs-patrol/pull/205
+* Read namespace imports exactly in the shared reader by @olecve in https://github.com/olecve/cljs-patrol/pull/204
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.65...v0.0.66
+
 ## [v0.0.65] - 2026-12-02
 
 * Flag a literal :role that is not a WAI-ARIA role, and add an opt-in :role-value spelling by @olecve in https://github.com/olecve/cljs-patrol/pull/191
