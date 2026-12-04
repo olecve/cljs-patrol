@@ -1,6 +1,6 @@
 ---
 id: CP-0113
-title: "Clojure support: resolve local bindings before imports, per platform and scope"
+title: "Clojure support: resolve local bindings and non-executing definitions before imports"
 status: Idea
 labels: ["core", "clj", "cljs"]
 milestone: m-1
@@ -86,6 +86,44 @@ first attempt in PR 204, which patched them one at a time and kept opening new c
 ```
 
 Also: the renamed-import example above keeps its `controlled-input-dispatch` finding.
+
+### Definitions in code that does not run
+
+A definition inside quoted code or core's `(comment …)` never runs, so it should not shadow a core name; a definition
+inside an evaluated unquote does run. CP-0094 left this as on main. Cases to get right, from the same review rounds:
+
+```clojure
+;; core's comment: cond stays core's
+(comment
+  (def cond (fn [& xs] (count xs))))
+
+;; an evaluated unquote runs: cond is shadowed
+`[~(def cond (fn [& xs] (count xs)))]
+
+;; a project function named comment runs its argument: cond is shadowed
+(ns app
+  (:refer-clojure :exclude [comment]))
+
+(defn comment [x]
+  x)
+
+(comment
+  (def cond (fn [& xs] (count xs))))
+
+;; a qualified comment from another namespace runs its argument too
+(ns app
+  (:require
+   [my.core :as m]))
+
+(m/comment
+  (def cond (fn [& xs] (count xs))))
+
+;; a require inside an evaluated unquote changes the namespace
+`~(require '[other :refer [cond]])
+```
+
+Walk nested syntax-quotes and unquotes once each: a first attempt visited each nested unquote again for every enclosing
+syntax-quote, and time grew exponentially with the nesting depth.
 
 ### Notes
 

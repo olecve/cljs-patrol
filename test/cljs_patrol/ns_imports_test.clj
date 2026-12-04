@@ -143,18 +143,6 @@
 #?(:clj (t/is true))" "t/is" #{'clojure.test/is 'cljs.test/is}))
       "conditional namespace and options stay together"))
 
-(deftest discarded-definition-does-not-shadow-core
-  (is (= 'cljs.core/inc (resolve-call "(ns app) #_(defn inc [x] x) (inc x)" "inc"))
-      "discarded definition has no binding"))
-
-(deftest quoted-definition-does-not-shadow-core
-  (is (= 'cljs.core/inc (resolve-call "(ns app) '(defn inc [x] x) (inc x)" "inc"))
-      "quoted definition has no binding"))
-
-(deftest comment-definition-does-not-shadow-core
-  (is (= 'cljs.core/inc (resolve-call "(ns app) (comment (defn inc [x] x)) (inc x)" "inc"))
-      "comment definition has no binding"))
-
 (deftest renamed-test-import-reaches-rule
   (let [results (:results
                  (temp-project/run-group
@@ -179,18 +167,6 @@
   (is (nil? (resolve-call "(ns app (:require #?(:clj [clojure.test :as t] :cljs [other.test :as t])))
 (t/is true)" "t/is" #{'clojure.test/is}))
       "shared head cannot resolve through conflicting imports"))
-
-(deftest syntax-quoted-definition-does-not-shadow-core
-  (is (= 'cljs.core/inc (resolve-call "(ns app) `(defn inc [x] x) (inc x)" "inc"))
-      "syntax quoted definition has no binding"))
-
-(deftest explicit-quote-definition-does-not-shadow-core
-  (is (= 'cljs.core/inc (resolve-call "(ns app) (clojure.core/quote (defn inc [x] x)) (inc x)" "inc"))
-      "explicit quote has no binding"))
-
-(deftest qualified-comment-definition-does-not-shadow-core
-  (is (= 'cljs.core/inc (resolve-call "(ns app) (clojure.core/comment (defn inc [x] x)) (inc x)" "inc"))
-      "qualified comment has no binding"))
 
 (deftest selected-use-respects-exclusions
   (is (nil? (resolve-call "(ns app (:use [reagent.core :only [atom] :exclude [atom]])) (atom nil)"

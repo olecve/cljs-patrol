@@ -515,53 +515,31 @@
      (when (some-> head (str/starts-with? "def"))
        (keep written-name [(first arguments)])))))
 
-(defn- binding-nodes [node]
-  (tree-seq #(and (n/inner? %)
-                  (not (contains? #{:uneval :quote :syntax-quote} (n/tag %)))
-                  (not (contains? #{"quote" "comment"} (list-head-name %))))
-            n/children node))
-
 (defn- shadowed-by-other-forms
-  "Return core names defined by executable forms, or :all after a namespace-changing call.
+  "Return the core names the top-level forms besides the ns form may shadow, or :all.
 
-  Namespace changes count at top level and inside conditional bodies, as in the written
-  reader. An ordinary function body's calls do not change the file's namespace at load time."
-  [top-level-nodes core-comment?]
-  (let [namespace-sites (mapcat #(if (or (::reader-branch (meta %)) (= :reader-macro (n/tag %)))
-                                   (binding-nodes %) [%])
-                                top-level-nodes)]
-    (if (some #(contains? namespace-changing-heads (list-head-name %)) namespace-sites)
+  A second ns form, an `in-ns` or a top-level `require` can bring in any name. Every var
+  the file defines has its name shadowed too, at any depth: the rules settle a top-level
+  `def` the same way, and read none in a `do`, a reader conditional or a function body,
+  nor a `declare` or a protocol's methods, which replace core's var all the same."
+  [top-level-nodes]
+  (let [inner-lists (fn [node]
+                      (if (or (::reader-branch (meta node)) (= :reader-macro (n/tag node)))
+                        (filter #(= :list (n/tag %)) (tree-seq n/inner? n/children node))
+                        [node]))
+        lists (mapcat inner-lists top-level-nodes)]
+    (if (some #(contains? namespace-changing-heads (list-head-name %)) lists)
       :all
-      (loop [pending (vec top-level-nodes)
-             names #{}]
-        (if (seq pending)
-          (let [node (peek pending)
-                tag (n/tag node)
-                head (when (= :list tag) (list-head-name node))
-                names (if (or (= "declare" head) (some-> head (str/starts-with? "def")))
-                        (into names (defined-names node))
-                        names)
-                descend? (and (n/inner? node)
-                              (not (contains? #{:uneval :quote :syntax-quote} tag))
-                              (not= "quote" head)
-                              (not (and core-comment? (= "comment" head))))
-                children (cond
-                           descend? (n/children node)
-                           (= :syntax-quote tag) (->> (tree-seq n/inner? n/children node)
-                                                      (filter #(contains? #{:unquote :unquote-splicing} (n/tag %)))))]
-            (recur (into (pop pending) children) names))
-          names)))))
+      (->> (mapcat #(tree-seq n/inner? n/children %) top-level-nodes)
+           (filter #(= :list (n/tag %)))
+           (mapcat defined-names)
+           set))))
 
 (defn- shadowed-core
   "Return the core names a file may shadow, or :all when it may shadow any."
   [ns-node other-nodes]
   (let [by-ns (shadowed-by-ns-form ns-node)
-        core-comment? (and (not= :all by-ns)
-                           (not (contains? by-ns "comment"))
-                           (not-any? #(and (some-> (list-head-name %) (str/starts-with? "def"))
-                                           (contains? (set (defined-names %)) "comment"))
-                                     other-nodes))
-        by-others (shadowed-by-other-forms other-nodes core-comment?)]
+        by-others (shadowed-by-other-forms other-nodes)]
     (if (or (= :all by-ns) (= :all by-others))
       :all
       (into by-ns by-others))))
@@ -604,7 +582,7 @@
    (let [nodes (map z/node (take-while some? (iterate z/right zloc)))]
      (if (some #(and (= :reader-macro (n/tag %))
                      (contains? #{"?" "?@"} (some-> % source-children first n/string)))
-               (when-not (.isEmpty conditionals) (mapcat binding-nodes nodes)))
+               (when-not (.isEmpty conditionals) (mapcat #(tree-seq n/inner? n/children %) nodes)))
        (let [cljs (ns-info-from-nodes (ns-platform-nodes ":cljs" conditionals nodes) ns-cache)
              clj (ns-info-from-nodes (ns-platform-nodes ":clj" conditionals nodes) ns-cache)]
          (when (or cljs clj)
@@ -636,17 +614,16 @@
   A caller must require agreement before using a shared or untracked head for a rewrite."
   [loc ns-info]
   (if-let [platforms (:platform-ns-info ns-info)]
-    (or (seq (keep (fn [platform]
-                     (when (platform-active? (str ":" (name platform)) loc)
-                       (get platforms platform)))
-                   [:cljs :clj]))
-        (map #(update % :shadowed-core
+    (let [active (filter #(platform-active? (str ":" (name %)) loc) [:cljs :clj])]
+      (if (seq active)
+        (map #(or (get platforms %) empty-ns-info) active)
+        (map #(update (or (get platforms %) empty-ns-info) :shadowed-core
                       (fn [existing]
                         (let [written (:written-shadowed-core ns-info)]
                           (if (or (= :all existing) (= :all written))
                             :all
                             (into (set existing) written)))))
-             (keep platforms [:cljs :clj])))
+             [:cljs :clj])))
     [ns-info]))
 
 (defn with-ns-infos

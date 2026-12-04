@@ -119,11 +119,6 @@
 #?(:clj (cond ok 1 :else nil))" :cond-else-nil))
       "nested import makes core identity uncertain"))
 
-(deftest quoted-namespace-change-keeps-core-check
-  (is (= 1 (count (idiom-findings "(ns app) #?(:clj (do '(require '[other :refer [cond]])))
-#?(:clj (cond ok 1 :else nil))" :cond-else-nil)))
-      "quoted import does not change namespace"))
-
 (deftest malformed-alias-is-conservative
   (isolated-import "[foo :as [:f]]"))
 
@@ -238,16 +233,6 @@ x))"}))]
 (deftest missing-file-copy (is (= \"File missing\" app.messages/missing-file)))"}))]
     (is (= 1 (count (:literal-constant-assertion results)))
         "fully qualified constant needs no alias")))
-
-(deftest discarded-namespace-change-keeps-core-check
-  (is (= 1 (count (idiom-findings "(ns app) #?(:clj (do #_(require '[other :refer [cond]])))
-#?(:clj (cond ok 1 :else nil))" :cond-else-nil)))
-      "discarded import does not change namespace"))
-
-(deftest commented-namespace-change-keeps-core-check
-  (is (= 1 (count (idiom-findings "(ns app) #?(:clj (comment (require '[other :refer [cond]])))
-#?(:clj (cond ok 1 :else nil))" :cond-else-nil)))
-      "commented import does not change namespace"))
 
 (deftest qualified-core-lookalike-keeps-unknown-binding-hint
   (let [results (:results
@@ -371,20 +356,7 @@ x))"}))]
 (deftest mixed-rename-targets-keep-valid-neighbor
   (isolated-import "[foo :as f :rename {x y bad :wrong}]"))
 
-(deftest unquoted-definition-shadows-core
-  (is (empty? (idiom-findings "(ns app) `[~(def cond (fn [& xs] (count xs)))]
-(cond true 1 :else nil)" :cond-else-nil "clj"))
-      "definition inside evaluated unquote shadows core"))
-
-(deftest project-comment-function-runs-its-definitions
-  (is (empty? (idiom-findings "(ns app (:refer-clojure :exclude [comment]))
-(defn comment [x] x)
-(comment (def cond (fn [& xs] (count xs))))
-(cond true 1 :else nil)" :cond-else-nil "clj"))
-      "project comment function evaluates the definition it wraps"))
-
-(deftest core-comment-hides-its-definitions
-  (is (= 1 (count (idiom-findings "(ns app)
-(comment (def cond (fn [& xs] (count xs))))
-(cond true 1 :else nil)" :cond-else-nil "clj")))
-      "core comment body never defines cond"))
+(deftest missing-platform-namespace-keeps-call-unresolved
+  (is (empty? (idiom-findings "#?(:clj (ns app.server (:require [clojure.core :as server])))
+#?(:cljs (server/cond ready 1 :else nil))" :cond-else-nil))
+      "cljs call cannot borrow the clj namespace alias"))
