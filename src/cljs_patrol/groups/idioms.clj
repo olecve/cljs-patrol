@@ -233,28 +233,41 @@
   of `clojure.core` or `clojure.string`. `:var` resolves to a namespace's var, a function
   only if the project defines it with `defn`. `:local` is unqualified and unreferred: the
   project's own definition in this namespace decides, and failing one it is read as core.
-  `:other` is everything else."
+  `:other` is everything else. Explicit and implicit core refers keep their descriptions
+  until project definitions can confirm that they resolve to the same var."
   [loc ns-info]
-  (or
-   (parser/with-ns-infos
-     loc ns-info
-     (fn [info]
-       (let [text (parser/raw loc)
-             sym (parser/sym-name loc)
-             imported (when sym
-                        (or (parser/resolve-full-symbol text info)
-                            (parser/resolve-full-symbol text (parser/macro-imports info))))]
-         (cond
-           (parser/kw-node? loc) {:kind :keyword}
-           (nil? sym) {:kind :other}
-           imported (describe-var (namespace imported) (name imported))
-           (interop-or-host? text) {:kind :host
-                                    :method? (str/starts-with? text ".")}
-           (and (str/includes? text "/") (pos? (str/index-of text "/")))
-           (let [[full-ns var-name] (str/split text #"/" 2)]
-             (describe-var full-ns var-name))
-           :else (describe-name text loc ns-info)))))
-   {:kind :other}))
+  (let [infos (parser/ns-infos-at loc ns-info)
+        descriptions
+        (mapv
+         (fn [info]
+           (let [text (parser/raw loc)
+                 sym (parser/sym-name loc)
+                 imported (when sym
+                            (or (parser/resolve-full-symbol text info)
+                                (parser/resolve-full-symbol text (parser/macro-imports info))))]
+             (cond
+               (parser/kw-node? loc) {:kind :keyword}
+               (nil? sym) {:kind :other}
+               imported (describe-var (namespace imported) (name imported))
+               (interop-or-host? text) {:kind :host
+                                        :method? (str/starts-with? text ".")}
+               (and (str/includes? text "/") (pos? (str/index-of text "/")))
+               (let [[full-ns var-name] (str/split text #"/" 2)]
+                 (describe-var full-ns var-name))
+               :else (describe-name text loc ns-info))))
+         infos)
+        target (fn [head info]
+                 (if (and (= :local (:kind head))
+                          (not (heads/core-name-shadowed? info (:name head))))
+                   {:kind :core
+                    :library :core
+                    :name (:name head)}
+                   head))]
+    (cond
+      (apply = descriptions) (first descriptions)
+      (apply = (map target descriptions infos))
+      (assoc (first (filter #(= :local (:kind %)) descriptions)) :alternatives descriptions)
+      :else {:kind :other})))
 
 (defn- call-arguments
   "Return the argument locs of a list or `#(…)` with a token head, or nil."
@@ -983,16 +996,19 @@
 
 (defn- settle-head
   "Settle what a head names now that every definition in the project is known."
-  [{:keys [kind var vars name]
+  [{:keys [kind var vars name alternatives]
     :as head} definitions]
-  (case kind
-    :local (if-let [defined (seq (keep definitions vars))]
-             {:kind (if (and (apply = vars) (every? #{:fn} defined)) :project :other)}
-             {:kind :core
-              :library :core
-              :name name})
-    :var {:kind (if (= :fn (get definitions var)) :project :other)}
-    head))
+  (if alternatives
+    (let [resolved (map #(settle-head % definitions) alternatives)]
+      (if (apply = resolved) (first resolved) {:kind :other}))
+    (case kind
+      :local (if-let [defined (seq (keep definitions vars))]
+               {:kind (if (and (apply = vars) (every? #{:fn} defined)) :project :other)}
+               {:kind :core
+                :library :core
+                :name name})
+      :var {:kind (if (= :fn (get definitions var)) :project :other)}
+      head)))
 
 (defn- step?
   "True when a level is a step the scan can vouch for.

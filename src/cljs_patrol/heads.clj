@@ -306,9 +306,7 @@
                                      (not (core-name? head-name)))
                          (symbol "cljs.core" head-name))
                        (symbol head-str)))]
-    (if (= "clojure.core" (some-> resolved namespace))
-      (symbol "cljs.core" (name resolved))
-      resolved)))
+    (parser/normalize-core-symbol resolved)))
 
 (defn- consistent-head [loc ns-info resolve-in]
   (let [resolved (seq (map resolve-in (parser/ns-infos-at loc ns-info)))]

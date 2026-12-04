@@ -282,3 +282,24 @@
          (resolve-call "(ns app) #?(:clj (defmacro cond [& clauses] nil))
 #?(:cljs (cond true :ok :else nil))" "cond" #{'cljs.core/cond}))
       "clj definition does not shadow cljs branch"))
+
+(deftest core-wildcard-normalizes-before-candidate-membership
+  (let [info (parser/find-ns-info (z/of-string "(ns app (:require [clojure.core :refer :all]))"))]
+    (is (= 'cljs.core/map (parser/resolve-full-symbol "map" info #{'cljs.core/map}))
+        "wildcard matches canonical core candidate")))
+
+(deftest cljs-core-wildcard-keeps-canonical-candidate
+  (let [info (parser/find-ns-info (z/of-string "(ns app (:require [cljs.core :refer :all]))"))]
+    (is (= 'cljs.core/map (parser/resolve-full-symbol "map" info #{'cljs.core/map}))
+        "cljs core wildcard retains canonical identity")))
+
+(deftest core-wildcard-excludes-canonical-candidate
+  (let [info (parser/find-ns-info (z/of-string "(ns app (:require [clojure.core :refer :all :exclude [map]]))"))]
+    (is (nil? (parser/resolve-full-symbol "map" info #{'cljs.core/map}))
+        "canonical membership still respects extra import exclusion")))
+
+(deftest core-wildcard-head-resolves-without-implicit-refer
+  (is (= 'cljs.core/map
+         (resolve-call "(ns app (:refer-clojure :exclude [map]) (:require [clojure.core :refer :all]))
+(map f xs)" "map" #{'cljs.core/map}))
+      "explicit wildcard supplies target after implicit refer is removed"))

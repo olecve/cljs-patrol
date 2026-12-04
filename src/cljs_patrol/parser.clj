@@ -314,6 +314,13 @@
       (when full-ns (keyword full-ns name-part)))
     (keyword ns-name sym-str)))
 
+(defn normalize-core-symbol
+  "Return a var's symbol with either core namespace read as `cljs.core`."
+  [sym]
+  (if (= "clojure.core" (some-> sym namespace))
+    (symbol "cljs.core" (name sym))
+    sym))
+
 (defn resolve-full-symbol
   "Resolve an imported symbol, retaining its original name after a rename.
 
@@ -327,7 +334,7 @@
      (or (when-let [full-ns (get refers head-str)]
            (symbol full-ns (get refer-names head-str head-str)))
          (some (fn [{:keys [ns excludes]}]
-                 (let [candidate (symbol ns head-str)]
+                 (let [candidate (normalize-core-symbol (symbol ns head-str))]
                    (when (and (contains? candidates candidate)
                               (not (contains? excludes head-str)))
                      candidate)))
@@ -468,20 +475,46 @@
   conditional counts too. Every symbol the clauses write is a name they may exclude,
   rename or refer over core's, whichever clause it sits in, except the alias after an
   `:as` or `:as-alias`: `[clojure.set :as set]` names a namespace, and `set` stays core's.
-  A `:use`, a `:refer :all` or a `:refer-clojure :only` can take a core name without
-  writing it, so any one of them takes them all."
+  Explicit core imports leave implicit core refers in place; only their renamed local
+  names may replace a different core var. Other `:use`, `:refer :all` and
+  `:refer-clojure :only` clauses can take names without writing them."
   [ns-node]
-  (let [tokens (->> (tree-seq n/inner? n/children ns-node)
-                    (filter #(= :token (n/tag %)))
-                    (map #(try (n/sexpr %) (catch Exception _ nil))))]
-    (if (some #{:use :all :only} tokens)
-      :all
-      (->> (map vector (cons nil tokens) tokens)
-           (remove (fn [[previous _]] (contains? #{:as :as-alias} previous)))
-           (map second)
-           (filter symbol?)
-           (map name)
-           set))))
+  (letfn [(import-tokens [libspec use?]
+            (mapcat
+             (fn [spec]
+               (try
+                 (let [{:keys [full-ns imports]} (parse-require spec use?)]
+                   (if (contains? #{"clojure.core" "cljs.core"} full-ns)
+                     (for [[local original] imports :when (not= local original)] (symbol local))
+                     (cond-> (filter #(or (symbol? %) (keyword? %)) (tree-seq coll? seq spec))
+                       use? (conj :use))))
+                 (catch Exception _
+                   (cond-> (->> (tree-seq n/inner? n/children libspec)
+                                (filter #(= :token (n/tag %)))
+                                (map #(try (n/sexpr %) (catch Exception _ nil))))
+                     use? (conj :use)))))
+             (expand-libspec libspec)))
+          (tokens-in [node]
+            (let [children (when (n/inner? node) (source-children node))
+                  clause (when (= :list (n/tag node))
+                           (try (n/sexpr (first children)) (catch Exception _ nil)))]
+              (cond
+                (contains? #{:require :use :require-macros :use-macros} clause)
+                (->> children
+                     rest
+                     (remove #(contains? #{":reload" ":reload-all" ":verbose"} (n/string %)))
+                     (mapcat #(import-tokens % (contains? #{:use :use-macros} clause))))
+                (= :token (n/tag node)) [(try (n/sexpr node) (catch Exception _ nil))]
+                (n/inner? node) (mapcat tokens-in (n/children node)))))]
+    (let [tokens (tokens-in ns-node)]
+      (if (some #{:use :all :only} tokens)
+        :all
+        (->> (map vector (cons nil tokens) tokens)
+             (remove (fn [[previous _]] (contains? #{:as :as-alias} previous)))
+             (map second)
+             (filter symbol?)
+             (map name)
+             set)))))
 
 (def ^:private namespace-changing-heads
   "Top-level calls that switch namespace, refer names, or define vars no form names after the ns form has run."

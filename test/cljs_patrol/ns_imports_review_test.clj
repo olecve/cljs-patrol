@@ -360,3 +360,100 @@ x))"}))]
   (is (empty? (idiom-findings "#?(:clj (ns app.server (:require [clojure.core :as server])))
 #?(:cljs (server/cond ready 1 :else nil))" :cond-else-nil))
       "cljs call cannot borrow the clj namespace alias"))
+
+(deftest renamed-core-import-keeps-implicit-original
+  (is (= 1 (count (idiom-findings "(ns app (:require [clojure.core :refer [map] :rename {map mmap}]))
+(vec (map f xs))" :vec-of-map-filter "clj")))
+      "renamed extra import leaves implicit map available"))
+
+(deftest excluded-core-import-keeps-implicit-original
+  (is (= 1 (count (idiom-findings "(ns app (:require [cljs.core :refer [map] :exclude [map]]))
+(vec (map f xs))" :vec-of-map-filter "cljs")))
+      "excluded extra import leaves implicit map available"))
+
+(deftest renamed-core-import-respects-refer-clojure-exclusion
+  (is (empty? (idiom-findings "(ns app (:refer-clojure :exclude [map])
+(:require [clojure.core :refer [map] :rename {map mmap}]))
+(vec (map f xs))" :vec-of-map-filter "clj"))
+      "refer clojure exclusion removes implicit original"))
+
+(deftest renamed-core-import-respects-namespace-definition
+  (is (empty? (idiom-findings "(ns app (:require [clojure.core :refer [map] :rename {map mmap}]))
+(defn map [f xs] xs)
+(vec (map f xs))" :vec-of-map-filter "clj"))
+      "namespace definition replaces implicit original"))
+
+(deftest renamed-core-target-still-shadows-different-core-var
+  (is (empty? (idiom-findings "(ns app (:require [cljs.core :refer [filter] :rename {filter mapv}]))
+(vec (map f xs))" :vec-of-map-filter "cljs"))
+      "renamed target prevents suggestion of different core var"))
+
+(deftest shared-explicit-and-implicit-core-targets-agree
+  (is (= 1 (count (idiom-findings "(ns app (:require #?(:clj [clojure.core :refer [not]])))
+(not (= x y))" :negated-equality)))
+      "explicit and implicit refers name same core target"))
+
+(deftest shared-core-targets-agree-with-reversed-platform-order
+  (is (= 1 (count (idiom-findings "(ns app (:require #?(:cljs [cljs.core :refer [not]])))
+(not (= x y))" :negated-equality)))
+      "implicit first platform agrees with explicit second platform"))
+
+(deftest shared-core-targets-wait-for-project-definitions
+  (let [results (:results
+                 (project/run-group (idioms/make-group nil true)
+                                    {"app.cljc" "(ns app (:require #?(:clj [clojure.core :refer [not]])))
+(not (= x y))"
+                                     "other.cljs" "(ns app) (defn not [x] x)"}))]
+    (is (empty? (:negated-equality results))
+        "project definition prevents agreement with explicit core target")))
+
+(deftest shared-core-imports-with-different-original-vars-disagree
+  (is (empty? (idiom-findings "(ns app (:require #?(:clj [clojure.core :refer [identity] :rename {identity not}]
+:cljs [cljs.core :refer [not]]))) (not (= x y))" :negated-equality))
+      "different original vars prevent shared rewrite"))
+
+(deftest core-wildcard-import-reaches-binding-rule
+  (is (= 1 (count (idiom-findings "(ns app (:require [clojure.core :refer :all]))
+(let [!x 1] !x)" :bang-prefixed-binding "clj")))
+      "core wildcard resolves canonical binding candidate"))
+
+(deftest core-wildcard-exclusion-keeps-implicit-original
+  (is (= 1 (count (idiom-findings "(ns app (:require [clojure.core :refer :all :exclude [map]]))
+(vec (map f xs))" :vec-of-map-filter "clj")))
+      "wildcard exclusion affects only extra import"))
+
+(deftest malformed-conditional-core-import-keeps-analysis
+  (is (empty? (idiom-findings "(ns app (:require #?(:clj [clojure.core :rename :bad])))
+(vec (map f xs))" :vec-of-map-filter))
+      "malformed core import keeps uncertain platform conservative"))
+
+(deftest shared-explicit-core-target-disagrees-with-excluded-name
+  (is (empty? (idiom-findings "(ns app #?(:cljs (:refer-clojure :exclude [sort]))
+(:require #?(:clj [clojure.core :refer [sort]])))
+(vec (sort (distinct xs)))" :nested-call-chain))
+      "excluded name cannot agree with explicit core target"))
+
+(deftest shared-explicit-core-target-disagrees-with-unknown-wildcard
+  (is (empty? (idiom-findings "(ns app (:require #?(:clj [clojure.core :refer [sort]]
+:cljs [other.core :refer :all]))) (vec (sort (distinct xs)))" :nested-call-chain))
+      "unknown wildcard cannot establish same core target"))
+
+(deftest shared-explicit-and-implicit-core-chain-targets-agree
+  (is (= 1 (count (idiom-findings "(ns app (:require #?(:clj [clojure.core :refer [sort]])))
+(vec (sort (distinct xs)))" :nested-call-chain)))
+      "common target keeps nested chain available"))
+
+(deftest core-use-rename-keeps-implicit-original
+  (is (= 1 (count (idiom-findings "(ns app (:use [clojure.core :only [map] :rename {map mmap}]))
+(vec (map f xs))" :vec-of-map-filter "clj")))
+      "core use rename affects only extra import"))
+
+(deftest core-prefix-rename-keeps-implicit-original
+  (is (= 1 (count (idiom-findings "(ns app (:require (clojure [core :refer [map] :rename {map mmap}]
+[string :as str]))) (vec (map f xs))" :vec-of-map-filter "clj")))
+      "core prefix import keeps implicit original beside noncore sibling"))
+
+(deftest untracked-import-keeps-written-core-shadow
+  (is (empty? (idiom-findings "(ns app (:require #?(:bb [other.core :refer [not]])))
+#?(:bb (not (= x y)))" :negated-equality))
+      "untracked import prevents assuming implicit core target"))
