@@ -136,6 +136,35 @@ The language groups, `docstrings`, `tests`, `layout`, `idioms`, and `comments`, 
 reading all branches. A rule keeps a finding in a `.cljc` file when it supports either platform. This behavior does not
 depend on `--experimental-clj`.
 
+Namespace imports are read separately for Clojure and ClojureScript. A call inside a reader branch uses that platform's
+aliases and refers. A platform without an ns form keeps an unknown context. A shared head resolves only when its active
+platforms agree, so a rewrite does not change a different var on the other platform. Agreement compares the resolved
+target: different platform namespace names do not hide a shared core call. Imports behind `#?` and `#?@`, including
+nested conditionals, keep their libspec options together. Core shadowing uses the same branch contexts: a definition
+confined to `:clj` does not shadow core in `:cljs`. ClojureScript groups use only the projected ClojureScript imports.
+
+A written branch that neither tracked platform selects, such as `:bb`, `:node`, `:default-only` or a custom feature,
+uses both tracked namespace contexts. Language checks still read its source. An imported head resolves only when those
+contexts agree; conflicting imports prevent a rewrite. A `:default` branch selected by a tracked platform uses that
+platform's imports as usual. In the fallback, core names remain uncertain when the written source excludes or defines
+them, or changes the namespace inside any branch.
+
+Malformed namespace forms or import options fall back to unknown namespace information with every core name treated as
+potentially shadowed. Analysis continues for the rest of the file. Namespace-changing calls, including `require`, `use`,
+`refer` and `import` inside conditional bodies, also make core names uncertain.
+
+The shared reader reads `:require`, `:require-macros`, `:use` and `:use-macros`, including prefix lists. It reads
+options in pairs and ignores trailing flags such as `:reload`. It keeps `:as` and `:as-alias`, selected imports
+(`:refer`, `:only` and `:refer-macros`), exclusions and renames. A renamed import resolves to the original var; its old
+name is no longer imported. Wildcard imports (`:refer :all` and `:use` without `:only`) keep their namespace and
+exclusions. Rules can match them against the library vars they check, without loading the library or evaluating its
+code.
+
+Regular and macro imports stay separate. Head lookup checks regular imports before macro imports. The tests group also
+reads macro aliases when assigning test roles. Auto-resolved keywords use the regular alias. Definitions inside
+discarded forms, quotes and `comment` forms still count as shadowing core names. Imported names retain their usual
+lookup precedence. The tests group still checks unknown test-like heads as described in [Tests](rules/tests.md).
+
 ## Experimental: reading `.clj` files
 
 The tool reads `.cljs` and `.cljc`. Five of its groups are not about ClojureScript at all: `docstrings` enforces the

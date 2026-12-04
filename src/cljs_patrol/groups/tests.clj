@@ -66,16 +66,15 @@
 (defn- namespace-name?
   "True when `ns` reads as a namespace name.
 
-  The shared reader keeps the text of a namespace it could not read, such as one written
-  behind a reader conditional, and that tells nothing."
+  Only a namespace name is evidence against a test role; unreadable import text gives none."
   [ns]
   (boolean (re-matches #"[^\s()\[\]{}\"'@^`~\\;]+" ns)))
 
 (defn- ns-form-conditional?
   "True when the file's ns form holds a reader conditional.
 
-  The shared reader leaves the imports behind one unread, so an alias it does read cannot
-  show what a call through that alias means: a macro alias of the same name may be unread."
+  Keep CP-0090's fail-open behavior when an alias points elsewhere in the default view;
+  a separate change can retire this fallback after checking the exact per-platform imports."
   [loc]
   @(deref
     (parser/file-state
@@ -91,27 +90,37 @@
 (defn- test-head
   "Return a test role unless the file clearly gives the head another meaning.
 
-  Bare names stay eligible unless defined in the file: local bindings and imports are
-  not reliable enough to hide findings. Unknown aliases also stay eligible, and so does a
-  known alias when the ns form has a reader conditional. A dotted prefix is treated as a
-  full namespace only when no alias matches."
-  [lint-as loc {:keys [aliases refers macro-aliases macro-refers]}]
-  (when-let [head-name (some-> loc z/down parser/sym-name)]
-    (let [written (symbol (parser/raw (z/down loc)))
-          prefix (namespace written)
-          namespaces (->> (if prefix [aliases macro-aliases] [refers macro-refers])
-                          (keep #(get % (or prefix head-name)))
-                          (filter namespace-name?))
-          role (fn [full]
-                 (some-> (or (get lint-as full) (test-heads full)) name))]
-      (when-not (and (nil? prefix)
-                     (contains? (defined-test-names loc) head-name))
-        (or (some #(role (symbol % head-name)) namespaces)
-            (when (or (nil? prefix) (empty? namespaces) (ns-form-conditional? loc))
-              (or (role written)
-                  (when (and (or (nil? prefix) (seq namespaces) (not (str/includes? prefix ".")))
-                             (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
-                    head-name))))))))
+  Bare names stay eligible unless defined in the file. Unknown aliases and known aliases
+  in conditional ns forms keep CP-0090's fail-open behavior. Exact renamed imports are
+  checked before that fallback. A dotted prefix is a full namespace only when no alias matches."
+  [lint-as loc ns-info]
+  (let [^IdentityHashMap cache @(parser/file-state [::test-head lint-as] (IdentityHashMap.))
+        node (z/node loc)]
+    (if (.containsKey cache node)
+      (.get cache node)
+      (let [resolved-role
+            (parser/with-ns-infos loc ns-info
+              (fn [info]
+                (when-let [head-name (some-> loc z/down parser/sym-name)]
+                  (let [written (symbol (parser/raw (z/down loc)))
+                        prefix (namespace written)
+                        imports (keep #(parser/resolve-full-symbol (str written) % (into test-heads (keys lint-as)))
+                                      [info (parser/macro-imports info)])
+                        namespaces (->> imports (map namespace) (filter namespace-name?))
+                        role (fn [full]
+                               (some-> (or (get lint-as full) (test-heads full)) name))]
+                    (when-let [resolved-role
+                               (or (some role imports)
+                                   (when (or (nil? prefix) (empty? namespaces) (ns-form-conditional? loc))
+                                     (or (role written)
+                                         (when (and (or (nil? prefix) (seq namespaces) (not (str/includes? prefix ".")))
+                                                    (contains? #{"deftest" "deftest-" "is" "testing"} head-name))
+                                           head-name))))]
+                      (when-not (and (nil? prefix)
+                                     (contains? (defined-test-names loc) head-name))
+                        resolved-role))))))]
+        (.put cache node resolved-role)
+        resolved-role))))
 
 (defn- inline-assertion-message
   "Return the message loc of an `(is expr \"…\")` that shares a line with the expression.
@@ -395,14 +404,11 @@
       (special-symbol? (symbol core-name))))
 
 (defn- macro-head?
-  "True if the ns form names the head `head-text` as a macro.
+  "True if the head's active namespace contexts agree on its macro import.
 
   That is a `:refer-macros` or `:require-macros` refer, or an alias of a macro namespace."
-  [head-text ns-info]
-  (let [[alias head-name] (if (str/includes? head-text "/") (str/split head-text #"/" 2) [nil head-text])]
-    (if alias
-      (contains? (:macro-aliases ns-info) alias)
-      (contains? (:macro-refers ns-info) head-name))))
+  [head-loc ns-info]
+  (some? (parser/resolve-import-at head-loc ns-info true)))
 
 (defn- passing-name? [head-name]
   (or (contains? passing-heads head-name)
@@ -429,7 +435,7 @@
       (str/starts-with? head-name ".") [:interop nil]
       (or (passing-name? head-name)
           (core-macro? head-name)
-          (macro-head? (parser/raw head) ns-info)) [:passing known-name]
+          (macro-head? head ns-info)) [:passing known-name]
       core-name [:core-fn core-name]
       :else [:other nil])))
 
@@ -758,15 +764,18 @@
 
   A binding, a `with-redefs` or a `binding` writes the name a second time, as a symbol or a
   keyword, qualified or not, so the symbol counts only when its name appears once."
-  [sym-loc {:keys [ns-name aliases refers]}]
+  [sym-loc ns-info]
   (let [sym-raw (parser/raw sym-loc)
-        slash (str/index-of sym-raw "/")
-        var-name (if slash (subs sym-raw (inc slash)) sym-raw)]
+        var-name (name (symbol sym-raw))]
     (when (= 1 (count-name-in-top-level-form sym-loc var-name))
-      (if slash
-        (let [prefix (subs sym-raw 0 slash)]
-          (keyword (get aliases prefix prefix) var-name))
-        (keyword (get refers sym-raw ns-name) sym-raw)))))
+      (parser/with-ns-infos
+        sym-loc ns-info
+        (fn [{:keys [ns-name]
+              :as info}]
+          (let [resolved (or (parser/resolve-full-symbol sym-raw info)
+                             (when (str/includes? sym-raw "/") (symbol sym-raw))
+                             (symbol ns-name sym-raw))]
+            (keyword (namespace resolved) (name resolved))))))))
 
 (defn- literal-constant-usage
   "Record a test-code assertion comparing a literal with a constant, outside `comment` and `quote`, or nil."

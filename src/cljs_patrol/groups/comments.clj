@@ -74,9 +74,9 @@
 
 (defn- alias-head?
   "True when `text` names a var through an alias the ns form requires, or `js/`."
-  [text {:keys [aliases]}]
+  [text ns-info]
   (let [[_ alias-part] (re-matches #"([^/:\"]+)/.+" text)]
-    (boolean (and alias-part (or (= "js" alias-part) (contains? aliases alias-part))))))
+    (boolean (and alias-part (or (= "js" alias-part) (some? (parser/resolve-full-symbol text ns-info)))))))
 
 (defn- code-call?
   "True when the node is a call whose head reads as code.
@@ -251,7 +251,8 @@
   (let [blocks (comment-blocks zloc)
         findings (keep (fn [[previous block]]
                          (when-let [forms (and (not (introduced-example? block previous))
-                                               (code-forms (comment-text block) ns-info))]
+                                               (parser/with-ns-infos (first block) ns-info
+                                                 #(code-forms (comment-text block) %)))]
                            (let [[row col] (parser/position (first block))]
                              {:type :commented-out-code
                               :kw 'comment

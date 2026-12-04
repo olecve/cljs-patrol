@@ -235,10 +235,13 @@
   "Resolve the head of a call to the keyword of the style it may name, through the ns form's aliases or refers.
 
   A refer counts only for a name that the file does not declare as a style itself."
-  [loc op-raw {:keys [ns-name aliases refers]}]
-  (if-let [referred-ns (when-not (contains? (declared-style-names loc) op-raw) (get refers op-raw))]
-    (keyword referred-ns op-raw)
-    (parser/resolve-sym op-raw ns-name aliases)))
+  [loc op-raw {:keys [ns-name]
+               :as ns-info}]
+  (if (contains? (declared-style-names loc) op-raw)
+    (keyword ns-name op-raw)
+    (when-let [resolved (or (parser/resolve-import-at (z/down loc) ns-info)
+                            (when-not (str/includes? op-raw "/") (symbol ns-name op-raw)))]
+      (keyword (namespace resolved) (name resolved)))))
 
 (defn- tagged-map?
   "True when the map at `loc` is a tagged literal, such as a `#js` object.

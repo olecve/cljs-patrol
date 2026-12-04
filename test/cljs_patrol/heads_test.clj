@@ -124,6 +124,22 @@
   (map (fn [{:keys [params body]}] [(z/string params) (mapv z/string body)])
        (heads/arities (-> (z/of-string source) z/down z/right))))
 
+(deftest binding-slots-exclude-values-and-var-names
+  (doseq [[source bound unbound]
+          [["(defn render [] [sentinel])" [] ["render" "sentinel"]]
+           ["(fn render [] [sentinel])" ["render"] ["sentinel"]]
+           ["(this-as receiver [sentinel])" ["receiver"] ["sentinel"]]
+           ["(as-> source value transform [sentinel])" ["value"] ["transform" "sentinel"]]
+           ["(amap values index result [sentinel])" ["index" "result"] ["values" "sentinel"]]
+           ["(areduce values index result initial [sentinel])" ["index" "result"] ["values" "initial" "sentinel"]]]
+          :let [loc (token-at source "sentinel")]]
+    (doseq [bound-name bound]
+      (is (heads/locally-bound? loc bound-name)
+          "binding slots introduce locals"))
+    (doseq [unbound-name unbound]
+      (is (not (heads/locally-bound? loc unbound-name))
+          "var names, initializers and bodies introduce no locals"))))
+
 (deftest arities-read-parameters-and-body
   (is (= [["[a]" ["[:span a]"]]] (arity-strings "(defn f \"doc\" {:m 1} [a] [:span a])"))
       "single arity after name, docstring and attr map")
