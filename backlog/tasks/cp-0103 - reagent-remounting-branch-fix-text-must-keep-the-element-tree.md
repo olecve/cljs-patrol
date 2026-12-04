@@ -1,7 +1,7 @@
 ---
 id: CP-0103
 title: "reagent: remounting-branch fix text must keep the element tree when content is blank"
-status: Idea
+status: Done
 priority: high
 labels: ["reagent", "cljs"]
 created_date: "2026-12-03"

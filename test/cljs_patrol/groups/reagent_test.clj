@@ -508,7 +508,7 @@
 (defn- remounting-branches [lines] (list-findings :remounting-branch :hint library-aliases lines))
 
 (defn- wrapped-hint
-  ([child wrapper] (wrapped-hint child wrapper (str "Render " wrapper " in both branches.")))
+  ([child wrapper] (wrapped-hint child wrapper (str "Render " wrapper " in both branches, and keep its elements the same when its content is blank.")))
   ([child wrapper fix]
    (str child " renders inside " wrapper " in one branch and bare in the other, so React mounts it again when the"
         " condition flips, and keyboard focus inside it falls to the page. " fix)))

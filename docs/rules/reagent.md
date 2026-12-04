@@ -491,6 +491,10 @@ the child mounts again and drops keyboard focus when the condition flips.
     "Launch"]])
 ```
 
+The fix holds only when the wrapper keeps the same element tree whatever its content. A tooltip that returns its child
+bare when its content is blank moves the child again when the content toggles, and focus is lost the same way. Use a
+wrapper whose trigger always renders inside it, or keep the condition inside the wrapper's own content.
+
 **Left alone:**
 
 ```clojure

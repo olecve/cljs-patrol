@@ -550,7 +550,8 @@
                     " React mounts it again when the condition flips, and keyboard focus inside it falls to the page. "
                     (if (other-children? wrapped children match)
                       "Render the same elements around it, in the same order, in both branches."
-                      (str "Render " (parser/raw head) " in both branches.")))
+                      (str "Render " (parser/raw head) " in both branches, and keep its elements the same when its"
+                           " content is blank.")))
          :child bare}))))
 
 (defn- inside-handler-fn?
@@ -883,7 +884,8 @@
           "[:<> ...] or a parent element, or remove the one that should not render.")
      :remounting-branch
      (str "The branches of a condition render the same child under different elements, so React mounts it again when "
-          "the condition flips, and keyboard focus inside it falls to the page. Keep the same elements around it.")
+          "the condition flips, and keyboard focus inside it falls to the page. Keep the same elements around it, "
+          "also when the wrapper's content is blank.")
      :inline-handler-logic
      (str "This inline event handler contains logic. Move the body to a named handler in the component's let "
           "or a defn-, named handle-<thing>-<event>.")
