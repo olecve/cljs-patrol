@@ -92,6 +92,26 @@ clojure -M:clj-kondo-deps:test:mutate cljs-patrol.groups.reagent -s main
 With no `-t`, it loads every test namespace under `test/`; some need clj-kondo, hence `:clj-kondo-deps`.
 [`docs/mutation-testing.md`](docs/mutation-testing.md) links to the runner's guide and reference.
 
+While iterating on a change, add `--iterate`: it reuses earlier outcomes. A plain run tests every mutant again after any
+file change. `--iterate` trusts a kill even after the test that made it changed, so run once without it before a commit.
+Check each timed-out mutant by hand: the runner counts a timeout as a kill, and a busy machine makes timeouts more
+likely.
+
+### Heavy checks
+
+The full test suite, mutation runs, comparisons against `main` on fixture or real projects, and timing runs each keep
+several cores busy for minutes. Several agents often share one machine, so:
+
+- Run one heavy check at a time, across all sessions and agents. Check `ps` for running test or mutation JVMs before you
+  start one, and wait for them. Nothing enforces this; it is an agreement.
+- Run heavy JVM jobs under `nice -n 10`, so interactive sessions keep the CPU.
+- Start with the narrowest check: the changed namespaces with `-s`, or one test namespace with `-n`. Widen to the full
+  suite before a commit. A narrow run saves little when a namespace's own tests are end-to-end, and a kill in a narrow
+  run is not always a kill in the full run, since test order and shared state can differ.
+- Never stop a process that another session started.
+- Measure timings only on a quiet machine.
+- A brief for a coding agent states the same rules and the order of its checks.
+
 ## Linting
 
 ```bash
