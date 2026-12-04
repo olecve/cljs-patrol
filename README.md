@@ -1,5 +1,9 @@
 # cljs-patrol
 
+[![Test](https://github.com/olecve/cljs-patrol/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/olecve/cljs-patrol/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/olecve/cljs-patrol)](https://github.com/olecve/cljs-patrol/releases/latest)
+[![License](https://img.shields.io/github/license/olecve/cljs-patrol)](LICENSE)
+
 Static analysis for ClojureScript UI codebases: dead and missing re-frame registrations, Spade CSS that silently matches
 nothing, accessibility mistakes in Hiccup, and conventions on docstrings, tests and layout. See
 [Rule groups](#rule-groups) for the full list.
