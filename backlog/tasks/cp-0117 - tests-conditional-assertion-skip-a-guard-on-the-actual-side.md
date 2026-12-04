@@ -15,8 +15,8 @@ references: []
 
 ### Problem
 
-`conditional-assertion` reports every conditional inside an `is` as "The expected value is computed here". A
-conditional that guards the actual value is reported too, although the expected value is a literal:
+`conditional-assertion` reports every conditional inside an `is` as "The expected value is computed here". A conditional
+that guards the actual value is reported too, although the expected value is a literal:
 
 ```clojure
 (deftest parse-failure-reports-its-code
