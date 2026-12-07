@@ -37,7 +37,7 @@
 (def ^:private let-like-heads
   "Forms whose first argument is a vector of binding pairs."
   #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first"
-    "binding" "with-open" "with-let" "with-local-vars" "doseq" "for" "dotimes"
+    "binding" "with-redefs" "with-open" "with-let" "with-local-vars" "doseq" "for" "dotimes"
     "go-loop"})
 
 (def ^:private fn-like-heads #{"fn" "fn*" "defn" "defn-" "defmacro" "defmethod"})
@@ -136,20 +136,25 @@
       {:params (unwrap-meta params)
        :body (parser/right-siblings params)})))
 
-(defn- platform-children [platform node]
-  (letfn [(project [child]
-            (if (= :reader-macro (n/tag child))
-              (let [[marker branches] (code-forms child)
-                    kind (n/string marker)]
-                (if (contains? #{"?" "?@"} kind)
-                  (let [branch (some (fn [[feature value]]
-                                       (when (contains? #{platform :default} (token-value feature)) value))
-                                     (partition 2 (code-forms branches)))]
-                    (when branch
-                      (if (= "?@" kind) (platform-children platform branch) (project branch))))
-                  [child]))
-              [child]))]
-    (mapcat project (when (some-> node n/inner?) (code-forms node)))))
+(defn- platform-children
+  ([platform node] (platform-children platform nil node))
+  ([platform ^IdentityHashMap written-branches node]
+   (letfn [(project [child]
+             (if (= :reader-macro (n/tag child))
+               (let [[marker branches] (code-forms child)
+                     kind (n/string marker)]
+                 (if (contains? #{"?" "?@"} kind)
+                   (let [branch (or (when written-branches (.get written-branches child))
+                                    (some (fn [[feature value]]
+                                            (when (contains? #{platform :default} (token-value feature)) value))
+                                          (partition 2 (code-forms branches))))]
+                     (when branch
+                       (if (= "?@" kind)
+                         (platform-children platform written-branches branch)
+                         (project branch))))
+                   [child]))
+               [child]))]
+     (mapcat project (when (some-> node n/inner?) (code-forms node))))))
 
 (def ^:private method-defining-heads
   #{"reify" "deftype" "defrecord" "extend-type" "extend-protocol" "proxy" "specify" "specify!"
@@ -194,7 +199,8 @@
     (when-let [opening (first remaining)]
       (let [node (unwrap-meta-node opening)]
         (cond
-          (= :vector (n/tag node)) [(binding-scope children node (rest remaining))]
+          ;; Defaults can call earlier parameters; keeping the whole vector errs toward a local.
+          (= :vector (n/tag node)) [(binding-scope children node remaining)]
           (and (= :list (n/tag node))
                (= :vector (some-> node children first unwrap-meta-node n/tag)))
           (mapcat #(function-scopes children (children (unwrap-meta-node %)))
@@ -213,9 +219,8 @@
          (or (and (contains? #{"->" "some->"} head) (> index 1))
              (and (= "cond->" head) (> index 2) (odd? index))))))
 
-(defn- form-scopes [loc platform]
-  (let [children (partial platform-children platform)
-        [head & arguments] (children (z/node loc))
+(defn- form-scopes [loc children]
+  (let [[head & arguments] (children (z/node loc))
         head-value (some-> head token-value)
         head-name (when (symbol? head-value) (name head-value))
         functions #(function-scopes children %)
@@ -249,6 +254,7 @@
 
       (or (contains? fn-like-heads head-name)
           (and (some-> head-name (str/starts-with? "def"))
+               (not (contains? #{"def" "defonce"} head-name))
                (not (contains? method-defining-heads head-name))))
       (let [scopes (functions (if (= "defmethod" head-name) (drop 2 arguments) arguments))]
         (if (and (contains? #{"fn" "fn*"} head-name)
@@ -259,18 +265,22 @@
       (= "catch" head-name)
       [(binding-scope children (second arguments) (drop 2 arguments))]
 
-      (contains? #{"this-as" "are"} head-name)
+      (= "this-as" head-name)
       [(binding-scope children (first arguments) (rest arguments))]
 
+      (= "are" head-name)
+      [(binding-scope children (first arguments) (take 1 (rest arguments)))]
+
       (contains? #{"amap" "areduce"} head-name)
-      (->> arguments rest (take 2) (map #(binding-scope children % (drop 3 arguments)))))))
+      (let [body (drop (if (= "areduce" head-name) 4 3) arguments)]
+        (->> arguments rest (take 2) (map #(binding-scope children % body)))))))
 
 (defn- cached-form-scopes [loc platform]
   (let [^IdentityHashMap cache @(parser/file-state [::scopes platform] (IdentityHashMap.))
         node (z/node loc)]
     (if (.containsKey cache node)
       (.get cache node)
-      (let [scopes (vec (form-scopes loc platform))]
+      (let [scopes (vec (form-scopes loc (partial platform-children platform)))]
         (.put cache node scopes)
         scopes))))
 
@@ -278,30 +288,39 @@
   "Return enclosing forms that bind bare name at loc, with their active platforms.
 
   Each result holds the binding form's loc in :form and a set of :clj and :cljs in
-  :platforms. Initializers and arity bodies are separate regions; reader conditionals
-  select binding slots and destructuring names independently on each platform."
+  :platforms. Initializers and parameter vectors with their bodies are separate regions;
+  reader conditionals select binding slots and destructuring names independently on each
+  platform. An untracked branch keeps its written regions and considers both platforms' bindings."
   [loc unqualified-name]
   (let [path (take-while some? (iterate z/up loc))
         ancestors (IdentityHashMap.)
-        active-platforms (filter #(parser/active-branch? #{(str %)} loc) [:clj :cljs])]
-    (doseq [location path] (.put ancestors (z/node location) true))
+        active-platforms (seq (filter #(parser/active-branch? #{(str %)} loc) [:clj :cljs]))
+        written-branches (when-not active-platforms (IdentityHashMap.))]
+    (doseq [location path]
+      (.put ancestors (z/node location) true)
+      (when written-branches
+        (when-let [reader (parser/branch-reader location)]
+          (.put written-branches (z/node reader) (z/node location)))))
     (into []
           (keep (fn [form]
-                  (when (= :list (z/tag form))
+                  (when (contains? #{:list :fn} (z/tag form))
                     (let [platforms
                           (into #{}
                                 (filter (fn [platform]
                                           (some (fn [{:keys [names regions]}]
                                                   (and (contains? names unqualified-name)
                                                        (some #(.containsKey ancestors %) regions)))
-                                                (cached-form-scopes form platform))))
-                                active-platforms)]
+                                                ;; Untracked regions depend on the written branch containing loc.
+                                                (if written-branches
+                                                  (form-scopes form (partial platform-children platform written-branches))
+                                                  (cached-form-scopes form platform)))))
+                                (or active-platforms [:clj :cljs]))]
                       (when (seq platforms) {:form form
                                              :platforms platforms})))))
           (rest path))))
 
 (defn- form-binds-name? [loc unqualified-name]
-  (and (= :list (z/tag loc))
+  (and (contains? #{:list :fn} (z/tag loc))
        (some (fn [platform]
                (some #(contains? (:names %) unqualified-name) (cached-form-scopes loc platform)))
              [:clj :cljs])))

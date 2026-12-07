@@ -246,6 +246,7 @@
 
   (testing "a global core call stays readable where the local does not reach it"
     (doseq [source ["(def photo [:img (assoc {} :alt \"cat\")])"
+                    "(defonce photo [:img (assoc {} :alt \"cat\")])"
                     "(let [merge (merge {:alt \"cat\"})] [:img merge])"
                     "(let [#?@(:cljs [merge (merge {:alt \"cat\"})])] [:img merge])"
                     "(let [{:keys [a] :or {a (merge {} x)}} x] [:img (merge {:alt \"cat\"})])"
@@ -288,12 +289,16 @@
   (testing "irrelevant or not-yet-bound locals leave a core map builder readable"
     (doseq [source ["(defn view [#?@(:clj [merge] :cljs [x])] [:img (merge {:tabIndex 1})])"
                     "(let [{x (identity merge)} opts] [:img (merge {:tabIndex 1})])"
-                    "(defn view [{:keys [merge] :or {merge [:img (merge {:tabIndex 1})]}}] merge)"
-                    "(with-redefs [merge custom view [:img (merge {:tabIndex 1})]] view)"
                     "(let [merge #?(:cljs (merge {:tabIndex 1}))] [:img merge])"]]
       (let [info (img-attrs-info source)]
         (is (= :map (:kind info)) source)
         (is (= #{:tabIndex} (-> info :attrs keys set))))))
+
+  (testing "parameter defaults and redefinitions conservatively hide map builders"
+    (doseq [source ["(defn view [{:keys [merge] :or {merge [:img (merge {:tabIndex 1})]}}] merge)"
+                    "(with-redefs [merge custom view [:img (merge {:tabIndex 1})]] view)"]]
+      (is (= :dynamic (:kind (img-attrs-info source)))
+          "possibly bound map builder leaves props opaque")))
 
   (testing "active parameter splices can shadow map builders"
     (let [source "(defn view [#?@(:clj [x] :cljs [merge])] [:img (merge {:tabIndex 1})])"]

@@ -114,7 +114,7 @@
         "gives nil for bare head outside candidates without reading bindings")))
 
 (defn- token-at
-  "Return the loc of the last token in source whose text is target."
+  "Return the loc of the last node in source whose text is target."
   [source target]
   (->> (iterate z/next (z/of-string source))
        (take-while (complement z/end?))
@@ -128,6 +128,8 @@
 (deftest binding-slots-exclude-values-and-var-names
   (doseq [[source bound unbound]
           [["(defn render [] [sentinel])" [] ["render" "sentinel"]]
+           ["(def render [sentinel])" [] ["render" "sentinel"]]
+           ["(defonce render [sentinel])" [] ["render" "sentinel"]]
            ["(fn render [] [sentinel])" ["render"] ["sentinel"]]
            ["(this-as receiver [sentinel])" ["receiver"] ["sentinel"]]
            ["(as-> source value transform [sentinel])" ["value"] ["transform" "sentinel"]]
@@ -229,10 +231,6 @@
   (is (= 1 (count (scopes-at "(let [map f] (let [map (map target)] map))" "map")))
       "outer binding remains active in inner initializer"))
 
-(deftest with-redefs-rebinds-vars
-  (is (empty? (scopes-at "(with-redefs [map f] (map target))" "map"))
-      "var rebinding introduces no local"))
-
 (deftest destructuring-introduces-every-local
   (doseq [name ["keyed" "symbolic" "text" "whole" "first-item" "remaining" "nested" "qualified"]]
     (is (= #{:clj :cljs}
@@ -259,9 +257,9 @@
     (is (= #{:clj :cljs} (platforms-at (str "(" head " [{:keys [map]} & rest] (map target))") "map"))
         "destructured parameter reaches function body")))
 
-(deftest function-parameter-excludes-parameter-vector
-  (is (empty? (scopes-at "(fn [{:keys [map] :or {map target}}] map)" "map"))
-      "parameter defaults precede introduced binding"))
+(deftest function-parameter-conservatively-covers-parameter-vector
+  (is (= #{:clj :cljs} (platforms-at "(fn [{:keys [map] :or {map target}}] map)" "map"))
+      "parameter defaults conservatively retain parameter bindings"))
 
 (deftest function-arities-keep-parameters-separate
   (is (= #{:clj :cljs} (platforms-at "(defn render ([map] (map target)) ([other extra] other))" "map"))
@@ -320,9 +318,9 @@
   (is (empty? (scopes-at "(reify P (run [this map] map) (other [this] (map target)))" "map"))
       "parameter cannot reach sibling method"))
 
-(deftest method-parameters-exclude-parameter-vector
-  (is (empty? (scopes-at "(reify P (run [this {:keys [map] :or {map target}}] map))" "map"))
-      "method parameter defaults precede introduced binding"))
+(deftest method-parameters-conservatively-cover-parameter-vector
+  (is (= #{:clj :cljs} (platforms-at "(reify P (run [this {:keys [map] :or {map target}}] map))" "map"))
+      "method defaults conservatively retain parameter bindings"))
 
 (deftest protocol-signatures-introduce-no-body-scope
   (is (empty? (scopes-at "(defprotocol P (run [this map] target))" "map"))
@@ -401,8 +399,8 @@
   (let [loc (token-at "(fn [{:keys [^:local target]}] nil)" "target")]
     (is (heads/locally-bound? loc "target")
         "legacy query treats declaration as bound for existing callers")
-    (is (empty? (heads/binding-scopes loc "target"))
-        "precise query excludes declaration from parameter body")))
+    (is (= #{:clj :cljs} (into #{} (mapcat :platforms) (heads/binding-scopes loc "target")))
+        "scope query conservatively includes parameter declarations")))
 
 (deftest default-resolution-uses-clojurescript-scope
   (let [loc (z/up (token-at "(fn [#?@(:clj [map] :cljs [other])] (map target))" "target"))]
@@ -539,3 +537,75 @@
         "legacy query recognizes parameter declaration")
     (is (empty? (heads/binding-scopes loc "target"))
         "signature declaration introduces no executable scope")))
+
+(defn- resolve-form [source form]
+  (heads/resolve-head (token-at source form) (parser/find-ns-info (z/of-string source))))
+
+(deftest with-redefs-names-shadow-core-heads
+  (let [source "(with-redefs [not identity] (not (= 1 2)))"
+        loc (token-at source "(not (= 1 2))")]
+    (is (= 'not (resolve-form source "(not (= 1 2))"))
+        "redefined var hides core head")
+    (is (heads/locally-bound? loc "not")
+        "legacy query retains redefined var")
+    (is (heads/bound-below? loc (z/up (z/up loc)) "not")
+        "legacy query sees redefinition below ancestor")))
+
+(deftest parameter-defaults-see-earlier-parameters
+  (doseq [source ["(fn [map {:keys [x] :or {x (map :a)}}] x)"
+                  "(defn f [map {:keys [x] :or {x (map :a)}}] x)"
+                  "(fn ([other] other) ([map {:keys [x] :or {x (map :a)}}] x))"
+                  "(defn f ([other] other) ([map {:keys [x] :or {x (map :a)}}] x))"]]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "earlier parameter hides core in destructuring default")))
+
+(deftest named-function-defaults-see-recursive-name
+  (doseq [source ["(fn map [n {:keys [x] :or {x (if (pos? n) (map 0 {:x :a}) nil)}}] x)"
+                  "(fn map ([n] n) ([n {:keys [x] :or {x (map 0 {:x :a})}}] x))"]]
+    (is (= 'map (resolve-form source "(map 0 {:x :a})"))
+        "recursive name hides core in parameter defaults")))
+
+(deftest are-template-bindings-exclude-data-rows
+  (let [source "(ns app (:require [clojure.core :refer [map]]))
+                (are [map] (seq map) (map identity [1 2]))"]
+    (is (= 'cljs.core/map (resolve-form source "(map identity [1 2])"))
+        "template binding leaves data row import visible")
+    (is (= 'map (resolve-form "(are [map] (map identity [1 2]) data)" "(map identity [1 2])"))
+        "template binding hides core inside template")))
+
+(deftest array-reduction-bindings-exclude-initializer
+  (let [source "(ns app (:require [clojure.core :refer [map]]))
+                (areduce xs i map (map identity [1 2]) map)"]
+    (is (= 'cljs.core/map (resolve-form source "(map identity [1 2])"))
+        "accumulator initializer retains imported map"))
+  (doseq [name ["i" "map"]]
+    (is (= (symbol name)
+           (resolve-form (str "(areduce xs i map initial (" name " xs))") (str "(" name " xs)")))
+        "index and accumulator bind in reduction expression")
+    (is (= (symbol "cljs.core" name)
+           (resolve-form (str "(areduce xs i map (" name " xs) map)") (str "(" name " xs)")))
+        "index and accumulator stay outside initializer")))
+
+(deftest untracked-reader-branches-retain-enclosing-bindings
+  (doseq [source ["(ns app) (let [map identity] #?(:bb (map :a)))"
+                  "(ns app) (let [map identity] #?(:clj (other) :bb (map :a)))"
+                  "(ns app) (let [map identity] #?@(:bb [(map :a)]))"
+                  "(ns app) #?(:bb (let [map identity] (map :a)))"]]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "untracked branch retains unconditional local"))
+  (doseq [platform [":clj" ":cljs"]
+          branch ["#?(:bb (map :a))" "#?@(:bb [(map :a)])"]]
+    (is (nil? (resolve-form (str "(ns app) (let [#?@(" platform " [map identity])] " branch ")") "(map :a)"))
+        "untracked branch requires agreement across platform bindings"))
+  (is (= 'cljs.core/map (resolve-form "(ns app) (let [map #?(:bb (map :a))] map)" "(map :a)"))
+      "untracked initializer stays outside its own binding"))
+
+(deftest shorthand-function-binding-forms-shadow-core-heads
+  (let [source "#(let [map (fn [f xs] xs)] (vec (map str %)))"
+        loc (token-at source "(map str %)")]
+    (is (= 'map (resolve-form source "(map str %)"))
+        "shorthand function retains enclosing let binding")
+    (is (heads/locally-bound? loc "map")
+        "legacy query recognizes shorthand binding form")
+    (is (heads/bound-below? loc (z/up (z/up (z/up loc))) "map")
+        "legacy query recognizes shorthand binding below ancestor")))
