@@ -764,13 +764,18 @@ The hint suggests a name:
 
 - "Name it `open`." drops the `!`.
 - A binding that holds a ref gets a `-ref` name, such as `root-ref`: its initializer is `use-ref`, `useRef`,
-  `create-ref` or `createRef`, or the binding is used in a `:ref` prop (`{:ref root}` or `{:ref #(reset! root %)}`).
+  `create-ref` or `createRef`, or the binding is used in a Hiccup `:ref` prop, such as `[:div {:ref root}]` or
+  `[component {:ref #(reset! root %)}]`. Only the props map immediately after a keyword or component symbol counts.
+  Quoted, discarded and `comment` bodies, and uses shadowed by another binding, do not count.
 - If the plain name is already bound in the same binding form or a visible enclosing one, the hint asks for another
-  name. A simple `atom` initializer adds a suggestion such as `open-state` (a trailing `?` is dropped).
+  name. A simple `atom` initializer adds a suggestion such as `open-state` (a trailing `?` is dropped). A suggested
+  `-ref` or `-state` name must also be free; otherwise the hint only asks for another name.
 - A `:keys`, `:syms` or `:strs` entry names a key too, so the hint adds that renaming it changes the key `:!open`, which
-  must be renamed where the map is built.
+  must be renamed where the map is built. The note preserves the effective key namespace for `:keys` and `:syms`;
+  `:strs` keys are strings without a namespace.
 
-Scope checks are conservative, not a full compiler analysis.
+When reader-conditional views give different hints for one site, a clash hint takes priority, then a ref hint, then a
+plain name. Scope checks are conservative, not a full compiler analysis.
 
 ```clojure
 ;; flagged: the atom holds a DOM node, so the hint suggests root-ref

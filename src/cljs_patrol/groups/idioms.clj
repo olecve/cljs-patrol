@@ -936,72 +936,85 @@
   "Heads whose value is a ref object, read by their bare name."
   #{"use-ref" "useRef" "create-ref" "createRef"})
 
-(defn- used-as-ref?
-  "True when a `:ref` prop inside `form` mentions the binding `text`.
+(defn- hiccup-props? [loc]
+  (when (and (= :map (z/tag loc)) (= :vector (some-> loc z/up z/tag)))
+    (let [[head props] (parser/written-child-locs (z/up loc))
+          tag (some-> head z/node heads/token-value)]
+      (and (or (keyword? tag) (symbol? tag))
+           (identical? (z/node loc) (some-> props z/node))))))
 
-  `[:div {:ref #(reset! !root %)}]` and `[:div {:ref !root}]` both store a node in it."
-  [form text]
-  (some (fn [loc]
-          (and (= :map (z/tag loc))
-               (some (fn [[k v]]
-                       (and (= :ref (heads/token-value (z/node k)))
-                            (some #(= text (parser/sym-name %)) (cons v (parser/descendant-locs v)))))
-                     (partition 2 (parser/written-child-locs loc)))))
-        (parser/descendant-locs form)))
+(defn- ref-binding-names
+  "Collect names used in evaluated Hiccup `:ref` props without an intervening binding."
+  [form]
+  (letfn [(scan [loc ref?]
+            (when-not (unevaluated? loc)
+              (let [text (when ref? (parser/sym-name loc))]
+                (concat (when (and text (not (heads/bound-below? loc form text))) [text])
+                        (if (hiccup-props? loc)
+                          (->> loc parser/written-child-locs (partition 2)
+                               (mapcat (fn [[k v]]
+                                         (concat (scan k ref?)
+                                                 (scan v (or ref? (= :ref (heads/token-value (z/node k)))))))))
+                          (mapcat #(scan % ref?) (parser/written-child-locs loc)))))))]
+    (set (scan form false))))
 
-(defn- destructured-key-kind
-  "Return `keys`, `syms` or `strs` when `site` is an entry of that destructuring vector, or nil."
+(defn- lift-binding-meta [loc]
+  (if (= :meta (some-> loc z/up z/tag))
+    (recur (z/up loc))
+    loc))
+
+(defn- destructured-key
+  "Return the effective lookup key as source text for a keyed destructuring entry, or nil."
   [site]
-  (let [entry (loop [current site]
-                (if (= :meta (some-> current z/up z/tag)) (recur (z/up current)) current))
-        container (z/up entry)
+  (let [entry (lift-binding-meta site)
+        container (some-> entry z/up lift-binding-meta)
         marker (some-> container z/left z/node heads/token-value)]
-    (when (and (= :vector (some-> container z/tag))
+    (when (and (= :vector (some-> container heads/unwrap-meta z/tag))
                (= :map (some-> container z/up z/tag))
-               (keyword? marker))
-      (#{"keys" "syms" "strs"} (name marker)))))
+               (keyword? marker)
+               (odd? (index-in-parent container)))
+      (let [value (heads/token-value (z/node site))
+            key-ns (or (namespace marker) (namespace value))
+            key-name (name value)]
+        (case (name marker)
+          "keys" (str (keyword key-ns key-name))
+          "syms" (str "'" (symbol key-ns key-name))
+          "strs" (pr-str key-name)
+          nil)))))
 
 (defn- suffixed-name [plain suffix]
   (str (cond-> plain (str/ends-with? plain "?") (subs 0 (dec (count plain)))) "-" suffix))
 
 (defn- bang-binding-hint
-  "Suggest a name for the binding `text`, given what it holds and whether its plain name is taken."
-  [text clash? ref? atom? key-kind]
+  "Suggest a name and a merge priority: clash, ref, then plain."
+  [text taken? ref? atom? key]
   (let [plain (subs text 1)
-        base (cond
-               ref? (str "Name it `" (suffixed-name plain "ref") "`: it holds a ref.")
-               (and clash? atom?) (str "`" plain "` is already bound; pick another name, such as `"
-                                       (suffixed-name plain "state") "`.")
-               clash? (str "`" plain "` is already bound; pick another name.")
-               :else (str "Name it `" plain "`."))
-        key-note (case key-kind
-                   "keys" (str " It also renames the key `:" text "`; rename it where the map is built.")
-                   "syms" (str " It also renames the key `'" text "`; rename it where the map is built.")
-                   "strs" (str " It also renames the key `\"" text "\"`; rename it where the map is built.")
-                   nil)]
-    (str base key-note)))
+        suggested (if ref? (suffixed-name plain "ref") plain)
+        clash? (taken? suggested)
+        state (when (and clash? atom? (not ref?)) (suffixed-name plain "state"))
+        base (if clash?
+               (str "`" suggested "` is already bound; pick another name"
+                    (when (and state (not (taken? state))) (str ", such as `" state "`")) ".")
+               (str "Name it `" suggested "`" (if ref? ": it holds a ref." ".")))]
+    {:hint (str base (when key (str " It also renames the key `" key "`; rename it where the map is built.")))
+     ::hint-priority (cond clash? 2 ref? 1 :else 0)}))
 
-(defn- bang-binding-finding [form file sites [site init]]
+(defn- bang-binding-finding [form file names refs [site init]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
     (when (and text (str/starts-with? text "!") (> (count text) 1))
-      (let [plain (subs text 1)
-            clash? (or (some #(= plain (binding-site-name (first %))) sites)
-                       (heads/locally-bound? site plain))
+      (let [taken? #(or (contains? names %) (heads/locally-bound? site %))
             init-head (when (= :list (some-> init z/tag)) (some-> init z/down parser/sym-name))
-            ref? (or (contains? ref-initializers init-head) (used-as-ref? form text))
+            ref? (or (contains? ref-initializers init-head) (contains? @refs text))
             [row col] (parser/position site)]
-        (cond-> {:type :bang-prefixed-binding
-                 :kw (symbol text)
-                 :form (parser/normalize-form (z/string form))
-                 :file file
-                 :row row
-                 :col col
-                 :hint (bang-binding-hint text clash? ref? (= "atom" init-head) (destructured-key-kind site))}
+        (cond-> (merge {:type :bang-prefixed-binding
+                        :kw (symbol text)
+                        :form (parser/normalize-form (z/string form))
+                        :file file
+                        :row row
+                        :col col}
+                       (bang-binding-hint text taken? ref? (= "atom" init-head) (destructured-key site)))
           (parser/top-level-name form) (assoc :test (parser/top-level-name form)))))))
-
-(defn- clash-finding? [finding]
-  (str/includes? (:hint finding) "already bound"))
 
 (defn- bang-binding-findings [loc ns-info file]
   (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
@@ -1012,13 +1025,15 @@
                        [parser/clj-view parser/cljs-view])
                   [loc])
           findings (mapcat (fn [form]
-                             (let [sites (vec (form-binding-sites form head))]
-                               (keep #(bang-binding-finding loc file sites %) sites)))
+                             (let [sites (vec (form-binding-sites form head))
+                                   names (set (map (comp binding-site-name first) sites))
+                                   refs (delay (ref-binding-names form))]
+                               (keep #(bang-binding-finding loc file names refs %) sites)))
                            forms)]
       (->> findings
            (group-by (juxt :row :col :kw))
            vals
-           (map (fn [same] (or (first (filter clash-finding? same)) (first same)))) ; mutate: skip first: one site's findings differ only in hint
+           (map #(dissoc (apply max-key ::hint-priority %) ::hint-priority))
            (sort-by (juxt :row :col))))))
 
 (defn- handle [min-calls loc ns-info file]
