@@ -106,7 +106,7 @@
       current)))
 
 (defn- arity-list-node? [node]
-  (and (= :list (n/tag node))
+  (and (contains? #{:list :fn} (n/tag node))
        (= :vector (some-> (first (code-forms node)) unwrap-meta-node n/tag))))
 
 (defn- arity-nodes
@@ -132,29 +132,33 @@
   (let [locs (take-while some? (iterate z/right start))]
     (for [opening (arity-nodes (map z/node locs))
           :let [loc (first (filter #(identical? opening (z/node %)) locs))
-                params (if (= :list (n/tag opening)) (z/down loc) loc)]]
+                params (if (contains? #{:list :fn} (n/tag opening)) (z/down loc) loc)]]
       {:params (unwrap-meta params)
        :body (parser/right-siblings params)})))
 
-(defn- platform-children
-  ([platform node] (platform-children platform nil node))
-  ([platform ^IdentityHashMap written-branches node]
-   (letfn [(project [child]
-             (if (= :reader-macro (n/tag child))
-               (let [[marker branches] (code-forms child)
-                     kind (n/string marker)]
-                 (if (contains? #{"?" "?@"} kind)
-                   (let [branch (or (when written-branches (.get written-branches child))
-                                    (some (fn [[feature value]]
-                                            (when (contains? #{platform :default} (token-value feature)) value))
-                                          (partition 2 (code-forms branches))))]
-                     (when branch
-                       (if (= "?@" kind)
-                         (platform-children platform written-branches branch)
-                         (project branch))))
-                   [child]))
-               [child]))]
-     (mapcat project (when (some-> node n/inner?) (code-forms node))))))
+(defn- platform-children [platform ^IdentityHashMap branches ^IdentityHashMap untracked node]
+  (letfn [(project [child]
+            (if (= :reader-macro (n/tag child))
+              (let [[marker alternatives] (code-forms child)
+                    kind (n/string marker)]
+                (if (contains? #{"?" "?@"} kind)
+                  (let [pairs (partition 2 (code-forms alternatives))
+                        _ (when-not (.containsKey branches child)
+                            (let [unknown (keep (fn [[feature value]]
+                                                  (when-not (contains? #{:clj :cljs} (token-value feature)) value))
+                                                pairs)]
+                              (when (seq unknown) (.put untracked child unknown))))
+                        branch (or (.get branches child)
+                                   (some (fn [[feature value]]
+                                           (when (contains? #{platform :default} (token-value feature)) value))
+                                         pairs))]
+                    (when branch
+                      (if (= "?@" kind)
+                        (platform-children platform branches untracked branch)
+                        (project branch))))
+                  [child]))
+              [child]))]
+    (mapcat project (when (some-> node n/inner?) (code-forms node)))))
 
 (def ^:private method-defining-heads
   #{"reify" "deftype" "defrecord" "extend-type" "extend-protocol" "proxy" "specify" "specify!"
@@ -176,8 +180,8 @@
   "Return true when loc defines a method or signature, including through reader conditionals."
   [loc]
   (let [parent (form-parent loc)]
-    (and (= :list (z/tag loc))
-         (= :list (some-> parent z/tag))
+    (and (contains? #{:list :fn} (z/tag loc))
+         (contains? #{:list :fn} (some-> parent z/tag))
          (contains? method-defining-heads (some-> parent z/down parser/sym-name)))))
 
 (defn- binding-scope [children binding regions]
@@ -191,7 +195,7 @@
        (when value
          (if (= :let (token-value binding))
            (sequential-scopes children (children value) regions)
-           [(binding-scope children binding regions)]))
+           [(binding-scope children binding (cons binding regions))]))
        (sequential-scopes children later body)))))
 
 (defn- function-scopes [children arguments]
@@ -201,23 +205,11 @@
         (cond
           ;; Defaults can call earlier parameters; keeping the whole vector errs toward a local.
           (= :vector (n/tag node)) [(binding-scope children node remaining)]
-          (and (= :list (n/tag node))
+          (and (contains? #{:list :fn} (n/tag node))
                (= :vector (some-> node children first unwrap-meta-node n/tag)))
           (mapcat #(function-scopes children (children (unwrap-meta-node %)))
-                  (filter #(= :list (n/tag (unwrap-meta-node %))) remaining))
+                  (filter #(contains? #{:list :fn} (n/tag (unwrap-meta-node %))) remaining))
           :else (recur (next remaining)))))))
-
-(defn- threaded-as->? [loc children]
-  (let [parent (form-parent loc)
-        forms (children (some-> parent z/node))
-        head-value (some-> forms first token-value)
-        head (when (symbol? head-value) (name head-value))
-        index (->> forms
-                   (take-while #(not (identical? (unwrap-meta-node %) (z/node loc))))
-                   count)]
-    (and (= :list (some-> parent z/tag))
-         (or (and (contains? #{"->" "some->"} head) (> index 1))
-             (and (= "cond->" head) (> index 2) (odd? index))))))
 
 (defn- form-scopes [loc children]
   (let [[head & arguments] (children (z/node loc))
@@ -246,8 +238,10 @@
               (mapcat #(functions (rest (children %))) definitions)))
 
       (= "as->" head-name)
-      (let [remaining (if (threaded-as->? loc children) arguments (rest arguments))]
-        [(binding-scope children (first remaining) (rest remaining))])
+      ;; A surrounding macro can supply an unwritten argument; either symbol may be the name.
+      (for [[binding & remaining] (take 2 (take-while seq (iterate rest arguments)))
+            :when (symbol? (some-> binding unwrap-meta-node token-value))]
+        (binding-scope children binding remaining))
 
       (contains? #{"deftype" "defrecord"} head-name)
       [(binding-scope children (second arguments) (drop 2 arguments))]
@@ -275,12 +269,30 @@
       (let [body (drop (if (= "areduce" head-name) 4 3) arguments)]
         (->> arguments rest (take 2) (map #(binding-scope children % body)))))))
 
+(defn- possible-form-scopes [loc platform ^IdentityHashMap written-branches]
+  ;; Project alternatives separately so splices cannot move a name into a value slot.
+  (letfn [(scopes [^IdentityHashMap branches]
+            (let [untracked (IdentityHashMap.)
+                  children (partial platform-children platform branches untracked)
+                  result (vec (form-scopes loc children))]
+              (if-let [[reader alternatives] (first untracked)]
+                (mapcat (fn [branch]
+                          (let [choices (IdentityHashMap. branches)]
+                            ;; A nil choice records the ordinary projection without making it a binding.
+                            (.put choices reader branch)
+                            (scopes choices)))
+                        (cons nil alternatives))
+                result)))]
+    (scopes (if written-branches
+              (IdentityHashMap. written-branches)
+              (IdentityHashMap.)))))
+
 (defn- cached-form-scopes [loc platform]
   (let [^IdentityHashMap cache @(parser/file-state [::scopes platform] (IdentityHashMap.))
         node (z/node loc)]
     (if (.containsKey cache node)
       (.get cache node)
-      (let [scopes (vec (form-scopes loc (partial platform-children platform)))]
+      (let [scopes (vec (possible-form-scopes loc platform nil))]
         (.put cache node scopes)
         scopes))))
 
@@ -290,7 +302,8 @@
   Each result holds the binding form's loc in :form and a set of :clj and :cljs in
   :platforms. Initializers and parameter vectors with their bodies are separate regions;
   reader conditionals select binding slots and destructuring names independently on each
-  platform. An untracked branch keeps its written regions and considers both platforms' bindings."
+  platform. Unknown features contribute possible bindings on both platforms. An untracked
+  branch keeps its written regions and considers both platforms' bindings."
   [loc unqualified-name]
   (let [path (take-while some? (iterate z/up loc))
         ancestors (IdentityHashMap.)
@@ -312,7 +325,7 @@
                                                        (some #(.containsKey ancestors %) regions)))
                                                 ;; Untracked regions depend on the written branch containing loc.
                                                 (if written-branches
-                                                  (form-scopes form (partial platform-children platform written-branches))
+                                                  (possible-form-scopes form platform written-branches)
                                                   (cached-form-scopes form platform)))))
                                 (or active-platforms [:clj :cljs]))]
                       (when (seq platforms) {:form form
@@ -403,7 +416,7 @@
    (let [scopes (delay (binding-scopes loc (some-> loc z/down parser/sym-name)))
          tagged-info (if (:platform-ns-info ns-info)
                        (update ns-info :platform-ns-info
-                               #(into {} (map (fn [[platform info]] [platform (assoc info ::platform platform)])) %))
+                               #(into {} (map (fn [[platform info]] [platform (when info (assoc info ::platform platform))])) %))
                        ns-info)
          resolve-in (fn [info]
                       (let [local? (fn [head]

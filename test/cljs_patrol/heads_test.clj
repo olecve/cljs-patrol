@@ -132,7 +132,7 @@
            ["(defonce render [sentinel])" [] ["render" "sentinel"]]
            ["(fn render [] [sentinel])" ["render"] ["sentinel"]]
            ["(this-as receiver [sentinel])" ["receiver"] ["sentinel"]]
-           ["(as-> source value transform [sentinel])" ["value"] ["transform" "sentinel"]]
+           ["(as-> source value transform [sentinel])" ["source" "value"] ["transform" "sentinel"]]
            ["(amap values index result [sentinel])" ["index" "result"] ["values" "sentinel"]]
            ["(areduce values index result initial [sentinel])" ["index" "result"] ["values" "initial" "sentinel"]]]
           :let [loc (token-at source "sentinel")]]
@@ -223,9 +223,9 @@
   (is (empty? (scopes-at "(let [value (map target) map f] value)" "map"))
       "later binding cannot reach earlier initializer"))
 
-(deftest sequential-binding-excludes-binding-pattern
-  (is (empty? (scopes-at "(let [{:keys [map] :or {map target}} value] map)" "map"))
-      "destructuring defaults precede introduced binding"))
+(deftest sequential-binding-conservatively-covers-binding-pattern
+  (is (= #{:clj :cljs} (platforms-at "(let [{:keys [map] :or {map target}} value] map)" "map"))
+      "destructuring defaults retain possible earlier locals"))
 
 (deftest nested-shadowing-preserves-outer-binding-in-initializer
   (is (= 1 (count (scopes-at "(let [map f] (let [map (map target)] map))" "map")))
@@ -292,8 +292,8 @@
 (deftest as-thread-name-binds-steps
   (is (= #{:clj :cljs} (platforms-at "(as-> value map (map target))" "map"))
       "thread name reaches steps")
-  (is (empty? (scopes-at "(as-> value map (map target))" "value"))
-      "first argument introduces no binding"))
+  (is (= #{:clj :cljs} (platforms-at "(as-> value map (map target))" "value"))
+      "first symbol conservatively counts as possible threaded name"))
 
 (deftest as-thread-name-excludes-first-argument
   (is (empty? (scopes-at "(as-> (map target) map (f map))" "map"))
@@ -609,3 +609,111 @@
         "legacy query recognizes shorthand binding form")
     (is (heads/bound-below? loc (z/up (z/up (z/up loc))) "map")
         "legacy query recognizes shorthand binding below ancestor")))
+
+(deftest destructuring-defaults-see-earlier-locals
+  (let [source "(let [[map {:keys [x] :or {x (map :a)}}] [identity {}]] x)"
+        loc (token-at source "(map :a)")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "earlier destructured local hides core in default")
+    (is (= #{:clj :cljs} (into #{} (mapcat :platforms) (heads/binding-scopes loc "map")))
+        "binding pattern belongs to its own region")))
+
+(deftest let-like-patterns-cover-defaults-without-covering-initializers
+  (doseq [head ["let" "loop" "for" "with-let"]
+          :let [source (str "(ns app (:require [library.core :refer [map]])) (" head
+                            " [{:keys [map x] :or {x (map :default)}} (map :initial)] x)")]]
+    (is (= 'map (resolve-form source "(map :default)"))
+        "uncertain default retains local before import")
+    (is (= 'library.core/map (resolve-form source "(map :initial)"))
+        "initializer remains outside its own pattern region")))
+
+(deftest shorthand-method-parents-retain-parameters
+  (let [source "#(reify P (run [this not] (not (= 1 2))))"]
+    (is (= 'not (resolve-form source "(not (= 1 2))"))
+        "shorthand method parent keeps local head")
+    (is (heads/locally-bound? (token-at source "(not (= 1 2))") "not")
+        "legacy query keeps shorthand method parameter")
+    (is (= 'map (resolve-form "#(-> % (as-> map (map :a)))" "(map :a)"))
+        "shorthand threading parent keeps local head")))
+
+(deftest shorthand-contexts-preserve-binding-families
+  (doseq [[source form name]
+          [["#(as-> % map (map :a))" "(map :a)" 'map]
+           ["#(let [[map {:keys [x] :or {x (map :a)}}] %] x)" "(map :a)" 'map]
+           ["#(extend-type T P #?(:cljs (run [this not] (not %))))" "(not %)" 'not]]]
+    (is (= name (resolve-form source form))
+        "shorthand context preserves method, thread and pattern bindings")))
+
+(deftest nested-threading-retains-as-thread-name
+  (is (= 'map (resolve-form "(-> identity (cond-> true (as-> map (map :a))))" "(map :a)"))
+      "implicit nested thread value cannot hide written name"))
+
+(deftest as-thread-symbols-bind-without-parent-position-inference
+  (doseq [source ["(as-> map other (map :a))"
+                  "(as-> value map (map :a))"
+                  "(custom-thread value (as-> map (map :a)))"
+                  "(->> value (as-> map (map :a)))"
+                  "(cond->> value true (as-> map (map :a)))"]]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "either initial symbol may bind remaining arguments"))
+  (is (= 'cljs.core/map (resolve-form "(as-> (map :a) map (f map))" "(map :a)"))
+      "later symbol cannot reach earlier argument"))
+
+(deftest unknown-reader-binding-slots-remain-local
+  (let [source "(ns app) (let [#?@(:bb [map identity])] #?(:bb (map :a)))"
+        loc (token-at source "(map :a)")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "untracked binding hides core in another untracked reader")
+    (is (= #{:clj :cljs} (into #{} (mapcat :platforms) (heads/binding-scopes loc "map")))
+        "untracked binding counts on both platforms")
+    (is (heads/locally-bound? loc "map")
+        "legacy local query keeps untracked binding")
+    (is (heads/bound-below? loc (z/up (z/up (z/up (z/up loc)))) "map")
+        "legacy ancestor query keeps untracked binding")))
+
+(deftest unknown-reader-features-preserve-binding-families
+  (doseq [feature [":bb" ":default" ":default-only" ":custom"]
+          shape ["(let [#?(FEATURE map :clj other :cljs another) identity] (map :a))"
+                 "(let [#?@(FEATURE [map identity] :clj [other f]) next (map :a)] next)"
+                 "(fn [{:keys [#?(FEATURE map :cljs other)]}] (map :a))"
+                 "(let [#?@(FEATURE [#?(:custom map) identity])] (map :a))"]
+          :let [source (.replace shape "FEATURE" feature)
+                loc (token-at source "(map :a)")]]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "unknown feature keeps local through conditional, splice and destructuring")
+    (is (= #{:clj :cljs} (into #{} (mapcat :platforms) (heads/binding-scopes loc "map")))
+        "possible unknown binding reaches every platform")
+    (is (heads/locally-bound? loc "map")
+        "legacy query keeps every unknown binding shape")))
+
+(deftest missing-platform-context-keeps-unknown-namespace-fallback
+  (let [source "#?(:cljs (ns app)) (map identity xs)"
+        loc (token-at source "(map identity xs)")
+        info (parser/find-ns-info (z/of-string source))]
+    (is (nil? (heads/resolve-head loc info))
+        "missing clojure context cannot establish core agreement")
+    (is (nil? (heads/resolve-head loc info #{'cljs.core/map}))
+        "candidate resolution retains unknown namespace fallback")))
+
+(deftest missing-platform-contexts-cannot-establish-import-agreement
+  (doseq [platform [":clj" ":cljs"]
+          :let [source (str "#?(" platform " (ns app (:require [clojure.core :refer [map]]))) (map :a)")
+                loc (token-at source "(map :a)")
+                info (parser/find-ns-info (z/of-string source))]]
+    (is (nil? (heads/resolve-head loc info))
+        "either missing context prevents agreement with explicit import")
+    (is (nil? (heads/resolve-head loc info #{'cljs.core/map} (constantly false)))
+        "caller predicate preserves unknown context fallback")))
+
+(deftest untracked-regions-retain-written-nested-branches
+  (doseq [feature [":bb" ":default-only" ":custom"]
+          platform [":clj" ":cljs"]
+          wrapper ["#?(FEATURE #?(PLATFORM (map :a)))"
+                   "#?@(FEATURE [#?(PLATFORM (map :a))])"]
+          :let [branch (-> wrapper (.replace "FEATURE" feature) (.replace "PLATFORM" platform))
+                source (str "(ns app) (let [map identity] " branch ")")
+                loc (token-at source "(map :a)")]]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "untracked region retains local inside written nested branch")
+    (is (= #{:clj :cljs} (into #{} (mapcat :platforms) (heads/binding-scopes loc "map")))
+        "written nested region keeps both platform bindings possible")))
