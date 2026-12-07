@@ -1692,14 +1692,62 @@
       "unbound plain name is the suggested name"))
 
 (deftest bang-prefixed-same-form-clash
-  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+  (is (= "`open` is already bound; pick another name, such as `open-state`."
          (:hint (first (bang-bindings "(let [open false !open (atom false)] !open)"))))
-      "atom initializer suggests a ref name on a clash"))
+      "atom initializer suggests a state name on a clash"))
 
 (deftest bang-prefixed-use-ref-clash
-  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+  (is (= "Name it `open-ref`: it holds a ref."
          (:hint (first (bang-bindings "(fn [open] (let [!open (hooks/use-ref nil)] !open))"))))
       "use-ref initializer suggests a ref name on an enclosing clash"))
+
+(deftest bang-prefixed-use-ref-hint
+  (is (= "Name it `answer-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!answer (use-ref nil)] [:div {:ref !answer}])"))))
+      "use-ref initializer suggests a ref name without a clash"))
+
+(deftest bang-prefixed-create-ref-hint
+  (is (= "Name it `root-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!root (react/createRef)] !root)"))))))
+
+(deftest bang-prefixed-ref-callback-hint
+  (is (= "Name it `root-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!root (atom nil)] [:div {:ref #(reset! !root %)}])"))))
+      "atom filled by a ref callback holds a ref"))
+
+(deftest bang-prefixed-ref-prop-hint
+  (is (= "Name it `input-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!input (atom nil)] [:input {:ref !input}])"))))))
+
+(deftest bang-prefixed-ref-in-other-prop-is-state
+  (is (= "Name it `open`."
+         (:hint (first (bang-bindings "(let [!open (atom false)] [:div {:on-click #(swap! !open not)}])"))))
+      "atom used outside a ref prop keeps the plain name"))
+
+(deftest bang-prefixed-question-mark-state-clash
+  (is (= "`open?` is already bound; pick another name, such as `open-state`."
+         (:hint (first (bang-bindings "(let [open? false !open? (atom false)] @!open?)"))))
+      "state suffix drops the question mark"))
+
+(deftest bang-prefixed-keys-entry-hint
+  (is (= "Name it `source`. It also renames the key `:!source`; rename it where the map is built."
+         (:hint (first (bang-bindings "(fn [{:keys [!source]}] !source)"))))))
+
+(deftest bang-prefixed-keys-entry-with-metadata-hint
+  (is (= "Name it `source`. It also renames the key `:!source`; rename it where the map is built."
+         (:hint (first (bang-bindings "(fn [{:keys [^js !source]}] !source)"))))))
+
+(deftest bang-prefixed-syms-entry-hint
+  (is (= "Name it `source`. It also renames the key `'!source`; rename it where the map is built."
+         (:hint (first (bang-bindings "(fn [{:syms [!source]}] !source)"))))))
+
+(deftest bang-prefixed-strs-entry-hint
+  (is (= "Name it `source`. It also renames the key `\"!source\"`; rename it where the map is built."
+         (:hint (first (bang-bindings "(fn [{:strs [!source]}] !source)"))))))
+
+(deftest bang-prefixed-vector-destructuring-has-no-key-note
+  (is (= "Name it `source`."
+         (:hint (first (bang-bindings "(fn [[!source]] !source)"))))))
 
 (deftest bang-prefixed-generic-clash
   (is (= "`open` is already bound; pick another name."
@@ -1816,7 +1864,7 @@
       "binding forms inside case constants are data"))
 
 (deftest bang-prefixed-metadata-keys-clash
-  (is (= "`open` is already bound; pick another name."
+  (is (= "`open` is already bound; pick another name. It also renames the key `:!open`; rename it where the map is built."
          (:hint (first (bang-bindings "(let [{:keys [^String open !open]} {}] [open !open])"))))
       "metadata wrapped key name prevents a conflicting suggestion"))
 
@@ -1862,7 +1910,7 @@
       "symbol named keys binds a local and its lookup expression binds nothing"))
 
 (deftest bang-prefixed-def-initializer-clash
-  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+  (is (= "`open` is already bound; pick another name, such as `open-state`."
          (:hint (first (bang-bindings "(let [open false] (def !open \"State.\" (atom false)))"))))
       "def initializer follows its name and optional docstring"))
 
@@ -1926,7 +1974,7 @@
       "conditional docstring preserves following parameters once"))
 
 (deftest bang-prefixed-enclosing-metadata-key-clash
-  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+  (is (= "`open` is already bound; pick another name, such as `open-state`."
          (:hint (first (bang-bindings "(let [{:keys [^String open]} {}] (let [!open (atom open)] @!open))"))))
       "enclosing metadata wrapped key prevents a conflicting suggestion"))
 

@@ -760,20 +760,36 @@ Reports names in `let`, `letfn`, `loop`, `binding`, `when-let`, `if-let`, `when-
 destructuring count, including `:keys`, `:as` and vectors. Each binding is reported once; an `:or` key binds nothing, so
 it adds no finding.
 
-The hint says, for example, "Name it `open`." If `open` is already bound in the same binding form or a visible enclosing
-one, it asks for another name. A simple `atom` or `use-ref` initializer adds a suggestion such as `open-ref`. Scope
-checks are conservative, not a full compiler analysis.
+The hint suggests a name:
+
+- "Name it `open`." drops the `!`.
+- A binding that holds a ref gets a `-ref` name, such as `root-ref`: its initializer is `use-ref`, `useRef`,
+  `create-ref` or `createRef`, or the binding is used in a `:ref` prop (`{:ref root}` or `{:ref #(reset! root %)}`).
+- If the plain name is already bound in the same binding form or a visible enclosing one, the hint asks for another
+  name. A simple `atom` initializer adds a suggestion such as `open-state` (a trailing `?` is dropped).
+- A `:keys`, `:syms` or `:strs` entry names a key too, so the hint adds that renaming it changes the key `:!open`, which
+  must be renamed where the map is built.
+
+Scope checks are conservative, not a full compiler analysis.
 
 ```clojure
-;; flagged: open is already bound, so the hint suggests open-ref
+;; flagged: the atom holds a DOM node, so the hint suggests root-ref
+(let [!root (atom nil)]
+  [:div {:ref #(reset! !root %)}])
+
+;; fix
+(let [root-ref (atom nil)]
+  [:div {:ref #(reset! root-ref %)}])
+
+;; flagged: open is already bound, so the hint suggests open-state
 (let [open false
       !open (atom open)]
   @!open)
 
 ;; fix
 (let [open false
-      open-ref (atom open)]
-  @open-ref)
+      open-state (atom open)]
+  @open-state)
 ```
 
 There is no general per-rule off-by-default mechanism. This rule runs in the cleanup tier and does not fail a normal

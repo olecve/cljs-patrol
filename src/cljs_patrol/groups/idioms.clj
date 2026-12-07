@@ -932,6 +932,55 @@
                                (cons [fn-name nil] (params arguments))))))
       (paired-binding-sites (first args)))))
 
+(def ^:private ref-initializers
+  "Heads whose value is a ref object, read by their bare name."
+  #{"use-ref" "useRef" "create-ref" "createRef"})
+
+(defn- used-as-ref?
+  "True when a `:ref` prop inside `form` mentions the binding `text`.
+
+  `[:div {:ref #(reset! !root %)}]` and `[:div {:ref !root}]` both store a node in it."
+  [form text]
+  (some (fn [loc]
+          (and (= :map (z/tag loc))
+               (some (fn [[k v]]
+                       (and (= :ref (heads/token-value (z/node k)))
+                            (some #(= text (parser/sym-name %)) (cons v (parser/descendant-locs v)))))
+                     (partition 2 (parser/written-child-locs loc)))))
+        (parser/descendant-locs form)))
+
+(defn- destructured-key-kind
+  "Return `keys`, `syms` or `strs` when `site` is an entry of that destructuring vector, or nil."
+  [site]
+  (let [entry (loop [current site]
+                (if (= :meta (some-> current z/up z/tag)) (recur (z/up current)) current))
+        container (z/up entry)
+        marker (some-> container z/left z/node heads/token-value)]
+    (when (and (= :vector (some-> container z/tag))
+               (= :map (some-> container z/up z/tag))
+               (keyword? marker))
+      (#{"keys" "syms" "strs"} (name marker)))))
+
+(defn- suffixed-name [plain suffix]
+  (str (cond-> plain (str/ends-with? plain "?") (subs 0 (dec (count plain)))) "-" suffix))
+
+(defn- bang-binding-hint
+  "Suggest a name for the binding `text`, given what it holds and whether its plain name is taken."
+  [text clash? ref? atom? key-kind]
+  (let [plain (subs text 1)
+        base (cond
+               ref? (str "Name it `" (suffixed-name plain "ref") "`: it holds a ref.")
+               (and clash? atom?) (str "`" plain "` is already bound; pick another name, such as `"
+                                       (suffixed-name plain "state") "`.")
+               clash? (str "`" plain "` is already bound; pick another name.")
+               :else (str "Name it `" plain "`."))
+        key-note (case key-kind
+                   "keys" (str " It also renames the key `:" text "`; rename it where the map is built.")
+                   "syms" (str " It also renames the key `'" text "`; rename it where the map is built.")
+                   "strs" (str " It also renames the key `\"" text "\"`; rename it where the map is built.")
+                   nil)]
+    (str base key-note)))
+
 (defn- bang-binding-finding [form file sites [site init]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
@@ -939,8 +988,8 @@
       (let [plain (subs text 1)
             clash? (or (some #(= plain (binding-site-name (first %))) sites)
                        (heads/locally-bound? site plain))
-            ref-init? (and (= :list (some-> init z/tag))
-                           (contains? #{"atom" "use-ref"} (some-> init z/down parser/sym-name)))
+            init-head (when (= :list (some-> init z/tag)) (some-> init z/down parser/sym-name))
+            ref? (or (contains? ref-initializers init-head) (used-as-ref? form text))
             [row col] (parser/position site)]
         (cond-> {:type :bang-prefixed-binding
                  :kw (symbol text)
@@ -948,10 +997,7 @@
                  :file file
                  :row row
                  :col col
-                 :hint (if clash?
-                         (str "`" plain "` is already bound; pick another name"
-                              (if ref-init? (str ", such as `" plain "-ref`.") "."))
-                         (str "Name it `" plain "`."))}
+                 :hint (bang-binding-hint text clash? ref? (= "atom" init-head) (destructured-key-kind site))}
           (parser/top-level-name form) (assoc :test (parser/top-level-name form)))))))
 
 (defn- clash-finding? [finding]
