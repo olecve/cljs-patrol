@@ -241,6 +241,28 @@
   (is (= [0 0 0]
          (counts (str referred-ns "(is (clojure.core/= :ok (when ok (f))))")))))
 
+(deftest guard-in-cljs-qualified-comparison-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (cljs.core/= :ok (when ok (f))))")))))
+
+(deftest guard-in-numeric-comparison-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (== 42 (when ok (f))))")))))
+
+(deftest conditional-in-locally-bound-comparison-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(let [= checks/=] (is (= :mode (if flag expected-a expected-b))))")))))
+
+(deftest conditional-in-referred-project-comparison-is-reported
+  (is (= [0 0 1]
+         (counts (str "(ns app.core-test (:refer-clojure :exclude [=]) (:require [clojure.test :refer [is]]"
+                      " [app.checks :refer [=]]))"
+                      "(is (= :mode (if flag expected-a expected-b)))")))))
+
+(deftest call-named-quote-is-not-literal
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= (checks/quote input) (if flag expected-a expected-b)))")))))
+
 (deftest conditional-in-project-comparison-is-reported
   (is (= [0 0 1]
          (counts (str referred-ns "(is (checks/= :mode (if flag expected-a expected-b)))")))

@@ -178,10 +178,8 @@
                  (parser/descendant-locs loc))))
 
 (def ^:private comparison-heads
-  "Core comparisons, written bare or qualified, whose literal argument states the expected value."
-  (set (for [prefix ["" "clojure.core/" "cljs.core/"]
-             comparison ["=" "not=" "=="]]
-         (str prefix comparison))))
+  "Core comparisons whose literal argument states the expected value."
+  #{'cljs.core/= 'cljs.core/not= 'cljs.core/==})
 
 (defn- literal-value?
   "True when `loc` is written out as a value: a scalar, a quoted form, or a collection of those."
@@ -192,7 +190,7 @@
       :token (not (symbol? (try (z/sexpr loc) (catch Exception _ :auto-resolved))))
       (:vector :set :map) (every? literal-value? children)
       (:meta :namespaced-map) (boolean (some-> (last children) literal-value?))
-      :list (or (empty? children) (= "quote" (parser/sym-name (first children))))
+      :list (or (empty? children) (= "quote" (z/string (first children))))
       false)))
 
 (defn- actual-sides
@@ -200,13 +198,12 @@
 
   In `(is (= :ok (when (map? result) (:code result))))` the literal is the expectation, so the `when` only guards the
   actual value: when it does not hold, the comparison fails rather than being skipped."
-  [is-loc]
+  [is-loc ns-info]
   (let [comparison (second (parser/written-child-locs is-loc))
-        [head & arguments] (when (= :list (some-> comparison z/tag))
-                             (parser/written-child-locs comparison))]
-    (when (and (= :token (some-> head z/tag))
-               (contains? comparison-heads (z/string head))
-               (some literal-value? arguments))
+        arguments (when (= :list (some-> comparison z/tag))
+                    (rest (parser/written-child-locs comparison)))]
+    (when (and (some literal-value? arguments)
+               (heads/resolve-head comparison ns-info comparison-heads))
       (map z/node (remove literal-value? arguments)))))
 
 (defn- inside-any?
@@ -222,14 +219,12 @@
   "Return the conditional an assertion computes its expectation with, or nil."
   [lint-as loc ns-info]
   (when (= "is" (test-head lint-as loc ns-info))
-    (let [actual-nodes (actual-sides loc)]
-      (->> loc
-           parser/descendant-locs
-           (filter #(and (= :list (z/tag %))
-                         (contains? conditional-heads (parser/sym-name (z/down %)))
-                         (not (inside-function-literal? % loc))
-                         (not (inside-any? % loc actual-nodes))))
-           first))))
+    (when-let [conditionals (seq (filter #(and (= :list (z/tag %))
+                                               (contains? conditional-heads (parser/sym-name (z/down %)))
+                                               (not (inside-function-literal? % loc)))
+                                         (parser/descendant-locs loc)))]
+      (let [actual-nodes (actual-sides loc ns-info)]
+        (first (remove #(inside-any? % loc actual-nodes) conditionals))))))
 
 (def ^:private branch-heads #{"if" "if-not" "cond" "condp" "case"})
 
