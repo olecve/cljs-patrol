@@ -274,74 +274,34 @@
 
 (def ^:private max-form-scope-alternatives 8)
 
-(defn- reader-union-children [node]
-  (letfn [(expand [child]
-            (if (and (= :reader-macro (n/tag child))
-                     (contains? #{"?" "?@"} (some-> child code-forms first n/string)))
-              (let [[marker alternatives] (code-forms child)]
-                (->> alternatives
-                     code-forms
-                     (partition 2)
-                     (mapcat (fn [[_ branch]]
-                               (if (= "?@" (n/string marker))
-                                 (reader-union-children branch)
-                                 (expand branch))))))
-              [child]))]
-    (mapcat expand (when (some-> node n/inner?) (code-forms node)))))
+(defn- binding-form?
+  "True when the form at `loc` introduces local bindings, by its head or as a method definition."
+  [loc]
+  (let [head-value (some-> loc z/node code-forms first token-value)
+        head-name (when (symbol? head-value) (name head-value))]
+    (boolean
+     (or (method-definition? loc)
+         (contains? let-like-heads head-name)
+         (contains? fn-like-heads head-name)
+         (contains? #{"letfn" "as->" "deftype" "defrecord" "catch" "this-as" "are" "amap" "areduce"} head-name)
+         (and (some-> head-name (str/starts-with? "def"))
+              (not (contains? #{"def" "defonce"} head-name))
+              (not (contains? method-defining-heads head-name)))))))
 
-(defn- written-parameter-slots [arguments]
-  (loop [remaining (seq arguments)]
-    (when-let [opening (first remaining)]
-      (let [node (unwrap-meta-node opening)]
-        (cond
-          (= :vector (n/tag node)) [node]
-          (= :reader-macro (n/tag node))
-          (let [[_ alternatives] (code-forms node)]
-            (concat (->> alternatives
-                         code-forms
-                         (partition 2)
-                         (mapcat (fn [[_ branch]] (written-parameter-slots [branch]))))
-                    (written-parameter-slots (next remaining))))
-          (arity-list-node? node)
-          (mapcat #(-> % unwrap-meta-node code-forms written-parameter-slots)
-                  (filter #(contains? #{:list :fn} (n/tag (unwrap-meta-node %))) remaining))
-          :else (recur (next remaining)))))))
+(defn- conservative-form-scopes
+  "Return one scope binding every name written in the form, over the whole form.
 
-(defn- conservative-form-scopes [loc]
-  (let [node (z/node loc)
-        [head & arguments] (code-forms node)
-        head-value (some-> head token-value)
-        head-name (when (symbol? head-value) (name head-value))
-        slots (cond
-                (method-definition? loc) (-> node code-forms rest written-parameter-slots)
-                (contains? let-like-heads head-name) (take 1 arguments)
-                (= "letfn" head-name)
-                (->> arguments
-                     first
-                     unwrap-meta-node
-                     reader-union-children
-                     (mapcat (fn [definition]
-                               (let [[name & parameters] (code-forms (unwrap-meta-node definition))]
-                                 (cons name (written-parameter-slots parameters))))))
-                (= "as->" head-name) (take 2 arguments)
-                (contains? #{"deftype" "defrecord" "catch"} head-name) (take 1 (rest arguments))
-                (contains? #{"this-as" "are"} head-name) (take 1 arguments)
-                (contains? #{"amap" "areduce"} head-name) (take 2 (rest arguments))
-                (or (contains? fn-like-heads head-name)
-                    (and (some-> head-name (str/starts-with? "def"))
-                         (not (contains? #{"def" "defonce"} head-name))
-                         (not (contains? method-defining-heads head-name))))
-                (concat (when (contains? #{"fn" "fn*"} head-name) (take 1 arguments))
-                        (->> node code-forms (drop (if (= "defmethod" head-name) 3 1)) written-parameter-slots)))
-        names (into #{}
-                    (mapcat (fn [slot]
-                              (concat (binding-names slot reader-union-children)
-                                      (keep #(let [value (token-value %)]
-                                               (when (symbol? value) (name value)))
-                                            (tree-seq n/inner? code-forms slot)))))
-                    slots)]
-    [{:names names
-      :regions [node]}]))
+  The fallback for a binding form with too many reader conditionals to project exactly: it
+  reads no slots, so a splice or a conditional opening cannot hide a binding from it."
+  [loc]
+  (when (binding-form? loc)
+    (let [node (z/node loc)
+          names (into #{}
+                      (keep #(let [value (token-value %)]
+                               (when (or (symbol? value) (keyword? value)) (name value))))
+                      (tree-seq n/inner? code-forms node))]
+      [{:names names
+        :regions [node]}])))
 
 (defn- possible-form-scopes [loc platform ^IdentityHashMap written-branches]
   ;; Keep exact splice slots while the number of views is small; uncertainty beyond the budget stays local.
