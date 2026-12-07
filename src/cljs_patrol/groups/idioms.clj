@@ -1010,14 +1010,12 @@
 
 (defn- bang-binding-hint
   "Suggest a name and a merge priority: clash, ref, then plain."
-  [text taken? ref? atom? key]
+  [text taken? ref? key]
   (let [plain (subs text 1)
         suggested (if ref? (suffixed-name plain "ref") plain)
         clash? (taken? suggested)
-        state (when (and clash? atom? (not ref?)) (suffixed-name plain "state"))
         base (if clash?
-               (str "`" suggested "` is already bound; pick another name"
-                    (when (and state (not (taken? state))) (str ", such as `" state "`")) ".")
+               (str "`" suggested "` is already bound; pick another name.")
                (str "Name it `" suggested "`" (if ref? ": it holds a ref." ".")))]
     {:hint (str base (when key (str " It also renames the key `" key "`; rename it where the map is built.")))
      ::hint-priority (cond clash? 2 ref? 1 :else 0)}))
@@ -1037,14 +1035,11 @@
                         :file file
                         :row row
                         :col col}
-                       (bang-binding-hint text taken? ref? (= "atom" init-head) (destructured-key site)))
+                       (bang-binding-hint text taken? ref? (destructured-key site)))
           (parser/top-level-name form) (assoc :test (parser/top-level-name form)))))))
 
 (defn- merge-binding-hints [findings]
-  (let [finding (apply max-key ::hint-priority findings)]
-    (cond-> (dissoc finding ::hint-priority)
-      (and (= 2 (::hint-priority finding)) (not (apply = (map :hint findings))))
-      (update :hint str/replace #", such as `[^`]+`" ""))))
+  (dissoc (apply max-key ::hint-priority findings) ::hint-priority))
 
 (defn- bang-binding-findings [loc ns-info file]
   (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
