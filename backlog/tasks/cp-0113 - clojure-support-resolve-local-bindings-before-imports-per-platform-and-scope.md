@@ -148,6 +148,22 @@ fails. Callers check a local binding only when the head's kind is `:local`, so a
 The `let` shadows `map` on both platforms, so `vec-of-map-filter` must not report `(vec (map str xs))`. Main reports
 nothing today; with the `filter` to `remove` mutant applied it reports the form, so this case kills both survivors.
 
+An explicit core refer must not win over a local either. `resolve-head` accepts an explicit refer before it checks local
+bindings, so today `conditional-assertion` leaves this `if` alone, although `=` here is the local project function:
+
+```clojure
+(ns app.core-test
+  (:require
+   [cljs.core :refer [=]]
+   [cljs.test :refer [is]]
+   [app.checks :as checks]))
+
+(let [= checks/=]
+  (is (= :mode (if flag expected-a expected-b))))
+```
+
+The `if` must be reported, as it is without the refer.
+
 Settle the scope model first and test it on its own, then switch each lookup (heads, idioms, tests,
 react-testing-library-cljs, hiccup, reagent, a11y) to it. Compare every group with main on the test projects and on real
 projects, and time it on a large project.
