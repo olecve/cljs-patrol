@@ -1,13 +1,14 @@
 ---
 id: CP-0113
-title: "Clojure support: resolve local bindings and non-executing definitions before imports"
-status: Idea
+title: "Clojure support: resolve local bindings before imports with one scope model"
+status: Done
 labels: ["core", "clj", "cljs"]
 milestone: m-1
 created_date: "2026-12-04"
-updated_date: "2026-12-04"
+updated_date: "2026-12-07"
 references:
   - https://github.com/olecve/cljs-patrol/pull/204
+  - https://github.com/olecve/cljs-patrol/pull/208
 ---
 
 ## Description
@@ -87,43 +88,25 @@ first attempt in PR 204, which patched them one at a time and kept opening new c
 
 Also: the renamed-import example above keeps its `controlled-input-dispatch` finding.
 
-### Definitions in code that does not run
+### Done
 
-A definition inside quoted code or core's `(comment …)` never runs, so it should not shadow a core name; a definition
-inside an evaluated unquote does run. CP-0094 left this as on main. Cases to get right, from the same review rounds:
+Step 1 of three, merged in PR 208. `heads/binding-scopes` returns the forms around a location that bind a bare name,
+with the platforms each applies to, and `resolve-head` asks it before any import in every arity. With candidates,
+bindings are read only when the head could resolve to a candidate. Every case under Acceptance and Notes is a test.
 
-```clojure
-;; core's comment: cond stays core's
-(comment
-  (def cond (fn [& xs] (count xs))))
+The model follows one policy: when a scope is uncertain, the name is a local, which can only lose a finding; a bound
+name never resolves to an import, which would give a wrong rewrite. Review rounds kept finding corners of the same
+kinds, so they are closed by broad rules instead of one case at a time:
 
-;; an evaluated unquote runs: cond is shadowed
-`[~(def cond (fn [& xs] (count xs)))]
+- a binding pattern or parameter vector is in its own names' regions, so defaults see earlier names;
+- `#(...)` counts as a list in every context check;
+- either of `as->`'s first two symbols is its name;
+- a binding under an unknown reader feature (`:bb`, `:default-only`, a custom one) binds on every platform;
+- a form with more than 3 unknown reader conditionals in its binding slots, or more than 8 alternative views, binds
+  every name written in it over the whole form, so the work stays linear.
 
-;; a project function named comment runs its argument: cond is shadowed
-(ns app
-  (:refer-clojure :exclude [comment]))
-
-(defn comment [x]
-  x)
-
-(comment
-  (def cond (fn [& xs] (count xs))))
-
-;; a qualified comment from another namespace runs its argument too
-(ns app
-  (:require
-   [my.core :as m]))
-
-(m/comment
-  (def cond (fn [& xs] (count xs))))
-
-;; a require inside an evaluated unquote changes the namespace
-`~(require '[other :refer [cond]])
-```
-
-Walk nested syntax-quotes and unquotes once each: a first attempt visited each nested unquote again for every enclosing
-syntax-quote, and time grew exponentially with the nesting depth.
+`locally-bound?` and `bound-below?` keep their behavior on the same data. Switching the groups that call them is
+CP-0122. Definitions in quoted or `comment` code are CP-0123.
 
 ### Notes
 
@@ -164,8 +147,6 @@ bindings, so today `conditional-assertion` leaves this `if` alone, although `=` 
 
 The `if` must be reported, as it is without the refer.
 
-Settle the scope model first and test it on its own, then switch each lookup (heads, idioms, tests,
-react-testing-library-cljs, hiccup, reagent, a11y) to it. Compare every group with main on the test projects and on real
-projects, and time it on a large project.
+Switching each lookup is CP-0122.
 
 <!-- SECTION:DESCRIPTION:END -->

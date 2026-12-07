@@ -44,8 +44,9 @@ Resolve test heads through the namespace's imports, per platform, and remove the
 
 ### Notes
 
-Depends on CP-0113: a test name that a local binding shadows must resolve to the local first, or dropping the guess
-loses findings. CP-0095 covers names shadowed by locals and other namespaces; do these two together or in that order.
-Compare every finding of the `tests` group with main on the test projects and on real Clojure projects before and after.
+Depends on CP-0122 (the `tests` group switched to the scope model of CP-0113): a test name that a local binding shadows
+must resolve to the local first, or dropping the guess loses findings. CP-0095 covers names shadowed by locals and other
+namespaces; do these two together or in that order. Compare every finding of the `tests` group with main on the test
+projects and on real Clojure projects before and after.
 
 <!-- SECTION:DESCRIPTION:END -->
