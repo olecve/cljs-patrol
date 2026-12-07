@@ -717,3 +717,160 @@
         "untracked region retains local inside written nested branch")
     (is (= #{:clj :cljs} (into #{} (mapcat :platforms) (heads/binding-scopes loc "map")))
         "written nested region keeps both platform bindings possible")))
+
+(deftest metadata-wrapped-conditional-arity-keeps-recursive-name
+  (let [source "(ns app) (fn map ^:marked #?(:clj [x] :cljs [x]) (map :a))"
+        loc (token-at source "(map :a)")
+        info (parser/find-ns-info (z/of-string source))]
+    (is (= 'map (heads/resolve-head loc info))
+        "unrecognized arity keeps recursive name local")
+    (is (nil? (heads/resolve-head loc info #{'cljs.core/map}))
+        "unrecognized arity cannot resolve recursive name to core")))
+
+(deftest twenty-unknown-parameter-readers-use-conservative-union
+  (let [parameters (apply str (for [i (range 20)]
+                                (str "#?(:clj a" i " :default " (if (= i 19) "map" (str "b" i)) ") ")))
+        source (str "(ns app (:require [library.core :refer [map]])) (fn [" parameters "] (map :a))")
+        loc (token-at source "(map :a)")
+        info (parser/find-ns-info (z/of-string source))]
+    (doseq [name (concat (map #(str "a" %) (range 20)) (map #(str "b" %) (range 19)) ["map"])]
+      (is (= #{:clj :cljs} (into #{} (mapcat :platforms) (heads/binding-scopes loc name)))
+          "every written parameter branch binds on both platforms"))
+    (is (= 'map (heads/resolve-head loc info))
+        "conservative union keeps possible parameter before import")
+    (is (nil? (heads/resolve-head loc info #{'library.core/map 'cljs.core/map}))
+        "conservative union matches no imported candidate")
+    (is (= 'cljs.core/inc (resolve-form (str "(fn [" parameters "] (inc 1))") "(inc 1)"))
+        "body symbols do not become bindings")))
+
+(deftest reader-alternative-budget-preserves-small-exact-scopes
+  (doseq [[readers expected] [[3 'library.core/map] [4 'map]]
+          :let [source (str "(ns app (:require [library.core :refer [map]])) (let [map (map :a) "
+                            (apply str (repeat readers "#?@(:custom [other identity]) ")) "] map)")]]
+    (is (= expected (resolve-form source "(map :a)"))
+        "eight views keep initializer exact and larger products bind across whole form")))
+
+(deftest unknown-reader-scope-constructions-grow-linearly
+  (doseq [readers [10 20 40]
+          :let [source (str "(fn [" (apply str (repeat readers "#?(:clj a :default b) ")) "] (map :a))")
+                loc (token-at source "(map :a)")
+                constructions (atom 0)
+                method-definition? heads/method-definition?]]
+    (with-redefs [heads/method-definition? (fn [form]
+                                             (when (> (swap! constructions inc) (* 2 readers))
+                                               (throw (ex-info "scope construction budget exceeded" {})))
+                                             (method-definition? form))]
+      (is (= 'cljs.core/map (heads/resolve-head loc {}))
+          "unbound head still resolves while constructing bounded scopes"))
+    (is (<= 1 @constructions (* 2 readers))
+        "public method recognition counts at most linear form-scope constructions")))
+
+(deftest conservative-union-keeps-reader-splice-binding-names
+  (let [readers (apply str (for [i (range 20)] (str "#?@(:custom [local" i " identity]) ")))
+        source (str "(let [" readers " map (map :a)] (inc 1))")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "fallback binding covers its own initializer")
+    (is (= 'cljs.core/inc (resolve-form source "(inc 1)"))
+        "fallback excludes body names")
+    (doseq [i (range 20)]
+      (is (heads/locally-bound? (token-at source "(inc 1)") (str "local" i))
+          "fallback retains every spliced binding"))))
+
+(deftest conservative-union-keeps-conditional-parameter-vectors
+  (let [parameters (str "#?(" (apply str (for [i (range 9)] (str ":feature" i " [p" i "] "))) ")")]
+    (doseq [i (range 9)
+            head ["fn" "fn recurse"]
+            :let [source (str "(" head " " parameters " (p" i " :a))")]]
+      (is (= (symbol (str "p" i)) (resolve-form source (str "(p" i " :a)")))
+          "fallback retains parameters from every vector alternative"))
+    (is (= 'map (resolve-form (str "(fn map " parameters " (map :a))") "(map :a)"))
+        "fallback retains recursive function name")))
+
+(deftest conservative-union-keeps-multi-arity-parameters
+  (let [parameters (apply str (repeat 20 "#?(:clj a :default b) "))
+        source (str "(defn f ([" parameters "] a) ([map] (map :a)))")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "fallback retains names from every arity")))
+
+(deftest conservative-union-keeps-letfn-slots
+  (let [parameters (apply str (repeat 20 "#?(:clj a :default b) "))
+        source (str "(letfn [(map [" parameters "] (inc 1)) (other [x] (map :a))] (inc 2))")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "fallback retains mutually recursive names")
+    (is (= 'cljs.core/inc (resolve-form source "(inc 2)"))
+        "fallback leaves function body symbols unbound")))
+
+(deftest conservative-union-keeps-method-parameters
+  (let [parameters (apply str (repeat 20 "#?(:clj a :default map) "))
+        source (str "(reify P (run [this " parameters "] (map :a)))")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "fallback retains method parameter alternatives")))
+
+(deftest reader-alternative-budget-counts-every-feature
+  (doseq [[features expected] [[7 'library.core/map] [8 'map]]
+          :let [reader (str "#?(" (apply str (for [i (range features)] (str ":feature" i " other "))) ")")
+                source (str "(ns app (:require [library.core :refer [map]])) (let [map (map :a) " reader " identity] map)")]]
+    (is (= expected (resolve-form source "(map :a)"))
+        "ordinary projection and feature branches share the eight-view budget")))
+
+(deftest conservative-union-keeps-fixed-binding-slots
+  (let [reader (str "#?(" (apply str (for [i (range 9)] (str ":feature" i " map "))) ")")]
+    (doseq [template ["(as-> identity SLOT (map :a))"
+                      "(catch Exception SLOT (map :a))"
+                      "(this-as SLOT (map :a))"
+                      "(amap xs SLOT result (map :a))"
+                      "(areduce xs index SLOT initial (map :a))"
+                      "(are [SLOT] (map :a) identity)"]
+            :let [source (.replace template "SLOT" reader)]]
+      (is (= 'map (resolve-form source "(map :a)"))
+          "fallback retains conditional names in fixed binding slots"))
+    (doseq [head ["deftype" "defrecord"]
+            :let [fields (.replace reader " map " " [map] ")
+                  source (str "(" head " T " fields " P (run [this] (map :a)))")]]
+      (is (= 'map (resolve-form source "(map :a)"))
+          "fallback retains conditional field names"))))
+
+(deftest conservative-union-skips-defmethod-dispatch
+  (let [parameters (apply str (repeat 20 "#?(:clj a :default map) "))
+        source (str "(defmethod render [inc] [" parameters "] (map :a) (inc 1))")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "fallback reads parameters after dispatch value")
+    (is (= 'cljs.core/inc (resolve-form source "(inc 1)"))
+        "dispatch vector introduces no parameter bindings")))
+
+(deftest conservative-union-keeps-custom-function-parameters
+  (let [parameters (apply str (repeat 20 "#?(:clj a :default map) "))
+        source (str "(custom/defwidget render [" parameters "] (map :a))")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "fallback retains parameters of custom definition forms")))
+
+(deftest conservative-union-keeps-keyed-keyword-readers
+  (let [readers (apply str (for [i (range 20)]
+                             (str "#?(:clj :plain" i " :default :" (if (= i 19) "map" (str "other" i)) ") ")))
+        source (str "(fn [{:keys [" readers "]}] (map :a))")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "fallback retains keyword destructuring names from unknown branches")
+    (doseq [name (concat (map #(str "plain" %) (range 20)) (map #(str "other" %) (range 19)) ["map"])]
+      (is (heads/locally-bound? (token-at source "(map :a)") name)
+          "fallback retains every keyed branch name"))))
+
+(deftest conservative-union-excludes-fixed-slot-body-symbols
+  (let [reader (str "#?(" (apply str (for [i (range 9)] (str ":feature" i " local "))) ")")]
+    (doseq [template ["(as-> identity SLOT (inc 1))"
+                      "(amap xs SLOT result (inc 1))"
+                      "(areduce xs index SLOT inc (inc 1))"]
+            :let [source (.replace template "SLOT" reader)]]
+      (is (= 'cljs.core/inc (resolve-form source "(inc 1)"))
+          "fallback excludes fixed-slot initial values and body expressions"))))
+
+(deftest conservative-union-excludes-nonbinding-forms
+  (let [reader (str "#?(" (apply str (for [i (range 9)] (str ":feature" i " [map] "))) ")")
+        source (str "(do " reader " (map :a))")]
+    (is (= 'cljs.core/map (resolve-form source "(map :a)"))
+        "fallback cannot turn body vectors into function parameters")))
+
+(deftest reader-count-budget-bounds-nested-alternatives
+  (let [reader "#?@(:one [#?@(:two [#?@(:three [#?@(:four [other identity])])])])"
+        source (str "(ns app (:require [library.core :refer [map]])) (let [map (map :a) " reader "] map)")]
+    (is (= 'map (resolve-form source "(map :a)"))
+        "four nested unknown readers use union even with fewer than eight views")))

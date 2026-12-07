@@ -11,7 +11,7 @@
    [rewrite-clj.node :as n]
    [rewrite-clj.zip :as z])
   (:import
-   (java.util IdentityHashMap)))
+   (java.util Collections IdentityHashMap)))
 
 (defn code-forms
   "Return the child nodes of node that are code: no whitespace, comment or `#_` form."
@@ -253,7 +253,8 @@
       (let [scopes (functions (if (= "defmethod" head-name) (drop 2 arguments) arguments))]
         (if (and (contains? #{"fn" "fn*"} head-name)
                  (symbol? (some-> arguments first unwrap-meta-node token-value)))
-          (cons (binding-scope children (first arguments) (mapcat :regions scopes)) scopes)
+          (cons (binding-scope children (first arguments)
+                               (if (seq scopes) (mapcat :regions scopes) [(z/node loc)])) scopes)
           scopes))
 
       (= "catch" head-name)
@@ -269,23 +270,103 @@
       (let [body (drop (if (= "areduce" head-name) 4 3) arguments)]
         (->> arguments rest (take 2) (map #(binding-scope children % body)))))))
 
+(def ^:private max-unknown-reader-conditionals 3)
+
+(def ^:private max-form-scope-alternatives 8)
+
+(defn- reader-union-children [node]
+  (letfn [(expand [child]
+            (if (and (= :reader-macro (n/tag child))
+                     (contains? #{"?" "?@"} (some-> child code-forms first n/string)))
+              (let [[marker alternatives] (code-forms child)]
+                (->> alternatives
+                     code-forms
+                     (partition 2)
+                     (mapcat (fn [[_ branch]]
+                               (if (= "?@" (n/string marker))
+                                 (reader-union-children branch)
+                                 (expand branch))))))
+              [child]))]
+    (mapcat expand (when (some-> node n/inner?) (code-forms node)))))
+
+(defn- written-parameter-slots [arguments]
+  (loop [remaining (seq arguments)]
+    (when-let [opening (first remaining)]
+      (let [node (unwrap-meta-node opening)]
+        (cond
+          (= :vector (n/tag node)) [node]
+          (= :reader-macro (n/tag node))
+          (let [[_ alternatives] (code-forms node)]
+            (concat (->> alternatives
+                         code-forms
+                         (partition 2)
+                         (mapcat (fn [[_ branch]] (written-parameter-slots [branch]))))
+                    (written-parameter-slots (next remaining))))
+          (arity-list-node? node)
+          (mapcat #(-> % unwrap-meta-node code-forms written-parameter-slots)
+                  (filter #(contains? #{:list :fn} (n/tag (unwrap-meta-node %))) remaining))
+          :else (recur (next remaining)))))))
+
+(defn- conservative-form-scopes [loc]
+  (let [node (z/node loc)
+        [head & arguments] (code-forms node)
+        head-value (some-> head token-value)
+        head-name (when (symbol? head-value) (name head-value))
+        slots (cond
+                (method-definition? loc) (-> node code-forms rest written-parameter-slots)
+                (contains? let-like-heads head-name) (take 1 arguments)
+                (= "letfn" head-name)
+                (->> arguments
+                     first
+                     unwrap-meta-node
+                     reader-union-children
+                     (mapcat (fn [definition]
+                               (let [[name & parameters] (code-forms (unwrap-meta-node definition))]
+                                 (cons name (written-parameter-slots parameters))))))
+                (= "as->" head-name) (take 2 arguments)
+                (contains? #{"deftype" "defrecord" "catch"} head-name) (take 1 (rest arguments))
+                (contains? #{"this-as" "are"} head-name) (take 1 arguments)
+                (contains? #{"amap" "areduce"} head-name) (take 2 (rest arguments))
+                (or (contains? fn-like-heads head-name)
+                    (and (some-> head-name (str/starts-with? "def"))
+                         (not (contains? #{"def" "defonce"} head-name))
+                         (not (contains? method-defining-heads head-name))))
+                (concat (when (contains? #{"fn" "fn*"} head-name) (take 1 arguments))
+                        (->> node code-forms (drop (if (= "defmethod" head-name) 3 1)) written-parameter-slots)))
+        names (into #{}
+                    (mapcat (fn [slot]
+                              (concat (binding-names slot reader-union-children)
+                                      (keep #(let [value (token-value %)]
+                                               (when (symbol? value) (name value)))
+                                            (tree-seq n/inner? code-forms slot)))))
+                    slots)]
+    [{:names names
+      :regions [node]}]))
+
 (defn- possible-form-scopes [loc platform ^IdentityHashMap written-branches]
-  ;; Project alternatives separately so splices cannot move a name into a value slot.
-  (letfn [(scopes [^IdentityHashMap branches]
-            (let [untracked (IdentityHashMap.)
-                  children (partial platform-children platform branches untracked)
-                  result (vec (form-scopes loc children))]
-              (if-let [[reader alternatives] (first untracked)]
-                (mapcat (fn [branch]
-                          (let [choices (IdentityHashMap. branches)]
-                            ;; A nil choice records the ordinary projection without making it a binding.
-                            (.put choices reader branch)
-                            (scopes choices)))
-                        (cons nil alternatives))
-                result)))]
-    (scopes (if written-branches
-              (IdentityHashMap. written-branches)
-              (IdentityHashMap.)))))
+  ;; Keep exact splice slots while the number of views is small; uncertainty beyond the budget stays local.
+  (let [seen (Collections/newSetFromMap (IdentityHashMap.))]
+    (loop [pending [(if written-branches (IdentityHashMap. written-branches) (IdentityHashMap.))]
+           results []]
+      (if-let [^IdentityHashMap branches (peek pending)]
+        (let [untracked (IdentityHashMap.)
+              children (partial platform-children platform branches untracked)
+              result (vec (form-scopes loc children))
+              remaining (pop pending)]
+          (doseq [[reader _] untracked] (.add seen reader))
+          (if (> (.size seen) max-unknown-reader-conditionals)
+            (conservative-form-scopes loc)
+            (if-let [[reader alternatives] (first untracked)]
+              (let [choices (cons nil alternatives)]
+                (if (> (+ (count results) (count remaining) (count choices)) max-form-scope-alternatives)
+                  (conservative-form-scopes loc)
+                  (recur (into remaining
+                               (map (fn [branch]
+                                      (doto (IdentityHashMap. branches) (.put reader branch))))
+                               choices)
+                         results)))
+              (recur remaining (conj results result)))))
+        (mapcat identity results)))))
 
 (defn- cached-form-scopes [loc platform]
   (let [^IdentityHashMap cache @(parser/file-state [::scopes platform] (IdentityHashMap.))
@@ -303,7 +384,8 @@
   :platforms. Initializers and parameter vectors with their bodies are separate regions;
   reader conditionals select binding slots and destructuring names independently on each
   platform. Unknown features contribute possible bindings on both platforms. An untracked
-  branch keeps its written regions and considers both platforms' bindings."
+  branch keeps its written regions and considers both platforms' bindings. Beyond three
+  unknown readers or eight alternatives, all written binding-slot names cover the whole form."
   [loc unqualified-name]
   (let [path (take-while some? (iterate z/up loc))
         ancestors (IdentityHashMap.)
