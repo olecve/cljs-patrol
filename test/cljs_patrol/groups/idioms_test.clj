@@ -1692,9 +1692,9 @@
       "unbound plain name is the suggested name"))
 
 (deftest bang-prefixed-same-form-clash
-  (is (= "`open` is already bound; pick another name, such as `open-state`."
+  (is (= "`open` is already bound; pick another name."
          (:hint (first (bang-bindings "(let [open false !open (atom false)] !open)"))))
-      "atom initializer suggests a state name on a clash"))
+      "atom initializer clash asks for another name"))
 
 (deftest bang-prefixed-use-ref-clash
   (is (= "Name it `open-ref`: it holds a ref."
@@ -1719,15 +1719,15 @@
   (is (= "Name it `input-ref`: it holds a ref."
          (:hint (first (bang-bindings "(let [!input (atom nil)] [:input {:ref !input}])"))))))
 
-(deftest bang-prefixed-ref-in-other-prop-is-state
+(deftest bang-prefixed-ref-in-other-prop-keeps-plain-name
   (is (= "Name it `open`."
          (:hint (first (bang-bindings "(let [!open (atom false)] [:div {:on-click #(swap! !open not)}])"))))
       "atom used outside a ref prop keeps the plain name"))
 
-(deftest bang-prefixed-question-mark-state-clash
-  (is (= "`open?` is already bound; pick another name, such as `open-state`."
+(deftest bang-prefixed-question-mark-clash
+  (is (= "`open?` is already bound; pick another name."
          (:hint (first (bang-bindings "(let [open? false !open? (atom false)] @!open?)"))))
-      "state suffix drops the question mark"))
+      "question-mark name clash asks for another name"))
 
 (deftest bang-prefixed-keys-entry-hint
   (is (= "Name it `source`. It also renames the key `:!source`; rename it where the map is built."
@@ -1910,7 +1910,7 @@
       "symbol named keys binds a local and its lookup expression binds nothing"))
 
 (deftest bang-prefixed-def-initializer-clash
-  (is (= "`open` is already bound; pick another name, such as `open-state`."
+  (is (= "`open` is already bound; pick another name."
          (:hint (first (bang-bindings "(let [open false] (def !open \"State.\" (atom false)))"))))
       "def initializer follows its name and optional docstring"))
 
@@ -1974,7 +1974,7 @@
       "conditional docstring preserves following parameters once"))
 
 (deftest bang-prefixed-enclosing-metadata-key-clash
-  (is (= "`open` is already bound; pick another name, such as `open-state`."
+  (is (= "`open` is already bound; pick another name."
          (:hint (first (bang-bindings "(let [{:keys [^String open]} {}] (let [!open (atom open)] @!open))"))))
       "enclosing metadata wrapped key prevents a conflicting suggestion"))
 
@@ -2064,12 +2064,8 @@
   (doseq [[code hint]
           [["(let [root-ref :existing !root (react/createRef)] [root-ref !root])"
             "`root-ref` is already bound; pick another name."]
-           ["(let [open false open-state :existing !open (atom false)] [open-state @!open])"
-            "`open` is already bound; pick another name."]
            ["(fn [root-ref] (let [!root (react/createRef)] !root))"
             "`root-ref` is already bound; pick another name."]
-           ["(fn [open-state] (let [open false !open (atom false)] @!open))"
-            "`open` is already bound; pick another name."]
            ["(fn [{:keys ^:marked [root-ref !root]}] [:div {:ref !root}])"
             (str "`root-ref` is already bound; pick another name."
                  " It also renames the key `:!root`; rename it where the map is built.")]
@@ -2228,15 +2224,13 @@
       "repeated names keep plain-name clashes"))
 
 (deftest bang-prefixed-merge-rejects-platform-suffix-clash
-  (doseq [code ["(let [open false #?@(:clj [open-state nil] :cljs []) !open (atom false)] @!open)"
-                "(let [open false #?@(:clj [] :cljs [open-state nil]) !open (atom false)] @!open)"
-                "(let [#?@(:clj [root-ref nil] :cljs []) !root #?(:clj (react/createRef) :cljs nil)] !root)"
+  (doseq [code ["(let [#?@(:clj [root-ref nil] :cljs []) !root #?(:clj (react/createRef) :cljs nil)] !root)"
                 "(let [#?@(:clj [] :cljs [root-ref nil]) !root #?(:clj nil :cljs (react/createRef))] !root)"]]
     (is (str/ends-with? (-> code bang-bindings first :hint) "pick another name.")
         "suffix rejected in either reader view cannot remain a suggestion"))
-  (is (= ["`open` is already bound; pick another name, such as `open-state`."]
+  (is (= ["`open` is already bound; pick another name."]
          (mapv :hint (bang-bindings "(let [open false !open #?(:clj (atom false) :cljs (atom true))] @!open)")))
-      "identical view hints retain a suffix that both views accept"))
+      "identical view hints keep the clash hint"))
 
 (deftest conditional-core-refer-keeps-local-map-on-both-platforms
   (let [source "(ns app.core (:require #?(:clj [clojure.core :refer [map]])))

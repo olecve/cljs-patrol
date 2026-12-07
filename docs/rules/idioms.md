@@ -771,8 +771,8 @@ The hint suggests a name:
   `letfn` functions and nested bindings, ref uses do not suggest a suffix for that name. A binding that shadows the same
   name also keeps the plain-name or clash hint. A ref initializer still gives its own binding a `-ref` name.
 - If the plain name is already bound in the same binding form or a visible enclosing one, the hint asks for another
-  name. A simple `atom` initializer adds a suggestion such as `open-state` (a trailing `?` is dropped). A suggested
-  `-ref` or `-state` name must also be free; otherwise the hint only asks for another name.
+  name, without suggesting one: a value is best named after what it holds. A suggested `-ref` name must also be free;
+  otherwise the hint only asks for another name.
 - A `:keys`, `:syms` or `:strs` entry names a key too, so the hint adds that renaming it changes the key `:!open`, which
   must be renamed where the map is built. The note preserves the effective key namespace for `:keys` and `:syms`.
   Auto-resolved `::keys`, `::alias/keys`, `#::{...}` and `#::alias{...}` keep the source spelling, such as `::!source`
@@ -792,15 +792,15 @@ without suggesting a suffix. Scope checks are conservative, not a full compiler 
 (let [root-ref (atom nil)]
   [:div {:ref #(reset! root-ref %)}])
 
-;; flagged: open is already bound, so the hint suggests open-state
+;; flagged: open is already bound, so the hint asks for another name
 (let [open false
       !open (atom open)]
   @!open)
 
 ;; fix
 (let [open false
-      open-state (atom open)]
-  @open-state)
+      expanded (atom open)]
+  @expanded)
 ```
 
 There is no general per-rule off-by-default mechanism. This rule runs in the cleanup tier and does not fail a normal
