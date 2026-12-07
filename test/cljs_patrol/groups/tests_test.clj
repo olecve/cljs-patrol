@@ -544,7 +544,8 @@
   (let [calls (atom 0)
         source (str referred-ns "(deftest bulk-check " (str/join " " (repeat 2000 "(is (= 1 1))")) ")")
         {:keys [results errors]}
-        (with-redefs [heads/locally-bound? (fn [& _] (swap! calls inc) false)]
+        (with-redefs [heads/locally-bound? (fn [& _] (swap! calls inc) false)
+                      heads/binding-scopes (fn [& _] (swap! calls inc) [])]
           (temp-project/run-group tests/group {"app/check.cljs" source}))]
     (is (= [0 0 0] (mapv #(count (get results %))
                          [:deftest-leading-article :assertion-message-inline :conditional-assertion]))
@@ -611,3 +612,15 @@
                 {"app/check_test.cljs" "(ns app.check-test (:require [cljs.test :refer [deftest]])) (deftest check (fn [{:keys [^:local count]}] (let [^js value (load)] (count [value]))))"})]
     (is (empty? (get-in result [:results :js-hint-in-test]))
         "metadata wrapped local call may treat first vector as bindings")))
+
+(deftest local-equality-precedes-explicit-core-refer-in-conditional-assertion
+  (is (= ["(if flag expected-a expected-b)"]
+         (mapv :form
+               (:conditional-assertion
+                (findings "(ns app.core-test
+                             (:require [cljs.core :refer [=]]
+                                       [cljs.test :refer [is]]
+                                       [app.checks :as checks]))
+                           (let [= checks/=]
+                             (is (= :mode (if flag expected-a expected-b))))"))))
+      "local equality does not supply core comparison assertion exemption"))

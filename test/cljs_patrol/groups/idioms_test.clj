@@ -2011,3 +2011,28 @@
   (is (= ['!x '!y]
          (mapv :kw (bang-bindings "(fn ^:marked ([!x] nil) ^:marked ([!y extra] nil))")))
       "metadata wrapped arities preserve their parameter containers"))
+
+(deftest conditional-core-refer-keeps-local-map-on-both-platforms
+  (let [source "(ns app.core (:require #?(:clj [clojure.core :refer [map]])))
+                (defn labels [xs]
+                  (let [map (fn [f coll] (mapv f coll))]
+                    (vec (map str xs))))"
+        file-ns-info (parser/find-ns-info (z/of-string source))]
+    (is (empty? (:vec-of-map-filter (parse idioms/group file-ns-info "labels.cljc" [source])))
+        "local map wins on both platforms despite conditional core refer")))
+
+(deftest conditional-as-thread-name-shadows-core-map
+  (is (empty? (:vec-of-map-filter
+               (parse ["(defn run [transform ready? f xs]"
+                       "  (cond-> transform ready? (as-> map (vec (map f xs)))))"])))
+      "as-thread step uses locally bound map"))
+
+(deftest conditional-method-parameter-shadows-core-not
+  (let [source "(ns app)
+                (defprotocol P (run [this not]))
+                (reify P
+                  #?(:clj (run [this not] (not (= 1 2)))
+                     :cljs (run [this not] (not (= 1 2)))))"]
+    (is (empty? (:negated-equality
+                 (parse idioms/group (parser/find-ns-info (z/of-string source)) "methods.cljc" [source])))
+        "method parameters on both platforms hide core negation")))

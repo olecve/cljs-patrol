@@ -1215,3 +1215,20 @@
                    (str "(let [loop (fn [xs] (into [:div] xs)) element [:button {:on-click (fn [] (save) "
                         "(close))}]] (rf/dispatch element) (loop [element]))"))))
       "local loop call preserves rendered use"))
+
+(deftest atom-refer-resolves-in-own-initializer
+  (is (empty? (controlled-inputs
+               "(ns app (:require [reagent.core :refer [atom]] [re-frame.core :as rf]))
+                (let [atom (atom \"\")]
+                  [:input {:value @atom :on-change #(rf/dispatch [::text %])}])"))
+      "atom initializer supplies reagent local state"))
+
+(deftest renamed-atom-local-keeps-controlled-dispatch-finding
+  (is (= 1 (count (controlled-inputs
+                   "(ns app.views
+                      (:require [reagent.core :refer [atom] :rename {atom ratom}]
+                                [re-frame.core :as rf]))
+                    (defn editor []
+                      (let [ratom cljs.core/atom draft (ratom \"\")]
+                        [:input {:value @draft :on-change #(rf/dispatch [::text %])}]))")))
+      "local constructor cannot resolve to renamed reagent atom"))

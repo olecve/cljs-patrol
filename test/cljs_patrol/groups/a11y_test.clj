@@ -1124,3 +1124,13 @@
                    (str "(let [" (str/join " " (for [i (range 51)] (str "n" i " " i)))
                         " view (let [event [:img {:src \"x\"}]] (rf/dispatch event))] view)"))))
       "binding form inside fifty-one bindings is not followed"))
+
+(deftest protocol-parameter-declaration-is-no-live-shell-use
+  (let [result (temp-project/run-group
+                a11y/group
+                {"app/view.cljs" "(ns app.view)
+                                  (defn- shell [] [:button {:type \"button\"}])
+                                  (conj (shell) \"Save\")
+                                  (defprotocol P (run [this shell]))"})]
+    (is (empty? (get-in result [:results :empty-interactive-element]))
+        "protocol parameter declaration does not count as live use of private shell")))
