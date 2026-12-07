@@ -1,12 +1,13 @@
 ---
 id: CP-0117
 title: "tests: conditional-assertion skips a guard on the actual side of a comparison"
-status: Idea
+status: Done
 priority: medium
 labels: ["tests", "clj", "cljs"]
 created_date: "2026-12-04"
-updated_date: ""
-references: []
+updated_date: "2026-12-07"
+references:
+  - https://github.com/olecve/cljs-patrol/pull/207
 ---
 
 ## Description
