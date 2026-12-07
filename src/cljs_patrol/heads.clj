@@ -11,7 +11,7 @@
    [rewrite-clj.node :as n]
    [rewrite-clj.zip :as z])
   (:import
-   (java.util IdentityHashMap)))
+   (java.util Collections IdentityHashMap)))
 
 (defn code-forms
   "Return the child nodes of node that are code: no whitespace, comment or `#_` form."
@@ -37,7 +37,7 @@
 (def ^:private let-like-heads
   "Forms whose first argument is a vector of binding pairs."
   #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first"
-    "binding" "with-open" "with-redefs" "with-let" "with-local-vars" "doseq" "for" "dotimes"
+    "binding" "with-redefs" "with-open" "with-let" "with-local-vars" "doseq" "for" "dotimes"
     "go-loop"})
 
 (def ^:private fn-like-heads #{"fn" "fn*" "defn" "defn-" "defmacro" "defmethod"})
@@ -76,7 +76,7 @@
              (cond
                (= :token (n/tag node))
                (let [value (token-value node)]
-                 (when (and (symbol? value) (nil? (namespace value))) [(name value)]))
+                 (when (and (symbol? value) (nil? (namespace value)) (not= '& value)) [(name value)]))
 
                (= :map (n/tag node))
                (->> (children node)
@@ -95,19 +95,6 @@
                (mapcat names (children node))))]
      (set (names node)))))
 
-(defn- binding-sides
-  "Return the binding-side nodes of a binding vector, `:let` modifiers included."
-  [vector-node]
-  (let [elements (vec (code-forms vector-node))]
-    (->> (range 0 (count elements) 2)
-         (mapcat (fn [i]
-                   (let [binding-node (nth elements i)
-                         value-node (get elements (inc i))]
-                     (if (and (= :let (try (n/sexpr binding-node) (catch Exception _ nil)))
-                              (= :vector (some-> value-node n/tag)))
-                       (binding-sides value-node)
-                       [binding-node])))))))
-
 (defn unwrap-meta
   "Return the value a `:meta` node wraps, or loc itself.
   `(defn f ^:static [a b] …)` reads as a parameter list with something in front of it,
@@ -119,7 +106,7 @@
       current)))
 
 (defn- arity-list-node? [node]
-  (and (= :list (n/tag node))
+  (and (contains? #{:list :fn} (n/tag node))
        (= :vector (some-> (first (code-forms node)) unwrap-meta-node n/tag))))
 
 (defn- arity-nodes
@@ -145,116 +132,268 @@
   (let [locs (take-while some? (iterate z/right start))]
     (for [opening (arity-nodes (map z/node locs))
           :let [loc (first (filter #(identical? opening (z/node %)) locs))
-                params (if (= :list (n/tag opening)) (z/down loc) loc)]]
+                params (if (contains? #{:list :fn} (n/tag opening)) (z/down loc) loc)]]
       {:params (unwrap-meta params)
        :body (parser/right-siblings params)})))
 
-(defn- parameter-vectors
-  "Return the parameter vectors of a fn-like form from its arguments, those [[arity-nodes]] finds.
-  A `defmethod` has its dispatch value first, which may be a vector too."
-  [head-name arguments]
-  (->> (if (= "defmethod" head-name) (drop 2 arguments) arguments)
-       arity-nodes
-       (map #(unwrap-meta-node (if (= :list (n/tag %)) (first (code-forms %)) %)))))
-
-(defn- names-bound-by
-  "Return the names list-node binds for its body.
-
-  Let-like bindings, the names and parameters of a `letfn`'s functions, the parameters of a
-  fn or any `def`-headed form, a `defui` or `defnc` as much as a `defn`, a named fn's own
-  name, the fields of a `deftype` or `defrecord`, the name of a `catch`, `as->` or
-  `this-as`, the template names of an `are`, and the index and result of an `amap` or
-  `areduce`. An `as->` that is a step of a thread has its name first, so either of its first
-  two symbols counts. A comment or `#_` form among them changes nothing they bind."
-  [list-node]
-  (let [[head & arguments] (code-forms list-node)
-        head-name (when (= :token (some-> head n/tag))
-                    (some-> (try (n/sexpr head) (catch Exception _ nil)) name))]
-    (cond
-      (contains? let-like-heads head-name)
-      (some->> arguments first binding-sides (mapcat binding-names) set)
-
-      (= "letfn" head-name)
-      (some->> arguments first code-forms
-               (mapcat #(let [[fn-name & fn-arguments] (code-forms %)]
-                          (concat (some-> fn-name binding-names)
-                                  (mapcat binding-names (parameter-vectors "fn" fn-arguments)))))
-               set)
-
-      (or (contains? fn-like-heads head-name) (some-> head-name (str/starts-with? "def")))
-      (cond-> (->> (parameter-vectors head-name arguments)
-                   (mapcat binding-names)
-                   set)
-        (and (= "fn" head-name) (= :token (some-> arguments first n/tag)))
-        (into (binding-names (first arguments))))
-
-      (= "catch" head-name)
-      (some-> (nth arguments 1 nil) binding-names)
-
-      (= "as->" head-name)
-      (->> (take 2 arguments)
-           (filter #(= :token (n/tag %)))
-           (mapcat binding-names)
-           set)
-
-      (= "this-as" head-name)
-      (some-> (first arguments) binding-names)
-
-      (= "are" head-name)
-      (some-> (first arguments) binding-names)
-
-      (contains? #{"amap" "areduce"} head-name)
-      (->> (take 2 (rest arguments))
-           (mapcat binding-names)
-           set))))
+(defn- platform-children [platform ^IdentityHashMap branches ^IdentityHashMap untracked node]
+  (letfn [(project [child]
+            (if (= :reader-macro (n/tag child))
+              (let [[marker alternatives] (code-forms child)
+                    kind (n/string marker)]
+                (if (contains? #{"?" "?@"} kind)
+                  (let [pairs (partition 2 (code-forms alternatives))
+                        _ (when-not (.containsKey branches child)
+                            (let [unknown (keep (fn [[feature value]]
+                                                  (when-not (contains? #{:clj :cljs} (token-value feature)) value))
+                                                pairs)]
+                              (when (seq unknown) (.put untracked child unknown))))
+                        branch (or (.get branches child)
+                                   (some (fn [[feature value]]
+                                           (when (contains? #{platform :default} (token-value feature)) value))
+                                         pairs))]
+                    (when branch
+                      (if (= "?@" kind)
+                        (platform-children platform branches untracked branch)
+                        (project branch))))
+                  [child]))
+              [child]))]
+    (mapcat project (when (some-> node n/inner?) (code-forms node)))))
 
 (def ^:private method-defining-heads
-  "Forms whose lists define methods: a list's head names the method, and its vector the parameters."
   #{"reify" "deftype" "defrecord" "extend-type" "extend-protocol" "proxy" "specify" "specify!"
     "definterface" "defprotocol"})
 
+(defn- form-parent
+  "Return the parent outside metadata and reader wrappers, including splice containers."
+  [loc]
+  (loop [current loc]
+    (when-let [parent (z/up current)]
+      (cond
+        (parser/branch-reader current) (recur (parser/branch-reader current))
+        (= :meta (some-> parent z/tag)) (recur parent)
+        (= "?@" (some-> parent parser/branch-reader parser/reader-conditional-kind))
+        (recur (parser/branch-reader parent))
+        :else parent))))
+
 (defn method-definition?
-  "True when loc is a list defining a method, not a call: `(toString [_] …)` in a `reify`."
+  "Return true when loc defines a method or signature, including through reader conditionals."
   [loc]
-  (and (= :list (z/tag loc))
-       (contains? method-defining-heads (parent-head loc))))
+  (let [parent (form-parent loc)]
+    (and (contains? #{:list :fn} (z/tag loc))
+         (contains? #{:list :fn} (some-> parent z/tag))
+         (contains? method-defining-heads (some-> parent z/down parser/sym-name)))))
 
-(defn- method-parameter-names
-  "Return the names a method definition binds for its body, one arity or several."
+(defn- binding-scope [children binding regions]
+  {:names (if binding (binding-names binding children) #{})
+   :regions regions})
+
+(defn- sequential-scopes [children elements body]
+  (when-let [[binding value & later] (seq elements)]
+    (let [regions (concat later body)]
+      (concat
+       (when value
+         (if (= :let (token-value binding))
+           (sequential-scopes children (children value) regions)
+           [(binding-scope children binding (cons binding regions))]))
+       (sequential-scopes children later body)))))
+
+(defn- function-scopes [children arguments]
+  (loop [remaining (seq arguments)]
+    (when-let [opening (first remaining)]
+      (let [node (unwrap-meta-node opening)]
+        (cond
+          ;; Defaults can call earlier parameters; keeping the whole vector errs toward a local.
+          (= :vector (n/tag node)) [(binding-scope children node remaining)]
+          (and (contains? #{:list :fn} (n/tag node))
+               (= :vector (some-> node children first unwrap-meta-node n/tag)))
+          (mapcat #(function-scopes children (children (unwrap-meta-node %)))
+                  (filter #(contains? #{:list :fn} (n/tag (unwrap-meta-node %))) remaining))
+          :else (recur (next remaining)))))))
+
+(defn- form-scopes [loc children]
+  (let [[head & arguments] (children (z/node loc))
+        head-value (some-> head token-value)
+        head-name (when (symbol? head-value) (name head-value))
+        functions #(function-scopes children %)
+        method? (method-definition? loc)]
+    (cond
+      method?
+      (let [scopes (functions arguments)]
+        (if (contains? #{"defprotocol" "definterface"}
+                       (some-> loc form-parent z/down parser/sym-name))
+          (map #(assoc % :regions []) scopes)
+          scopes))
+
+      (contains? let-like-heads head-name)
+      (sequential-scopes children (children (unwrap-meta-node (first arguments)))
+                         (if (contains? #{"if-let" "if-some"} head-name)
+                           (take 1 (rest arguments))
+                           (rest arguments)))
+
+      (= "letfn" head-name)
+      (let [definitions (map unwrap-meta-node (children (unwrap-meta-node (first arguments))))]
+        (cons {:names (set (mapcat #(binding-names (first (children %)) children) definitions))
+               :regions (concat definitions (rest arguments))}
+              (mapcat #(functions (rest (children %))) definitions)))
+
+      (= "as->" head-name)
+      ;; A surrounding macro can supply an unwritten argument; either symbol may be the name.
+      (for [[binding & remaining] (take 2 (take-while seq (iterate rest arguments)))
+            :when (symbol? (some-> binding unwrap-meta-node token-value))]
+        (binding-scope children binding remaining))
+
+      (contains? #{"deftype" "defrecord"} head-name)
+      [(binding-scope children (second arguments) (drop 2 arguments))]
+
+      (or (contains? fn-like-heads head-name)
+          (and (some-> head-name (str/starts-with? "def"))
+               (not (contains? #{"def" "defonce"} head-name))
+               (not (contains? method-defining-heads head-name))))
+      (let [scopes (functions (if (= "defmethod" head-name) (drop 2 arguments) arguments))]
+        (if (and (contains? #{"fn" "fn*"} head-name)
+                 (symbol? (some-> arguments first unwrap-meta-node token-value)))
+          (cons (binding-scope children (first arguments)
+                               (if (seq scopes) (mapcat :regions scopes) [(z/node loc)])) scopes)
+          scopes))
+
+      (= "catch" head-name)
+      [(binding-scope children (second arguments) (drop 2 arguments))]
+
+      (= "this-as" head-name)
+      [(binding-scope children (first arguments) (rest arguments))]
+
+      (= "are" head-name)
+      [(binding-scope children (first arguments) (take 1 (rest arguments)))]
+
+      (contains? #{"amap" "areduce"} head-name)
+      (let [body (drop (if (= "areduce" head-name) 4 3) arguments)]
+        (->> arguments rest (take 2) (map #(binding-scope children % body)))))))
+
+(def ^:private max-unknown-reader-conditionals 3)
+
+(def ^:private max-form-scope-alternatives 8)
+
+(defn- binding-form?
+  "True when the form at `loc` introduces local bindings, by its head or as a method definition."
   [loc]
-  (->> (code-forms (z/node loc))
-       rest
-       (parameter-vectors "fn")
-       (mapcat binding-names)
-       set))
+  (let [head-value (some-> loc z/node code-forms first token-value)
+        head-name (when (symbol? head-value) (name head-value))]
+    (boolean
+     (or (method-definition? loc)
+         (contains? let-like-heads head-name)
+         (contains? fn-like-heads head-name)
+         (contains? #{"letfn" "as->" "deftype" "defrecord" "catch" "this-as" "are" "amap" "areduce"} head-name)
+         (and (some-> head-name (str/starts-with? "def"))
+              (not (contains? #{"def" "defonce"} head-name))
+              (not (contains? method-defining-heads head-name)))))))
 
-(defn- binds-name?
-  "True when the form at loc binds the unqualified name for what it holds."
+(defn- conservative-form-scopes
+  "Return one scope binding every name written in the form, over the whole form.
+
+  The fallback for a binding form with too many reader conditionals to project exactly: it
+  reads no slots, so a splice or a conditional opening cannot hide a binding from it."
+  [loc]
+  (when (binding-form? loc)
+    (let [node (z/node loc)
+          names (into #{}
+                      (keep #(let [value (token-value %)]
+                               (when (or (symbol? value) (keyword? value)) (name value))))
+                      (tree-seq n/inner? code-forms node))]
+      [{:names names
+        :regions [node]}])))
+
+(defn- possible-form-scopes [loc platform ^IdentityHashMap written-branches]
+  ;; Keep exact splice slots while the number of views is small; uncertainty beyond the budget stays local.
+  (let [seen (Collections/newSetFromMap (IdentityHashMap.))]
+    (loop [pending [(if written-branches (IdentityHashMap. written-branches) (IdentityHashMap.))]
+           results []]
+      (if-let [^IdentityHashMap branches (peek pending)]
+        (let [untracked (IdentityHashMap.)
+              children (partial platform-children platform branches untracked)
+              result (vec (form-scopes loc children))
+              remaining (pop pending)]
+          (doseq [[reader _] untracked] (.add seen reader))
+          (if (> (.size seen) max-unknown-reader-conditionals)
+            (conservative-form-scopes loc)
+            (if-let [[reader alternatives] (first untracked)]
+              (let [choices (cons nil alternatives)]
+                (if (> (+ (count results) (count remaining) (count choices)) max-form-scope-alternatives)
+                  (conservative-form-scopes loc)
+                  (recur (into remaining
+                               (map (fn [branch]
+                                      (doto (IdentityHashMap. branches) (.put reader branch))))
+                               choices)
+                         results)))
+              (recur remaining (conj results result)))))
+        (mapcat identity results)))))
+
+(defn- cached-form-scopes [loc platform]
+  (let [^IdentityHashMap cache @(parser/file-state [::scopes platform] (IdentityHashMap.))
+        node (z/node loc)]
+    (if (.containsKey cache node)
+      (.get cache node)
+      (let [scopes (vec (possible-form-scopes loc platform nil))]
+        (.put cache node scopes)
+        scopes))))
+
+(defn binding-scopes
+  "Return enclosing forms that bind bare name at loc, with their active platforms.
+
+  Each result holds the binding form's loc in :form and a set of :clj and :cljs in
+  :platforms. Initializers and parameter vectors with their bodies are separate regions;
+  reader conditionals select binding slots and destructuring names independently on each
+  platform. Unknown features contribute possible bindings on both platforms. An untracked
+  branch keeps its written regions and considers both platforms' bindings. Beyond three
+  unknown readers or eight alternatives, all written binding-slot names cover the whole form."
   [loc unqualified-name]
-  (let [^IdentityHashMap cache @(parser/file-state ::binding-names (IdentityHashMap.))
-        node (z/node loc)
-        names (if (.containsKey cache node)
-                (.get cache node)
-                (let [names (into (or (when (contains? #{:list :fn} (z/tag loc)) (names-bound-by node)) #{})
-                                  (when (method-definition? loc) (method-parameter-names loc)))]
-                  (.put cache node names)
-                  names))]
-    (contains? names unqualified-name)))
+  (let [path (take-while some? (iterate z/up loc))
+        ancestors (IdentityHashMap.)
+        active-platforms (seq (filter #(parser/active-branch? #{(str %)} loc) [:clj :cljs]))
+        written-branches (when-not active-platforms (IdentityHashMap.))]
+    (doseq [location path]
+      (.put ancestors (z/node location) true)
+      (when written-branches
+        (when-let [reader (parser/branch-reader location)]
+          (.put written-branches (z/node reader) (z/node location)))))
+    (into []
+          (keep (fn [form]
+                  (when (contains? #{:list :fn} (z/tag form))
+                    (let [platforms
+                          (into #{}
+                                (filter (fn [platform]
+                                          (some (fn [{:keys [names regions]}]
+                                                  (and (contains? names unqualified-name)
+                                                       (some #(.containsKey ancestors %) regions)))
+                                                ;; Untracked regions depend on the written branch containing loc.
+                                                (if written-branches
+                                                  (possible-form-scopes form platform written-branches)
+                                                  (cached-form-scopes form platform)))))
+                                (or active-platforms [:clj :cljs]))]
+                      (when (seq platforms) {:form form
+                                             :platforms platforms})))))
+          (rest path))))
+
+(defn- form-binds-name? [loc unqualified-name]
+  (and (contains? #{:list :fn} (z/tag loc))
+       (some (fn [platform]
+               (some #(contains? (:names %) unqualified-name) (cached-form-scopes loc platform)))
+             [:clj :cljs])))
 
 (defn locally-bound?
-  "True when a form enclosing loc binds the unqualified name, so it is a local and not a var.
+  "Return true when any enclosing form introduces the bare name, regardless of region or platform.
 
-  Every binding form above loc is read, whatever part of it loc sits in: a local that shadows
-  `filter` in one branch is reason enough to vouch for no `filter` there."
+  Preserve the conservative query for callers that have not migrated to binding-scopes;
+  these callers also use it to exclude binding declarations from value references."
   [loc unqualified-name]
-  (boolean (some #(binds-name? % unqualified-name) (take-while some? (iterate z/up (z/up loc))))))
+  (boolean (some #(form-binds-name? % unqualified-name)
+                 (take-while some? (iterate z/up (z/up loc))))))
 
 (defn bound-below?
-  "True when a form between loc and `ancestor` binds the unqualified name, `ancestor` itself left out.
-  A `let` inside a function that rebinds one of its parameters is such a form."
+  "Return true when a form below ancestor introduces the bare name, regardless of region or platform."
   [loc ancestor unqualified-name]
-  (boolean (some #(binds-name? % unqualified-name)
-                 (take-while #(and (some? %) (not (identical? (z/node %) (z/node ancestor))))
+  (boolean (some #(form-binds-name? % unqualified-name)
+                 (take-while #(and % (not (identical? (z/node %) (z/node ancestor))))
                              (iterate z/up (z/up loc))))))
 
 (defn core-name-shadowed?
@@ -278,11 +417,8 @@
            (str/ends-with? head-name "."))))
 
 (defn- resolve-head-with
-  "Return the symbol [[resolve-head]] reads the head of `loc` as, asking `core-name?` about a bare name.
-
-  `core-name?` is asked only of an unqualified name nothing else decides: no special form, no
-  alias or refer, no interop, and no name the ns form may shadow."
-  [loc ns-info core-name? candidates]
+  "Resolve one platform, giving bare locals precedence over imports."
+  [loc ns-info candidates bound?]
   (let [head (some-> loc z/down)
         head-name (parser/sym-name head)
         head-str (some-> head parser/raw)
@@ -290,6 +426,7 @@
         resolved (when head-name
                    (or (when (and bare? (contains? special-forms head-name))
                          (symbol "cljs.core" head-name))
+                       (when (and bare? (bound? head-name)) (symbol head-name))
                        (parser/resolve-full-symbol head-str ns-info candidates)
                        (when (or (seq (:macro-aliases ns-info))
                                  (seq (:macro-refers ns-info))
@@ -302,44 +439,35 @@
                                                      candidates))
                        (when-not (or (not bare?)
                                      (interop-name? head-name)
-                                     (core-name-shadowed? ns-info head-name)
-                                     (not (core-name? head-name)))
+                                     (core-name-shadowed? ns-info head-name))
                          (symbol "cljs.core" head-name))
                        (symbol head-str)))]
     (parser/normalize-core-symbol resolved)))
 
-(defn- consistent-head [loc ns-info resolve-in]
-  (let [resolved (seq (map resolve-in (parser/ns-infos-at loc ns-info)))]
-    (when (and resolved (apply = resolved))
-      (first resolved))))
-
 (defn resolve-head
-  "Return the fully qualified symbol the form at `loc` opens with, core's read as `cljs.core`.
+  "Return the head's qualified symbol, checking locals before regular and macro imports.
 
-  The head resolves through the ns form's aliases and refers, its macro ones after. An
-  unqualified name nothing refers is core's unless the ns form or a binding around the form
-  may shadow it, so Schema's `defn`, which writes a return schema before its parameters, is
-  never read as core's. A special form is core's always, and an interop head such as
-  `.method` or `Class.` never. Any other symbol is returned as written, and a head that is
-  no symbol gives nil. A shared written head resolves only when its active platforms agree,
-  so a rewrite cannot change a different var on the other platform.
-
-  Given `candidates`, a set of fully qualified symbols, the symbol is returned only when it is
-  one of them, and nil otherwise. The bindings around the form are then read only for a name
-  whose core var is a candidate, which is what makes this arity the cheap one for a caller
-  matching a few forms. Pass `bound?` when the caller already knows how to test whether a
-  bare name is in scope at this call."
-  ([loc ns-info]
-   (if (:platform-ns-info ns-info)
-     (consistent-head loc ns-info #(resolve-head-with loc % (fn [head] (not (locally-bound? loc head))) nil))
-     (resolve-head-with loc ns-info #(not (locally-bound? loc %)) nil)))
-  ([loc ns-info candidates]
-   (resolve-head loc ns-info candidates (partial locally-bound? loc)))
+  Normalize core symbols to cljs.core. Preserve bare locals and unknown names as written;
+  special forms always resolve to core. Resolve shared source only when its active platforms
+  agree. Without platform contexts, read the default ClojureScript view. With candidates,
+  return only a member of that set. An optional bound? predicate
+  adds caller-known bindings to the shared scope model."
+  ([loc ns-info] (resolve-head loc ns-info nil nil))
+  ([loc ns-info candidates] (resolve-head loc ns-info candidates nil))
   ([loc ns-info candidates bound?]
-   (let [resolve-in (fn [info]
-                      (let [resolved (resolve-head-with loc info #(and (contains? candidates (symbol "cljs.core" %))
-                                                                       (not (bound? %))) candidates)]
-                        (when (contains? candidates resolved) resolved)))]
-     (if (:platform-ns-info ns-info)
-       (consistent-head loc ns-info resolve-in)
-       (resolve-in ns-info)))))
+   (let [scopes (delay (binding-scopes loc (some-> loc z/down parser/sym-name)))
+         tagged-info (if (:platform-ns-info ns-info)
+                       (update ns-info :platform-ns-info
+                               #(into {} (map (fn [[platform info]] [platform (when info (assoc info ::platform platform))])) %))
+                       ns-info)
+         resolve-in (fn [info]
+                      (let [local? (fn [head]
+                                     (or (and bound? (bound? head))
+                                         (some #(contains? (:platforms %) (or (::platform info) :cljs)) @scopes)))]
+                        (if candidates
+                          (when (contains? candidates (resolve-head-with loc info candidates (constantly false)))
+                            (let [resolved (resolve-head-with loc info candidates local?)]
+                              (when (contains? candidates resolved) resolved)))
+                          (resolve-head-with loc info nil local?))))
+         resolved (map resolve-in (parser/ns-infos-at loc tagged-info))]
+     (when (apply = resolved) (first resolved)))))

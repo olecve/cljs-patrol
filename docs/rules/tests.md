@@ -173,10 +173,11 @@ works it out.
 
 Write a table instead: pair each input with the value it should produce and walk it with `doseq`, so every case states
 its own expectation. A conditional inside a function literal is left alone — `#(when (= 1 (:id %)) %)` handed to `some`
-branches per element of a collection, not per assertion. In a comparison (`=`, `not=`, `==`) whose other argument is a
-literal (a string, number, keyword, boolean, nil, quoted form, or a collection of those), a conditional on the actual
-side is left alone: the literal states the expectation, and when the guard does not hold the comparison fails rather
-than being skipped. Reported rather than blocking, because the guard shape has defensible uses: a `when` narrowing a
+branches per element of a collection, not per assertion. In a resolved core comparison (`=`, `not=`, `==`) whose other
+argument is a literal (a string, number, keyword, boolean, nil, quoted form, or a collection of those), a conditional on
+the actual side is left alone: the literal states the expectation, and when the guard does not hold the comparison fails
+rather than being skipped. A local binding named `=`, `not=` or `==` does not receive this exemption, even with an
+explicit core refer. Reported rather than blocking, because the guard shape has defensible uses: a `when` narrowing a
 `doseq` to the combination under test reads as deliberate. Enforce it with `--fail-on` where a project wants it.
 
 ```clojure clj
