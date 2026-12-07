@@ -1,6 +1,7 @@
 (ns cljs-patrol.heads-test
   (:require
    [cljs-patrol.heads :as heads]
+   [cljs-patrol.parser :as parser]
    [clojure.test :refer [deftest is]]
    [rewrite-clj.zip :as z]))
 
@@ -108,7 +109,7 @@
       "gives nil for qualified head outside candidates")
   (is (nil? (resolve-among #{'cljs.core/when} "(.foo x)" []))
       "gives nil for interop head")
-  (with-redefs [heads/locally-bound? (fn [& _] (throw (ex-info "bindings read" {})))]
+  (with-redefs [heads/binding-scopes (fn [& _] (throw (ex-info "bindings read" {})))]
     (is (nil? (resolve-among #{'cljs.core/when} "(let [map f] (map x y))" [z/down z/right z/right]))
         "gives nil for bare head outside candidates without reading bindings")))
 
@@ -184,3 +185,357 @@
 (deftest explicit-map-lookup-vector-binds-no-names
   (is (= #{"local"} (heads/binding-names (z/node (z/of-string "{local [lookup]}"))))
       "lookup vector is data beside explicit binding name"))
+
+(defn- scopes-at [source name]
+  (heads/binding-scopes (token-at source "target") name))
+
+(defn- platforms-at [source name]
+  (into #{} (mapcat :platforms) (scopes-at source name)))
+
+(defn- resolve-written
+  ([source] (resolve-written source nil))
+  ([source candidates]
+   (let [root (z/of-string source)
+         loc (z/up (token-at source "target"))]
+     (if candidates
+       (heads/resolve-head loc (parser/find-ns-info root) candidates)
+       (heads/resolve-head loc (parser/find-ns-info root))))))
+
+(deftest sequential-bindings-apply-in-later-initializers
+  (doseq [head ["let" "let*" "loop" "loop*" "binding" "when-let" "if-let" "when-some" "if-some"
+                "with-open" "doseq" "for" "dotimes"]]
+    (is (= #{:clj :cljs} (platforms-at (str "(" head " [map f next (map target)] next)") "map"))
+        "earlier binding reaches later initializer")))
+
+(deftest sequential-bindings-apply-in-body
+  (doseq [head ["let" "loop" "binding" "when-let" "if-let" "when-some" "if-some"
+                "with-open" "doseq" "for" "dotimes"]]
+    (is (= #{:clj :cljs} (platforms-at (str "(" head " [map f] (map target))") "map"))
+        "binding reaches body")))
+
+(deftest sequential-binding-excludes-own-initializer
+  (is (empty? (scopes-at "(let [map (map target)] map)" "map"))
+      "binding starts after its initializer"))
+
+(deftest sequential-binding-excludes-earlier-initializer
+  (is (empty? (scopes-at "(let [value (map target) map f] value)" "map"))
+      "later binding cannot reach earlier initializer"))
+
+(deftest sequential-binding-excludes-binding-pattern
+  (is (empty? (scopes-at "(let [{:keys [map] :or {map target}} value] map)" "map"))
+      "destructuring defaults precede introduced binding"))
+
+(deftest nested-shadowing-preserves-outer-binding-in-initializer
+  (is (= 1 (count (scopes-at "(let [map f] (let [map (map target)] map))" "map")))
+      "outer binding remains active in inner initializer"))
+
+(deftest with-redefs-rebinds-vars
+  (is (empty? (scopes-at "(with-redefs [map f] (map target))" "map"))
+      "var rebinding introduces no local"))
+
+(deftest destructuring-introduces-every-local
+  (doseq [name ["keyed" "symbolic" "text" "whole" "first-item" "remaining" "nested" "qualified"]]
+    (is (= #{:clj :cljs}
+           (platforms-at
+            "(let [{:keys [keyed app/qualified] :syms [symbolic] :strs [text] :as whole
+                    [first-item & remaining] :items {nested :value} :child} data] target)" name))
+        "nested destructuring contributes each introduced name")))
+
+(deftest destructuring-excludes-lookups-and-default-values
+  (doseq [name ["lookup" "default-value" "&"]]
+    (is (empty? (scopes-at "(let [{map lookup :or {map default-value}} data [x & xs] items] target)" name))
+        "lookup data and rest marker introduce no locals")))
+
+(deftest comprehension-let-modifier-has-sequential-scope
+  (is (= #{:clj :cljs} (platforms-at "(for [x xs :let [map f y (map target)]] y)" "map"))
+      "modifier binding reaches its later initializer")
+  (is (= #{:clj :cljs} (platforms-at "(doseq [x xs :let [map f] :when (map target)] x)" "map"))
+      "modifier binding reaches later qualifier")
+  (is (empty? (scopes-at "(for [x xs :let [map (map target)]] map)" "map"))
+      "modifier binding excludes own initializer"))
+
+(deftest function-parameters-bind-body
+  (doseq [head ["fn" "fn*" "defn render" "defn- render" "defmacro render"]]
+    (is (= #{:clj :cljs} (platforms-at (str "(" head " [{:keys [map]} & rest] (map target))") "map"))
+        "destructured parameter reaches function body")))
+
+(deftest function-parameter-excludes-parameter-vector
+  (is (empty? (scopes-at "(fn [{:keys [map] :or {map target}}] map)" "map"))
+      "parameter defaults precede introduced binding"))
+
+(deftest function-arities-keep-parameters-separate
+  (is (= #{:clj :cljs} (platforms-at "(defn render ([map] (map target)) ([other extra] other))" "map"))
+      "parameter reaches its own arity body")
+  (is (empty? (scopes-at "(defn render ([map] map) ([other extra] (map target)))" "map"))
+      "parameter cannot reach another arity"))
+
+(deftest named-function-binds-name-in-every-body
+  (doseq [head ["fn" "fn*"]
+          arguments ["[x] (map target)" "([x] x) ([x y] (map target))"]]
+    (is (= #{:clj :cljs} (platforms-at (str "(" head " map " arguments ")") "map"))
+        "function name reaches every arity body")))
+
+(deftest letfn-names-reach-all-functions-and-body
+  (doseq [source ["(letfn [(map [x] (map target)) (other [] nil)] nil)"
+                  "(letfn [(other [] (map target)) (map [x] x)] nil)"
+                  "(letfn [(map [x] x)] (map target))"]]
+    (is (= #{:clj :cljs} (platforms-at source "map"))
+        "mutually recursive name reaches functions and body")))
+
+(deftest letfn-parameters-stay-in-their-own-arity
+  (is (= #{:clj :cljs} (platforms-at "(letfn [(f ([map] (map target)) ([x y] x))] nil)" "map"))
+      "parameter reaches its own function arity")
+  (doseq [source ["(letfn [(f [map] map) (g [] (map target))] nil)"
+                  "(letfn [(f [map] map)] (map target))"
+                  "(letfn [(f ([map] map) ([x y] (map target)))] nil)"]]
+    (is (empty? (scopes-at source "map"))
+        "parameter stays within its own function arity")))
+
+(deftest as-thread-name-binds-steps
+  (is (= #{:clj :cljs} (platforms-at "(as-> value map (map target))" "map"))
+      "thread name reaches steps")
+  (is (empty? (scopes-at "(as-> value map (map target))" "value"))
+      "first argument introduces no binding"))
+
+(deftest as-thread-name-excludes-first-argument
+  (is (empty? (scopes-at "(as-> (map target) map (f map))" "map"))
+      "thread name starts after first argument"))
+
+(deftest conditional-thread-inserts-as-thread-first-argument
+  (is (= #{:clj :cljs}
+         (platforms-at "(cond-> transform ready? (as-> map (vec (map target))))" "map"))
+      "conditional thread supplies initial value before written name"))
+
+(deftest methods-bind-parameters-in-body
+  (doseq [source ["(reify P (run [this map] (map target)))"
+                  "(deftype T [field] P (run [this map] (map target)))"
+                  "(defrecord T [field] P (run [this map] (map target)))"
+                  "(extend-type T P (run [this map] (map target)))"
+                  "(extend-protocol P T (run [this map] (map target)))"
+                  "(proxy [Object] [] (run [map] (map target)))"]]
+    (is (= #{:clj :cljs} (platforms-at source "map"))
+        "method parameter reaches method body")))
+
+(deftest method-parameters-stay-in-their-own-method
+  (is (empty? (scopes-at "(reify P (run [this map] map) (other [this] (map target)))" "map"))
+      "parameter cannot reach sibling method"))
+
+(deftest method-parameters-exclude-parameter-vector
+  (is (empty? (scopes-at "(reify P (run [this {:keys [map] :or {map target}}] map))" "map"))
+      "method parameter defaults precede introduced binding"))
+
+(deftest protocol-signatures-introduce-no-body-scope
+  (is (empty? (scopes-at "(defprotocol P (run [this map] target))" "map"))
+      "signature introduces no executable body"))
+
+(deftest method-behind-reader-conditional-binds-parameters
+  (is (= #{:clj} (platforms-at "(reify P #?(:clj (run [this map] (map target))))" "map"))
+      "conditional method binds on its active platform"))
+
+(deftest method-behind-reader-splice-binds-parameters
+  (is (= #{:cljs}
+         (platforms-at "(reify P #?@(:cljs [(run [this map] (map target))]))" "map"))
+      "spliced method binds on its active platform"))
+
+(deftest conditional-binding-selects-platform
+  (is (= #{:cljs} (platforms-at "(let [#?@(:cljs [map f])] (map target))" "map"))
+      "spliced binding reaches only its platform")
+  (is (= #{:clj} (platforms-at "(let [#?(:clj map :cljs other) f] (map target))" "map"))
+      "conditional binding side selects its platform"))
+
+(deftest conditional-destructuring-selects-platform
+  (is (= #{:clj}
+         (platforms-at "(let [{:keys [#?(:clj map :cljs other)]} data] (map target))" "map"))
+      "conditional destructuring name reaches only its platform"))
+
+(deftest conditional-parameter-selects-platform
+  (is (= #{:cljs} (platforms-at "(fn [#?@(:cljs [map])] (map target))" "map"))
+      "spliced parameter reaches only its platform"))
+
+(deftest other-platform-binding-cannot-reach-call
+  (is (empty? (scopes-at "(let [#?@(:cljs [is identity])] #?(:clj (is target)))" "is"))
+      "clojurescript binding cannot reach clojure assertion"))
+
+(deftest local-precedes-every-import-in-every-resolution-arity
+  (doseq [imports [{:refers {"map" "library.core"}}
+                   {:macro-refers {"map" "library.core"}}
+                   {:refers {"map" "cljs.core"}}
+                   {:refers {"map" "clojure.core"}}
+                   {:refer-alls #{"library.core"}}]
+          :let [loc (z/up (token-at "(let [map f] (map target))" "target"))]]
+    (is (= 'map (heads/resolve-head loc imports))
+        "bare local wins before import lookup")
+    (is (nil? (heads/resolve-head loc imports #{'library.core/map 'cljs.core/map}))
+        "local matches no imported candidate")
+    (is (nil? (heads/resolve-head loc imports #{'library.core/map 'cljs.core/map} (constantly false)))
+        "caller predicate cannot bypass shared scope model")))
+
+(deftest caller-binding-predicate-precedes-import
+  (is (nil? (heads/resolve-head (z/of-string "(map target)") {:refers {"map" "library.core"}}
+                                #{'library.core/map} (constantly true)))
+      "caller-known local wins before import lookup"))
+
+(deftest qualified-head-bypasses-local-binding
+  (is (= 'cljs.core/map (resolve-written "(let [map f] (clojure.core/map target))"))
+      "local cannot shadow qualified var"))
+
+(deftest per-platform-locals-precede-import-agreement
+  (let [source "(ns app #?(:clj (:require [library.core :refer [map]])))
+                (let [#?@(:cljs [map f])] (map target))"]
+    (is (nil? (resolve-written source))
+        "local and imported head disagree across platforms")
+    (is (nil? (resolve-written source #{'library.core/map}))
+        "candidate cannot bypass platform disagreement")))
+
+(deftest clojurescript-only-binding-keeps-clojure-assertion
+  (is (= 'clojure.test/is
+         (resolve-written "(ns app #?(:clj (:require [clojure.test :refer [is]])))
+                           (let [#?@(:cljs [is identity])] #?(:clj (is target)))"))
+      "clojure assertion resolves without other platform binding"))
+
+(deftest conditional-method-parameters-shadow-core-head
+  (is (= 'not (resolve-written "(ns app) (reify P #?(:clj (run [this not] (not target))))"))
+      "method parameter behind conditional shadows core"))
+
+(deftest legacy-local-query-keeps-binding-declarations-conservative
+  (let [loc (token-at "(fn [{:keys [^:local target]}] nil)" "target")]
+    (is (heads/locally-bound? loc "target")
+        "legacy query treats declaration as bound for existing callers")
+    (is (empty? (heads/binding-scopes loc "target"))
+        "precise query excludes declaration from parameter body")))
+
+(deftest default-resolution-uses-clojurescript-scope
+  (let [loc (z/up (token-at "(fn [#?@(:clj [map] :cljs [other])] (map target))" "target"))]
+    (is (= 'cljs.core/map (heads/resolve-head loc nil))
+        "default view ignores clojure-only parameter")
+    (is (= 'cljs.core/map (heads/resolve-head loc nil #{'cljs.core/map} (constantly false)))
+        "caller predicate and shared model use default view")))
+
+(deftest method-name-cannot-change-parameter-slots
+  (is (= #{:clj :cljs} (platforms-at "(reify P (let [this map] (map target)))" "map"))
+      "method context takes precedence over binding-form spelling"))
+
+(deftest signature-name-cannot-introduce-body-scope
+  (is (empty? (scopes-at "(defprotocol P (fn [this map] target))" "map"))
+      "function-like signature name introduces no body scope"))
+
+(deftest conditional-binding-excludes-else-branch
+  (doseq [head ["if-let" "if-some"]]
+    (is (empty? (scopes-at (str "(" head " [map f] map (map target))") "map"))
+        "conditional binding reaches then expression only")))
+
+(deftest metadata-on-named-function-keeps-recursive-binding
+  (is (= #{:clj :cljs} (platforms-at "(fn ^:private map [x] (map target))" "map"))
+      "metadata preserves recursive function name"))
+
+(deftest nested-reader-conditionals-select-binding-platform
+  (is (= #{:clj}
+         (platforms-at "(let [#?(:clj #?(:clj map :cljs other) :cljs another) f] (map target))" "map"))
+      "nested selection preserves only matching binding name")
+  (is (empty? (scopes-at "(let [#?(:clj #?(:cljs map :default other) :cljs another) f] (map target))" "map"))
+      "unselected nested branch contributes no bindings"))
+
+(deftest conditional-splice-keeps-as-thread-step-context
+  (is (= #{:clj}
+         (platforms-at "(cond-> value #?@(:clj [ready? (as-> map (map target))]))" "map"))
+      "spliced conditional thread supplies first argument before binding name"))
+
+(deftest conditional-thread-test-keeps-normal-as-thread-arguments
+  (is (empty? (scopes-at "(cond-> value (as-> (map target) map (f map)) transform)" "map"))
+      "condition position does not receive threaded argument"))
+
+(deftest thread-initial-value-keeps-normal-as-thread-arguments
+  (is (empty? (scopes-at "(-> (as-> (map target) map (f map)) transform)" "map"))
+      "initial value does not receive threaded argument"))
+
+(deftest metadata-wrapped-method-binds-parameters
+  (is (= #{:clj :cljs} (platforms-at "(reify P ^:marked (run [this map] (map target)))" "map"))
+      "metadata preserves method context"))
+
+(deftest scope-results-identify-enclosing-forms-in-order
+  (let [scopes (scopes-at "(let [map f] (fn [map] (map target)))" "map")]
+    (is (= ["(fn [map] (map target))" "(let [map f] (fn [map] (map target)))"]
+           (mapv #(z/string (:form %)) scopes))
+        "scope results name nearest binding form first")))
+
+(deftest method-behind-list-reader-splice-binds-parameters
+  (is (= #{:clj}
+         (platforms-at "(reify P #?@(:clj ((run [this map] (map target)))))" "map"))
+      "list splice preserves method context"))
+
+(deftest method-shaped-vector-introduces-no-parameters
+  (let [source "[reify P (run [this map] target)]"]
+    (is (empty? (scopes-at source "map"))
+        "method-like call in vector introduces no locals")
+    (is (not (heads/method-definition? (z/up (token-at source "target"))))
+        "vector head does not establish method context")))
+
+(deftest function-parameters-follow-mixin-calls
+  (is (= #{:clj :cljs}
+         (platforms-at "(rum/defc view < (rum/local 0 ::state) [map] (map target))" "map"))
+      "mixin call before parameter vector introduces no arity"))
+
+(deftest as-thread-initial-value-retains-its-own-binding
+  (is (= #{:clj :cljs} (platforms-at "(-> (as-> source map (map target)) identity)" "map"))
+      "initial expression has ordinary as-thread argument positions"))
+
+(deftest as-thread-condition-retains-its-own-binding
+  (is (= #{:clj :cljs} (platforms-at "(cond-> value (as-> source map (map target)) identity)" "map"))
+      "conditional test has ordinary as-thread argument positions"))
+
+(deftest as-thread-body-in-function-retains-its-own-binding
+  (is (= #{:clj :cljs} (platforms-at "(fn [] (as-> source map (map target)))" "map"))
+      "ordinary function body supplies no implicit argument"))
+
+(deftest qualified-thread-heads-supply-as-thread-first-argument
+  (doseq [source ["(clojure.core/-> value (as-> map (map target)))"
+                  "(cljs.core/some-> value (as-> map (map target)))"
+                  "(clojure.core/cond-> value ready? (as-> map (map target)))"]]
+    (is (= #{:clj :cljs} (platforms-at source "map"))
+        "qualified core thread has the same argument positions")))
+
+(deftest thread-shaped-vector-supplies-no-implicit-argument
+  (is (= #{:clj :cljs} (platforms-at "[-> value (as-> source map (map target))]" "map"))
+      "vector contents preserve ordinary as-thread argument positions"))
+
+(deftest catch-name-reaches-first-body-form
+  (is (= #{:clj :cljs} (platforms-at "(try operation (catch Exception map (map target)))" "map"))
+      "exception binding reaches first catch body form"))
+
+(deftest array-map-bindings-reach-first-body-form
+  (doseq [name ["index" "result"]]
+    (is (= #{:clj :cljs} (platforms-at "(amap values index result target)" name))
+        "array mapping binds index and result in body")))
+
+(deftest legacy-local-query-keeps-other-platform-bindings-conservative
+  (let [loc (token-at "(let [#?@(:cljs [map f])] #?(:clj (map target)))" "target")]
+    (is (heads/locally-bound? loc "map")
+        "legacy query retains bindings from any platform")
+    (is (empty? (heads/binding-scopes loc "map"))
+        "precise query excludes other platform binding")))
+
+(deftest metadata-on-binding-vector-preserves-sequential-scope
+  (is (= #{:clj :cljs} (platforms-at "(let ^:marked [map f] (map target))" "map"))
+      "metadata preserves binding vector slots"))
+
+(deftest metadata-on-letfn-containers-preserves-function-name
+  (is (= #{:clj :cljs}
+         (platforms-at "(letfn ^:marked [^:marked (map [x] x)] (map target))" "map"))
+      "metadata preserves local function declarations"))
+
+(deftest metadata-on-letfn-specification-preserves-parameters
+  (is (= #{:clj :cljs}
+         (platforms-at "(letfn [^:marked (local [map] (map target))] (local f))" "map"))
+      "metadata preserves local function parameter body"))
+
+(deftest metadata-on-arity-list-preserves-parameters
+  (is (= #{:clj :cljs}
+         (platforms-at "(fn ^:marked ([map] (map target)) ([other extra] other))" "map"))
+      "metadata preserves each arity's parameter vector"))
+
+(deftest signature-declarations-remain-visible-to-legacy-query
+  (let [loc (token-at "(defprotocol P (run [this target]))" "target")]
+    (is (heads/locally-bound? loc "target")
+        "legacy query recognizes parameter declaration")
+    (is (empty? (heads/binding-scopes loc "target"))
+        "signature declaration introduces no executable scope")))
