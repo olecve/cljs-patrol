@@ -177,16 +177,54 @@
                        (= "is" (test-head lint-as % ns-info)))
                  (parser/descendant-locs loc))))
 
+(def ^:private comparison-heads
+  "Core comparisons whose literal argument states the expected value."
+  #{'cljs.core/= 'cljs.core/not= 'cljs.core/==})
+
+(defn- literal-value?
+  "True when `loc` is written out as a value: a scalar, a quoted form, or a collection of those."
+  [loc]
+  (let [children (parser/written-child-locs loc)]
+    (case (z/tag loc)
+      (:multi-line :quote) true
+      :token (not (symbol? (try (z/sexpr loc) (catch Exception _ :auto-resolved))))
+      (:vector :set :map) (every? literal-value? children)
+      (:meta :namespaced-map) (boolean (some-> (last children) literal-value?))
+      :list (or (empty? children) (= "quote" (z/string (first children))))
+      false)))
+
+(defn- actual-sides
+  "Return the nodes of a comparison's arguments when another argument states the expected value as a literal.
+
+  In `(is (= :ok (when (map? result) (:code result))))` the literal is the expectation, so the `when` only guards the
+  actual value: when it does not hold, the comparison fails rather than being skipped."
+  [is-loc ns-info]
+  (let [comparison (second (parser/written-child-locs is-loc))
+        arguments (when (= :list (some-> comparison z/tag))
+                    (rest (parser/written-child-locs comparison)))]
+    (when (and (some literal-value? arguments)
+               (heads/resolve-head comparison ns-info comparison-heads))
+      (map z/node (remove literal-value? arguments)))))
+
+(defn- inside-any?
+  "True when `loc` or one of its parents up to `stop` is one of `nodes`."
+  [loc stop nodes]
+  (loop [current loc]
+    (cond
+      (or (nil? current) (identical? (z/node current) (z/node stop))) false
+      (some #(identical? (z/node current) %) nodes) true
+      :else (recur (z/up current)))))
+
 (defn- conditional-in-assertion
   "Return the conditional an assertion computes its expectation with, or nil."
   [lint-as loc ns-info]
   (when (= "is" (test-head lint-as loc ns-info))
-    (->> loc
-         parser/descendant-locs
-         (filter #(and (= :list (z/tag %))
-                       (contains? conditional-heads (parser/sym-name (z/down %)))
-                       (not (inside-function-literal? % loc))))
-         first)))
+    (when-let [conditionals (seq (filter #(and (= :list (z/tag %))
+                                               (contains? conditional-heads (parser/sym-name (z/down %)))
+                                               (not (inside-function-literal? % loc)))
+                                         (parser/descendant-locs loc)))]
+      (let [actual-nodes (actual-sides loc ns-info)]
+        (first (remove #(inside-any? % loc actual-nodes) conditionals))))))
 
 (def ^:private branch-heads #{"if" "if-not" "cond" "condp" "case"})
 

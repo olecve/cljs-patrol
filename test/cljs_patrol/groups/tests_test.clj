@@ -192,6 +192,117 @@
              :conditional-assertion first (select-keys [:kw :row :form])))
       "the finding points to the first conditional when an assertion computes several values"))
 
+(deftest guard-on-actual-side-of-literal-comparison-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= :order/empty (when (map? result) (:code result))))")))
+      "a guard that only keeps the actual value safe fails the comparison instead of skipping it"))
+
+(deftest guard-before-literal-on-right-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= (when ok value) \"done\"))")))))
+
+(deftest guard-beside-literal-collection-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= #{:a {:b [1 nil]}} (when (seq xs) (set xs))))")))))
+
+(deftest guard-beside-quoted-literal-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= '(1 2) (when ok (f))))")))))
+
+(deftest guard-beside-auto-resolved-keyword-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= ::ok (when ok (f))))")))))
+
+(deftest guard-beside-written-out-quote-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= (quote :ok) (when ok (f))))")))))
+
+(deftest guard-beside-empty-list-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= () (when ok (f))))")))))
+
+(deftest guard-beside-literal-with-metadata-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= ^:expected [:ok] (when ok (f))))")))))
+
+(deftest guard-beside-symbol-with-metadata-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= ^:expected expected (when ok (f))))")))))
+
+(deftest guard-beside-namespaced-map-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= #:order{:code :empty} (when ok (f))))")))))
+
+(deftest guard-after-discarded-form-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is #_42 (= #_x :ok (when ok (f))))")))))
+
+(deftest guard-in-core-qualified-comparison-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (clojure.core/= :ok (when ok (f))))")))))
+
+(deftest guard-in-cljs-qualified-comparison-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (cljs.core/= :ok (when ok (f))))")))))
+
+(deftest guard-in-numeric-comparison-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (== 42 (when ok (f))))")))))
+
+(deftest conditional-in-locally-bound-comparison-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(let [= checks/=] (is (= :mode (if flag expected-a expected-b))))")))))
+
+(deftest conditional-in-referred-project-comparison-is-reported
+  (is (= [0 0 1]
+         (counts (str "(ns app.core-test (:refer-clojure :exclude [=]) (:require [clojure.test :refer [is]]"
+                      " [app.checks :refer [=]]))"
+                      "(is (= :mode (if flag expected-a expected-b)))")))))
+
+(deftest call-named-quote-is-not-literal
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= (checks/quote input) (if flag expected-a expected-b)))")))))
+
+(deftest conditional-in-project-comparison-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (checks/= :mode (if flag expected-a expected-b)))")))
+      "a project function named = may take its expected value in any position"))
+
+(deftest call-in-list-position-is-not-literal
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= (list 1) (when ok (f))))")))))
+
+(deftest guard-in-not-equal-comparison-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (not= nil (when ok value)))")))))
+
+(deftest conditional-compared-with-call-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= (if admin? :allowed :denied) (permission user)))")))))
+
+(deftest conditional-inside-expected-collection-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= [0 (if ready 1 0)] (values)))")))
+      "a collection holding a conditional states no literal expectation"))
+
+(deftest guard-beside-collection-with-symbol-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= [0 expected] (when ok (f))))")))
+      "a collection holding a name states no literal expectation"))
+
+(deftest guard-beside-deref-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= @expected (when ok (f))))")))))
+
+(deftest conditional-outside-comparison-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (contains? #{:a} (when ok value)))")))))
+
+(deftest guard-around-literal-comparison-still-skips
+  (is (= "This guard can skip the assertion, and the test then passes having checked nothing."
+         (-> (findings (str referred-ns "(when ready (is (= :ok (f))))"))
+             :conditional-assertion first :hint))))
+
 (def ^:private wrapper-config
   {:lint-as {'my.test/check 'clojure.test/deftest
              'my.test/deftest 'clojure.test/deftest
