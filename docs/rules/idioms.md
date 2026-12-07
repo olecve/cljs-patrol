@@ -760,20 +760,47 @@ Reports names in `let`, `letfn`, `loop`, `binding`, `when-let`, `if-let`, `when-
 destructuring count, including `:keys`, `:as` and vectors. Each binding is reported once; an `:or` key binds nothing, so
 it adds no finding.
 
-The hint says, for example, "Name it `open`." If `open` is already bound in the same binding form or a visible enclosing
-one, it asks for another name. A simple `atom` or `use-ref` initializer adds a suggestion such as `open-ref`. Scope
-checks are conservative, not a full compiler analysis.
+The hint suggests a name:
+
+- "Name it `open`." drops the `!`.
+- A binding that holds a ref gets a `-ref` name, such as `root-ref`: its initializer is `use-ref`, `useRef`,
+  `create-ref` or `createRef`, or the binding is used in a Hiccup `:ref` prop, such as `[:div {:ref root}]` or
+  `[component {:ref #(reset! root %)}]`. Only the props map immediately after a keyword or component symbol counts.
+  Quoted, discarded and `comment` bodies, case constants, metadata data and qualified symbols do not count. Neither do
+  uses shadowed by another binding. When the same name is bound more than once in a form, including its arities, sibling
+  `letfn` functions and nested bindings, ref uses do not suggest a suffix for that name. A binding that shadows the same
+  name also keeps the plain-name or clash hint. A ref initializer still gives its own binding a `-ref` name.
+- If the plain name is already bound in the same binding form or a visible enclosing one, the hint asks for another
+  name. A simple `atom` initializer adds a suggestion such as `open-state` (a trailing `?` is dropped). A suggested
+  `-ref` or `-state` name must also be free; otherwise the hint only asks for another name.
+- A `:keys`, `:syms` or `:strs` entry names a key too, so the hint adds that renaming it changes the key `:!open`, which
+  must be renamed where the map is built. The note preserves the effective key namespace for `:keys` and `:syms`.
+  Auto-resolved `::keys`, `::alias/keys`, `#::{...}` and `#::alias{...}` keep the source spelling, such as `::!source`
+  or `::alias/!source`; the hint does not resolve the namespace. A `:strs` key is the stringified entry, so
+  `{:strs [foo/!source]}` looks up `"foo/!source"`.
+
+When reader-conditional views give different hints for one site, a clash hint takes priority, then a ref hint, then a
+plain name. If the hints differ and any view reports a clash or rejects a suffix, the hint asks to pick another name
+without suggesting a suffix. Scope checks are conservative, not a full compiler analysis.
 
 ```clojure
-;; flagged: open is already bound, so the hint suggests open-ref
+;; flagged: the atom holds a DOM node, so the hint suggests root-ref
+(let [!root (atom nil)]
+  [:div {:ref #(reset! !root %)}])
+
+;; fix
+(let [root-ref (atom nil)]
+  [:div {:ref #(reset! root-ref %)}])
+
+;; flagged: open is already bound, so the hint suggests open-state
 (let [open false
       !open (atom open)]
   @!open)
 
 ;; fix
 (let [open false
-      open-ref (atom open)]
-  @open-ref)
+      open-state (atom open)]
+  @open-state)
 ```
 
 There is no general per-rule off-by-default mechanism. This rule runs in the cleanup tier and does not fail a normal

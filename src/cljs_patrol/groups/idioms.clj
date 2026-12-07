@@ -932,30 +932,119 @@
                                (cons [fn-name nil] (params arguments))))))
       (paired-binding-sites (first args)))))
 
-(defn- bang-binding-finding [form file sites [site init]]
+(def ^:private ref-initializers
+  "Heads whose value is a ref object, read by their bare name."
+  #{"use-ref" "useRef" "create-ref" "createRef"})
+
+(defn- hiccup-props? [loc]
+  (when (and (= :map (z/tag loc)) (= :vector (some-> loc z/up z/tag)))
+    (let [[head props] (parser/written-child-locs (z/up loc))
+          tag (some-> head z/node heads/token-value)]
+      (and (or (keyword? tag) (symbol? tag))
+           (identical? (z/node loc) (some-> props z/node))))))
+
+(defn- ref-binding-names
+  "Collect unambiguous local names used in evaluated Hiccup `:ref` props."
+  [form ns-info]
+  (letfn [(scan [loc ref?]
+            (when-not (or (unevaluated? loc) (case-constant? loc))
+              (let [value (when ref? (heads/token-value (z/node loc)))
+                    text (when (and (symbol? value) (nil? (namespace value))) (name value))
+                    head (when (contains? #{:list :fn} (z/tag loc))
+                           (heads/resolve-head loc ns-info binding-form-heads))]
+                (concat (when head
+                          (map (fn [[site _]] [:binding (binding-site-name site)])
+                               (form-binding-sites loc head)))
+                        (when (and text (not (heads/bound-below? loc form text))) [[:ref text]])
+                        (cond
+                          (= :meta (z/tag loc)) (scan (heads/unwrap-meta loc) ref?)
+                          (hiccup-props? loc)
+                          (->> loc parser/written-child-locs (partition 2)
+                               (mapcat (fn [[k v]]
+                                         (concat (scan k ref?)
+                                                 (scan v (or ref? (= :ref (heads/token-value (z/node k)))))))))
+                          :else (mapcat #(scan % ref?) (parser/written-child-locs loc)))))))]
+    (let [uses (group-by first (scan form false))
+          counts (->> uses :binding (map second) frequencies)]
+      (->> (:ref uses)
+           (map second)
+           (filter #(= 1 (get counts %)))
+           set))))
+
+(defn- lift-binding-meta [loc]
+  (if (= :meta (some-> loc z/up z/tag))
+    (recur (z/up loc))
+    loc))
+
+(defn- destructured-key
+  "Return the effective lookup key as source text for a keyed destructuring entry, or nil."
+  [site]
+  (let [entry (lift-binding-meta site)
+        container (some-> entry z/up lift-binding-meta)
+        marker-loc (some-> container z/left)
+        marker (some-> marker-loc z/node heads/token-value)]
+    (when (and (= :vector (some-> container heads/unwrap-meta z/tag))
+               (= :map (some-> container z/up z/tag))
+               (keyword? marker)
+               (odd? (index-in-parent container)))
+      (let [value (heads/token-value (z/node site))
+            key-ns (or (namespace marker) (namespace value))
+            key-name (name value)
+            marker-text (z/string marker-loc)
+            map-parent (some-> container z/up z/up)
+            qualifier (when (= :namespaced-map (some-> map-parent z/tag))
+                        (some-> map-parent z/down z/string))
+            auto-prefix (cond
+                          (str/starts-with? marker-text "::")
+                          (subs marker-text 0 (- (count marker-text) (count (name marker))))
+                          (and (= marker-text ":keys") (some-> qualifier (str/starts-with? "::")))
+                          (if (= "::" qualifier) "::" (str qualifier "/")))]
+        (case (name marker)
+          "keys" (if auto-prefix (str auto-prefix key-name) (str (keyword key-ns key-name)))
+          "syms" (str "'" (symbol key-ns key-name))
+          "strs" (pr-str (str value))
+          nil)))))
+
+(defn- suffixed-name [plain suffix]
+  (str (cond-> plain (str/ends-with? plain "?") (subs 0 (dec (count plain)))) "-" suffix))
+
+(defn- bang-binding-hint
+  "Suggest a name and a merge priority: clash, ref, then plain."
+  [text taken? ref? atom? key]
+  (let [plain (subs text 1)
+        suggested (if ref? (suffixed-name plain "ref") plain)
+        clash? (taken? suggested)
+        state (when (and clash? atom? (not ref?)) (suffixed-name plain "state"))
+        base (if clash?
+               (str "`" suggested "` is already bound; pick another name"
+                    (when (and state (not (taken? state))) (str ", such as `" state "`")) ".")
+               (str "Name it `" suggested "`" (if ref? ": it holds a ref." ".")))]
+    {:hint (str base (when key (str " It also renames the key `" key "`; rename it where the map is built.")))
+     ::hint-priority (cond clash? 2 ref? 1 :else 0)}))
+
+(defn- bang-binding-finding [form file names refs [site init]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
     (when (and text (str/starts-with? text "!") (> (count text) 1))
-      (let [plain (subs text 1)
-            clash? (or (some #(= plain (binding-site-name (first %))) sites)
-                       (heads/locally-bound? site plain))
-            ref-init? (and (= :list (some-> init z/tag))
-                           (contains? #{"atom" "use-ref"} (some-> init z/down parser/sym-name)))
+      (let [taken? #(or (contains? names %) (heads/locally-bound? site %))
+            init-head (when (= :list (some-> init z/tag)) (some-> init z/down parser/sym-name))
+            ref? (or (contains? ref-initializers init-head)
+                     (and (not (heads/locally-bound? form text)) (contains? @refs text)))
             [row col] (parser/position site)]
-        (cond-> {:type :bang-prefixed-binding
-                 :kw (symbol text)
-                 :form (parser/normalize-form (z/string form))
-                 :file file
-                 :row row
-                 :col col
-                 :hint (if clash?
-                         (str "`" plain "` is already bound; pick another name"
-                              (if ref-init? (str ", such as `" plain "-ref`.") "."))
-                         (str "Name it `" plain "`."))}
+        (cond-> (merge {:type :bang-prefixed-binding
+                        :kw (symbol text)
+                        :form (parser/normalize-form (z/string form))
+                        :file file
+                        :row row
+                        :col col}
+                       (bang-binding-hint text taken? ref? (= "atom" init-head) (destructured-key site)))
           (parser/top-level-name form) (assoc :test (parser/top-level-name form)))))))
 
-(defn- clash-finding? [finding]
-  (str/includes? (:hint finding) "already bound"))
+(defn- merge-binding-hints [findings]
+  (let [finding (apply max-key ::hint-priority findings)]
+    (cond-> (dissoc finding ::hint-priority)
+      (and (= 2 (::hint-priority finding)) (not (apply = (map :hint findings))))
+      (update :hint str/replace #", such as `[^`]+`" ""))))
 
 (defn- bang-binding-findings [loc ns-info file]
   (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
@@ -966,13 +1055,15 @@
                        [parser/clj-view parser/cljs-view])
                   [loc])
           findings (mapcat (fn [form]
-                             (let [sites (vec (form-binding-sites form head))]
-                               (keep #(bang-binding-finding loc file sites %) sites)))
+                             (let [sites (vec (form-binding-sites form head))
+                                   names (set (map (comp binding-site-name first) sites))
+                                   refs (delay (ref-binding-names form ns-info))]
+                               (keep #(bang-binding-finding loc file names refs %) sites)))
                            forms)]
       (->> findings
            (group-by (juxt :row :col :kw))
            vals
-           (map (fn [same] (or (first (filter clash-finding? same)) (first same)))) ; mutate: skip first: one site's findings differ only in hint
+           (map merge-binding-hints)
            (sort-by (juxt :row :col))))))
 
 (defn- handle [min-calls loc ns-info file]

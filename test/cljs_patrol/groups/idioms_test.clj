@@ -1692,14 +1692,62 @@
       "unbound plain name is the suggested name"))
 
 (deftest bang-prefixed-same-form-clash
-  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+  (is (= "`open` is already bound; pick another name, such as `open-state`."
          (:hint (first (bang-bindings "(let [open false !open (atom false)] !open)"))))
-      "atom initializer suggests a ref name on a clash"))
+      "atom initializer suggests a state name on a clash"))
 
 (deftest bang-prefixed-use-ref-clash
-  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+  (is (= "Name it `open-ref`: it holds a ref."
          (:hint (first (bang-bindings "(fn [open] (let [!open (hooks/use-ref nil)] !open))"))))
       "use-ref initializer suggests a ref name on an enclosing clash"))
+
+(deftest bang-prefixed-use-ref-hint
+  (is (= "Name it `answer-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!answer (use-ref nil)] [:div {:ref !answer}])"))))
+      "use-ref initializer suggests a ref name without a clash"))
+
+(deftest bang-prefixed-create-ref-hint
+  (is (= "Name it `root-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!root (react/createRef)] !root)"))))))
+
+(deftest bang-prefixed-ref-callback-hint
+  (is (= "Name it `root-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!root (atom nil)] [:div {:ref #(reset! !root %)}])"))))
+      "atom filled by a ref callback holds a ref"))
+
+(deftest bang-prefixed-ref-prop-hint
+  (is (= "Name it `input-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!input (atom nil)] [:input {:ref !input}])"))))))
+
+(deftest bang-prefixed-ref-in-other-prop-is-state
+  (is (= "Name it `open`."
+         (:hint (first (bang-bindings "(let [!open (atom false)] [:div {:on-click #(swap! !open not)}])"))))
+      "atom used outside a ref prop keeps the plain name"))
+
+(deftest bang-prefixed-question-mark-state-clash
+  (is (= "`open?` is already bound; pick another name, such as `open-state`."
+         (:hint (first (bang-bindings "(let [open? false !open? (atom false)] @!open?)"))))
+      "state suffix drops the question mark"))
+
+(deftest bang-prefixed-keys-entry-hint
+  (is (= "Name it `source`. It also renames the key `:!source`; rename it where the map is built."
+         (:hint (first (bang-bindings "(fn [{:keys [!source]}] !source)"))))))
+
+(deftest bang-prefixed-keys-entry-with-metadata-hint
+  (is (= "Name it `source`. It also renames the key `:!source`; rename it where the map is built."
+         (:hint (first (bang-bindings "(fn [{:keys [^js !source]}] !source)"))))))
+
+(deftest bang-prefixed-syms-entry-hint
+  (is (= "Name it `source`. It also renames the key `'!source`; rename it where the map is built."
+         (:hint (first (bang-bindings "(fn [{:syms [!source]}] !source)"))))))
+
+(deftest bang-prefixed-strs-entry-hint
+  (is (= "Name it `source`. It also renames the key `\"!source\"`; rename it where the map is built."
+         (:hint (first (bang-bindings "(fn [{:strs [!source]}] !source)"))))))
+
+(deftest bang-prefixed-vector-destructuring-has-no-key-note
+  (is (= "Name it `source`."
+         (:hint (first (bang-bindings "(fn [[!source]] !source)"))))))
 
 (deftest bang-prefixed-generic-clash
   (is (= "`open` is already bound; pick another name."
@@ -1816,7 +1864,7 @@
       "binding forms inside case constants are data"))
 
 (deftest bang-prefixed-metadata-keys-clash
-  (is (= "`open` is already bound; pick another name."
+  (is (= "`open` is already bound; pick another name. It also renames the key `:!open`; rename it where the map is built."
          (:hint (first (bang-bindings "(let [{:keys [^String open !open]} {}] [open !open])"))))
       "metadata wrapped key name prevents a conflicting suggestion"))
 
@@ -1862,7 +1910,7 @@
       "symbol named keys binds a local and its lookup expression binds nothing"))
 
 (deftest bang-prefixed-def-initializer-clash
-  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+  (is (= "`open` is already bound; pick another name, such as `open-state`."
          (:hint (first (bang-bindings "(let [open false] (def !open \"State.\" (atom false)))"))))
       "def initializer follows its name and optional docstring"))
 
@@ -1926,7 +1974,7 @@
       "conditional docstring preserves following parameters once"))
 
 (deftest bang-prefixed-enclosing-metadata-key-clash
-  (is (= "`open` is already bound; pick another name, such as `open-ref`."
+  (is (= "`open` is already bound; pick another name, such as `open-state`."
          (:hint (first (bang-bindings "(let [{:keys [^String open]} {}] (let [!open (atom open)] @!open))"))))
       "enclosing metadata wrapped key prevents a conflicting suggestion"))
 
@@ -2011,6 +2059,184 @@
   (is (= ['!x '!y]
          (mapv :kw (bang-bindings "(fn ^:marked ([!x] nil) ^:marked ([!y extra] nil))")))
       "metadata wrapped arities preserve their parameter containers"))
+
+(deftest bang-prefixed-suffixed-name-clashes
+  (doseq [[code hint]
+          [["(let [root-ref :existing !root (react/createRef)] [root-ref !root])"
+            "`root-ref` is already bound; pick another name."]
+           ["(let [open false open-state :existing !open (atom false)] [open-state @!open])"
+            "`open` is already bound; pick another name."]
+           ["(fn [root-ref] (let [!root (react/createRef)] !root))"
+            "`root-ref` is already bound; pick another name."]
+           ["(fn [open-state] (let [open false !open (atom false)] @!open))"
+            "`open` is already bound; pick another name."]
+           ["(fn [{:keys ^:marked [root-ref !root]}] [:div {:ref !root}])"
+            (str "`root-ref` is already bound; pick another name."
+                 " It also renames the key `:!root`; rename it where the map is built.")]
+           ["(let [!root (react/createRef) value root-ref] [value !root])"
+            "Name it `root-ref`: it holds a ref."]
+           ["(let [!root (react/createRef)] !root)" "Name it `root-ref`: it holds a ref."]]]
+    (is (= hint (-> code bang-bindings first :hint))
+        "suggested suffix is checked in the same form and enclosing scope")))
+
+(deftest bang-prefixed-ref-props-context
+  (doseq [code ["(let [!id 42] [:div {:data {:ref !id}}])"
+                "(let [!id 42] {:ref !id})"
+                "(let [!id 42] [:div :child {:ref !id}])"
+                "(let [!id 42] [42 {:ref !id}])"]]
+    (is (= "Name it `id`." (-> code bang-bindings first :hint))
+        "unrelated maps and child maps do not count as ref props"))
+  (is (= "Name it `id-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(let [!id nil] [component {:ref !id}])"))))
+      "symbol component accepts ref props"))
+
+(deftest bang-prefixed-ref-use-shadowing
+  (is (= ["Name it `root`." "Name it `root-ref`: it holds a ref."]
+         (mapv :hint (bang-bindings "(fn [!root] (let [!root (react/createRef)] [:div {:ref !root}]))")))
+      "shadowing binding owns the ref use")
+  (is (= "Name it `root`."
+         (:hint (first (bang-bindings "(fn [!root] [:div {:ref (fn [!root] !root)}])"))))
+      "callback parameter shadows the outer binding")
+  (is (= "Name it `root-ref`: it holds a ref."
+         (:hint (first (bang-bindings "(fn [!root] (let [other nil] [:div {:ref !root}]))"))))
+      "intervening binding of another name keeps the ref use"))
+
+(deftest bang-prefixed-unevaluated-ref-uses
+  (doseq [body ["#_[:div {:ref !root}] !root"
+                "'[:div {:ref !root}]"
+                "`[:div {:ref ~!root}]"
+                "(quote [:div {:ref !root}])"
+                "(comment [:div {:ref !root}])"
+                "[:div {:ref (quote !root)}]"
+                "[:div {:ref (comment !root)}]"]]
+    (is (= "Name it `root`." (-> (str "(let [!root 42] " body ")") bang-bindings first :hint))
+        "discarded quoted and comment bodies add no ref use")))
+
+(deftest bang-prefixed-effective-destructured-key
+  (doseq [[binding key]
+          [["{:foo/keys [!source]}" ":foo/!source"]
+           ["{:keys [foo/!source]}" ":foo/!source"]
+           ["#:foo{:keys [!source]}" ":foo/!source"]
+           ["{:foo/syms [!source]}" "'foo/!source"]
+           ["{:syms [foo/!source]}" "'foo/!source"]
+           ["#:foo{:syms [!source]}" "'foo/!source"]
+           ["{:foo/strs [!source]}" "\"!source\""]
+           ["{:strs [foo/!source]}" "\"foo/!source\""]
+           ["#:foo{:strs [!source]}" "\"!source\""]]]
+    (is (= (str "Name it `source`. It also renames the key `" key "`; rename it where the map is built.")
+           (-> (str "(fn [" binding "] !source)") bang-bindings first :hint))
+        "key note preserves effective lookup key")))
+
+(deftest bang-prefixed-metadata-key-vector-hint
+  (doseq [binding ["{:keys ^:marked [!source]}"
+                   "{:keys ^:outer ^:inner [^:entry !source]}"
+                   "^:map {:keys ^:marked [!source]}"]]
+    (is (= "Name it `source`. It also renames the key `:!source`; rename it where the map is built."
+           (-> (str "(fn [" binding "] !source)") bang-bindings first :hint))
+        "metadata on container and entries preserves the key note")))
+
+(deftest bang-prefixed-destructuring-marker-position
+  (doseq [marker [":keys" ":syms" ":strs"]]
+    (is (= "Name it `source`."
+           (-> (str "(fn [{x " marker " [!source] :items}] !source)") bang-bindings first :hint))
+        "lookup value preceding a vector is not a destructuring marker")))
+
+(deftest bang-prefixed-merge-keeps-platform-ref-hint
+  (doseq [code ["(let [!root #?(:clj nil :cljs (react/createRef))] !root)"
+                "(let [!root #?(:clj (react/createRef) :cljs nil)] !root)"]]
+    (is (= ["Name it `root-ref`: it holds a ref."] (mapv :hint (bang-bindings code)))
+        "ref initializer on either platform beats the plain hint"))
+  (is (= ["`root-ref` is already bound; pick another name."]
+         (mapv :hint (bang-bindings
+                      "(let [#?@(:clj [root-ref nil] :cljs []) !root (react/createRef)] !root)")))
+      "clash hint beats a ref hint from another platform"))
+
+(deftest bang-prefixed-ref-uses-collected-once
+  (let [body (str "[" (str/join " " (range 200)) "]")
+        bindings (str/join " " (map #(str "!x" % " nil") (range 20)))
+        written-children parser/written-child-locs
+        body-visits (atom 0)]
+    (with-redefs [parser/written-child-locs
+                  (fn [loc]
+                    (when (= body (z/string loc)) (swap! body-visits inc))
+                    (written-children loc))]
+      (is (= 20 (count (bang-bindings (str "(let [" bindings "] " body ")"))))
+          "all twenty binding sites still report")
+      (is (= 1 @body-visits)
+          "literal body is scanned once for the whole binding form")
+      (doseq [bindings ["x nil" "!x (react/createRef)"]]
+        (reset! body-visits 0)
+        (bang-bindings (str "(let [" bindings "] " body ")"))
+        (is (zero? @body-visits)
+            "plain bindings and known ref initializers need no ref scan")))))
+
+(deftest bang-prefixed-case-and-metadata-ref-data
+  (doseq [code ["(let [!root nil] (case x [:div {:ref !root}] :match nil))"
+                "(let [!root nil] ^{:data [:div {:ref !root}]} [])"
+                "(let [!root nil] ^:marked [:div {:ref '!root}])"]]
+    (is (= "Name it `root`." (-> code bang-bindings first :hint))
+        "case constants and metadata add no ref uses"))
+  (doseq [code ["(let [!root nil] (case x :match [:div {:ref !root}] nil))"
+                "(let [!root nil] (case x :match nil [:div {:ref !root}]))"
+                "(let [!root nil] ^{:data nil} [:div {:ref !root}])"
+                "(let [!root nil] ^:marked [:div {:ref !root}])"]]
+    (is (= "Name it `root-ref`: it holds a ref." (-> code bang-bindings first :hint))
+        "evaluated case branches and metadata targets retain ref uses")))
+
+(deftest bang-prefixed-qualified-ref-symbol
+  (doseq [use ["app/!root" "cljs.core/!root" ":!root" "\"!root\""]]
+    (is (= "Name it `root`."
+           (-> (str "(let [!root nil] [:div {:ref " use "}])") bang-bindings first :hint))
+        "qualified symbols and non-symbol values never name a local use")))
+
+(deftest bang-prefixed-auto-resolved-key-spelling
+  (doseq [[binding key]
+          [["{::keys [!source]}" "::!source"]
+           ["{::alias/keys [!source]}" "::alias/!source"]
+           ["#::{:keys [!source]}" "::!source"]
+           ["#::alias{:keys [!source]}" "::alias/!source"]
+           ["#::alias{:foo/keys [!source]}" ":foo/!source"]
+           ["#::alias{:keys ^:marked [!source]}" "::alias/!source"]]]
+    (is (= (str "Name it `source`. It also renames the key `" key "`; rename it where the map is built.")
+           (-> (str "(ns app.views) (fn [" binding "] !source)") bang-bindings first :hint))
+        "auto-resolved keys keep source spelling without resolving namespaces")))
+
+(deftest bang-prefixed-strs-stringifies-entry
+  (doseq [[binding key]
+          [["{:strs [foo/!source]}" "foo/!source"]
+           ["{:strs [!source]}" "!source"]
+           ["{:foo/strs [!source]}" "!source"]
+           ["#:foo{:strs [!source]}" "!source"]]]
+    (is (= (str "Name it `source`. It also renames the key `" (pr-str key)
+                "`; rename it where the map is built.")
+           (-> (str "(fn [" binding "] !source)") bang-bindings first :hint))
+        "string key preserves entry namespace and ignores marker namespace")))
+
+(deftest bang-prefixed-repeated-name-ref-uses
+  (doseq [code ["(fn ([!root] [:div {:ref !root}]) ([!root other] !root))"
+                "(letfn [(a [!root] [:div {:ref !root}]) (b [!root] !root)] nil)"
+                "(let [!root nil !root nil] [:div {:ref !root}])"
+                "(let [!root nil] [:div {:ref !root}] (let [!root nil] [:div {:ref !root}]))"
+                "(fn [[!root [!root]]] [:div {:ref !root}])"]]
+    (is (= ["Name it `root`." "Name it `root`."] (mapv :hint (bang-bindings code)))
+        "repeated names cannot acquire ref suffixes from uses"))
+  (is (= ["Name it `root-ref`: it holds a ref." "Name it `root`."]
+         (mapv :hint (bang-bindings "(let [!root (react/createRef) !root nil] [:div {:ref !root}])")))
+      "ref initializer retains its own suffix despite repeated names")
+  (is (= ["`root` is already bound; pick another name." "`root` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn ([root !root] [:div {:ref !root}]) ([!root other third] !root))")))
+      "repeated names keep plain-name clashes"))
+
+(deftest bang-prefixed-merge-rejects-platform-suffix-clash
+  (doseq [code ["(let [open false #?@(:clj [open-state nil] :cljs []) !open (atom false)] @!open)"
+                "(let [open false #?@(:clj [] :cljs [open-state nil]) !open (atom false)] @!open)"
+                "(let [#?@(:clj [root-ref nil] :cljs []) !root #?(:clj (react/createRef) :cljs nil)] !root)"
+                "(let [#?@(:clj [] :cljs [root-ref nil]) !root #?(:clj nil :cljs (react/createRef))] !root)"]]
+    (is (str/ends-with? (-> code bang-bindings first :hint) "pick another name.")
+        "suffix rejected in either reader view cannot remain a suggestion"))
+  (is (= ["`open` is already bound; pick another name, such as `open-state`."]
+         (mapv :hint (bang-bindings "(let [open false !open #?(:clj (atom false) :cljs (atom true))] @!open)")))
+      "identical view hints retain a suffix that both views accept"))
 
 (deftest conditional-core-refer-keeps-local-map-on-both-platforms
   (let [source "(ns app.core (:require #?(:clj [clojure.core :refer [map]])))
