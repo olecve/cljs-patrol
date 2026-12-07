@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.0.67] - 2026-12-07
+
+* Bump mutacio-clj to v0.1.5 by @olecve in https://github.com/olecve/cljs-patrol/pull/206
+* Leave a guard on the actual side of a literal comparison alone by @olecve in https://github.com/olecve/cljs-patrol/pull/207
+* Resolve local bindings before imports with one scope model by @olecve in https://github.com/olecve/cljs-patrol/pull/208
+* Suggest ref and state names in bang-prefixed-binding by @olecve in https://github.com/olecve/cljs-patrol/pull/209
+* Drop the -state suggestion from bang-prefixed-binding by @olecve in https://github.com/olecve/cljs-patrol/pull/210
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.66...v0.0.67
+
 ## [v0.0.66] - 2026-12-04
 
 * Treat a let-bound vector passed to re-frame as data, also in a11y by @olecve in https://github.com/olecve/cljs-patrol/pull/202
