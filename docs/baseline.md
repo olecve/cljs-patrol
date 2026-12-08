@@ -42,11 +42,18 @@ body or other bindings keep the identity. Two bindings with the same name in one
 initializers differ. A binding read in both platform views uses the first view (Clojure before ClojureScript) for its
 identity, even when the other view supplies the rename hint.
 
+A `letfn` function name stores its small declaration: the name, parameter vectors and body, without the outer
+parentheses. This keeps functions with the same name and parameters but different bodies distinct.
+
 Baselines written by 0.0.67 or earlier store the whole form for this rule. These entries match current findings by rule,
-file, top-level name and binding name. Exact matches take priority. Remaining old entries and current findings with the
-same keys are paired one for one in normalized form text order, so one old entry cannot hide two bindings. The next
-`--baseline-write` replaces the whole forms with short binding forms without `--allow-new`. This migration does not
-change identities for other rules or the baseline format version.
+file, top-level name and binding name. Exact baseline matches take priority. For each remaining migration key, read the
+old forms' binding sites and count their distinct short forms. One old form can cover several distinct bindings; several
+old forms representing the same short binding share one slot. Current findings that match these reconstructed forms take
+priority, then remaining findings fill remaining slots in normalized form text order. An unfilled slot reports its old
+entries as fixed; current findings beyond that capacity are new. Thus unchanged source produces neither new nor fixed
+findings, even when deduplication changes the count. The next `--baseline-write` replaces the whole forms with short
+binding forms without `--allow-new`. This migration does not change identities for other rules or the baseline format
+version.
 
 A baseline written by an older release can carry an older format version. The tool then stops with an error asking you
 to run `--baseline-write --allow-new` once.

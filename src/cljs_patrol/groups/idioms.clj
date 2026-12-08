@@ -929,7 +929,7 @@
       "letfn" (->> args first binding-children
                    (mapcat (fn [f]
                              (let [[fn-name & arguments] (binding-children f)]
-                               (cons [fn-name nil] (params arguments))))))
+                               (cons [fn-name nil f] (params arguments))))))
       (paired-binding-sites (first args)))))
 
 (def ^:private ref-initializers
@@ -1020,7 +1020,39 @@
     {:hint (str base (when key (str " It also renames the key `" key "`; rename it where the map is built.")))
      ::hint-priority (cond clash? 2 ref? 1 :else 0)}))
 
-(defn- bang-binding-finding [form file names refs [site init binding]]
+(defn- binding-form [[site init binding]]
+  (let [site (heads/unwrap-meta site)]
+    (parser/normalize-form
+     (if (= :list (some-> binding z/tag))
+       ;; Keep the small letfn declaration so equal names and parameters with different bodies stay apart.
+       (->> binding binding-children (map z/string) (str/join " "))
+       (str (z/string site)
+            (when (and init (= site (some-> binding heads/unwrap-meta)))
+              (str " " (z/string init))))))))
+
+(defn- binding-form-views [loc head]
+  (if (conditional-binding-form? loc head)
+    (map #(z/replace loc (z/node (% (z/of-node (z/node loc)))))
+         [parser/clj-view parser/cljs-view])
+    [loc]))
+
+(defn legacy-binding-forms
+  "Return distinct short forms for `binding-name` in a legacy whole-form baseline entry.
+
+  Read only the binding sites of the recorded form, because nested binding forms had their own entries."
+  [source binding-name]
+  (let [loc (z/of-string source)
+        head (symbol (parser/sym-name (z/down loc)))]
+    (->> (binding-form-views loc head)
+         (mapcat #(form-binding-sites % head))
+         (filter #(= (name binding-name) (binding-site-name (first %))))
+         (group-by #(parser/position (first %)))
+         vals
+         (map first)
+         (map binding-form)
+         set)))
+
+(defn- bang-binding-finding [form file names refs [site init :as binding]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
     (when (and text (str/starts-with? text "!") (> (count text) 1))
@@ -1032,10 +1064,7 @@
         (cond-> (merge {:type :bang-prefixed-binding
                         :kw (symbol text)
                         :form (parser/normalize-form (z/string form))
-                        :binding-form (parser/normalize-form
-                                       (str (z/string site)
-                                            (when (and init (= site (some-> binding heads/unwrap-meta)))
-                                              (str " " (z/string init)))))
+                        :binding-form (binding-form binding)
                         :file file
                         :row row
                         :col col}
@@ -1053,10 +1082,7 @@
   (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
                              (not (case-constant? loc)))
                     (heads/resolve-head loc ns-info binding-form-heads))]
-    (let [forms (if (conditional-binding-form? loc head)
-                  (map #(z/replace loc (z/node (% (z/of-node (z/node loc)))))
-                       [parser/clj-view parser/cljs-view])
-                  [loc])
+    (let [forms (binding-form-views loc head)
           findings (mapcat (fn [form]
                              (let [sites (vec (form-binding-sites form head))
                                    names (set (map (comp binding-site-name first) sites))

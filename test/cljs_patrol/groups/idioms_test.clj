@@ -1478,6 +1478,42 @@
 (defn- bang-identities [code]
   (baseline/result->identities {:bang-prefixed-binding (bang-bindings code)}))
 
+(deftest bang-binding-migration-preserves-review-cardinalities
+  (doseq [[source old-count current-count]
+          [["(defn panel [] (let [!x 1 !x 2] !x))" 1 2]
+           ["(defn panel [] [(let [!x 1] !x) (let [!x 1] (+ !x 1))])" 2 1]
+           ["(defn panel [] (let [!x #?(:clj 1 :cljs 2)] !x))" 1 1]
+           ["(defn panel [] (let [!x #?(:clj 1 :cljs 2) !x 2] !x))" 1 2]
+           ["(defn panel [] (let [[!x !x] [1 2]] !x))" 1 1]
+           ["(defn panel [m] (let [{:keys [a/!x b/!x]} m] !x))" 1 2]
+           ["(defn panel [] (letfn [(!x [] 1) (!x [] 2)] (!x)))" 1 2]]]
+    (let [findings (bang-bindings source)
+          old (into #{} (map #(assoc (baseline/issue->identity :bang-prefixed-binding %) :form (:form %))) findings)
+          current (bang-identities source)]
+      (is (= [old-count current-count] [(count old) (count current)])
+          "written forms exercise different legacy and current identity counts")
+      (is (= {:new #{}
+              :present current
+              :fixed #{}}
+             (baseline/diff-baseline old current))
+          "unchanged source migrates without new or fixed findings"))))
+
+(deftest bang-binding-letfn-definitions-stay-distinct
+  (let [before (bang-identities "(defn panel [] [(letfn [(!step [] 1)] (!step))])")
+        after (bang-identities "(defn panel [] [(letfn [(!step [] 1)] (!step)) (letfn [(!step [] 2)] (!step))])")
+        added (assoc (first before) :form "!step [] 2")]
+    (is (= #{"!step [] 1" "!step [] 2"} (set (map :form after)))
+        "letfn identity retains definition head parameters and distinguishing body")
+    (is (= {:new #{added}
+            :present before
+            :fixed #{}}
+           (baseline/diff-baseline before after))
+        "adding same name and parameters with another body reports new binding"))
+  (is (= #{"!step [x] x" "!step [x y] y" "!step ([x] x) ([x y] y)"}
+         (set (map :binding-form
+                   (bang-bindings "(letfn [(!step [x] x) (!step [x y] y) (!step ([x] x) ([x y] y))] nil)"))))
+      "single and multiple arities retain their parameter vectors"))
+
 (deftest bang-binding-baseline-survives-body-edit
   (let [before (bang-identities "(defn panel [] (let [!open (atom false)] [:div {:open? @!open}]))")
         after (bang-identities "(defn panel [] (let [!open (atom false)] [:div {:open? @!open :title \"Settings\"}]))")]

@@ -3,6 +3,7 @@
   (:require
    [cljs-patrol.fs :as fs]
    [cljs-patrol.group :as group]
+   [cljs-patrol.groups.idioms :as idioms]
    [cljs-patrol.parser :as parser]
    [clojure.edn :as edn]
    [clojure.string :as str])
@@ -377,6 +378,34 @@
         {:error (str "Failed to parse baseline file: " text "\n" (.getMessage e)
                      "\nRe-run --baseline-write --allow-new to regenerate.")}))))
 
+(defn- binding-key [identity]
+  (select-keys identity [:rule :file :test :kind]))
+
+(defn- legacy-binding-slots [entries]
+  (reduce (fn [slots old]
+            (reduce #(update %1 %2 (fnil conj #{}) old)
+                    slots
+                    (idioms/legacy-binding-forms (:form old) (:kind old))))
+          (sorted-map)
+          entries))
+
+(defn- migrate-binding-group [{:keys [new]
+                               :as diff} [migration-key entries]]
+  (let [slots (legacy-binding-slots entries)
+        current (->> new
+                     (filter #(= migration-key (binding-key %)))
+                     (sort-by (juxt #(not (contains? slots (:form %))) :form)))
+        covered (take (count slots) current)
+        exact (into #{} (comp (map :form) (filter #(contains? slots %))) covered)
+        remaining (remove exact (keys slots))
+        used (into exact (take (- (count covered) (count exact))) remaining)
+        fixed (mapcat val (remove #(contains? used (key %)) slots))]
+    (-> diff
+        (update :new #(apply disj % covered))
+        (update :present into covered)
+        (update :fixed #(apply disj % entries))
+        (update :fixed into fixed))))
+
 (defn diff-baseline
   "Compare found issues against a baseline.
 
@@ -387,28 +416,14 @@
               :present (into #{} (filter baseline) found)
               :fixed (into #{} (remove found) baseline)}
         legacy? #(and (= :bang-prefixed-binding (:rule %))
-                      (str/starts-with? (:form %) "("))
-        binding-key #(select-keys % [:rule :file :test :kind])]
-    ;; Releases through 0.0.67 stored the whole list. Reserve exact matches first, then
-    ;; pair unmatched old and current entries one for one, ordered by normalized form text.
-    ;; The old form cannot identify an initializer after edits; this order makes that
-    ;; ambiguity deterministic without allowing one old entry to suppress several bindings.
+                      (str/starts-with? (:form %) "("))]
+    ;; Releases through 0.0.67 deduplicated whole forms. Reconstruct their distinct binding
+    ;; forms before counting migration slots, so unchanged source produces no new or fixed entries.
     (->> diff
          :fixed
          (filter legacy?)
-         (sort-by :form)
-         (reduce (fn [{:keys [new]
-                       :as diff} old]
-                   (if-let [current (->> new
-                                         (filter #(= (binding-key old) (binding-key %)))
-                                         (sort-by :form)
-                                         first)]
-                     (-> diff
-                         (update :new disj current)
-                         (update :present conj current)
-                         (update :fixed disj old))
-                     diff))
-                 diff))))
+         (group-by binding-key)
+         (reduce migrate-binding-group diff))))
 
 (defn find-added-identities
   "Compare the identities a write would record against the baseline file `baseline`, a {:path :text} map.

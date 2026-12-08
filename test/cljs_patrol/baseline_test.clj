@@ -737,6 +737,49 @@
            (baseline/diff-baseline #{old-bang-binding other-old} current))
         "two old entries cover two bindings sharing migration keys")))
 
+(deftest bang-binding-migration-expands-one-whole-form
+  (let [old (assoc old-bang-binding :kind '!x :form "(let [!x 1 !x 2] !x)")
+        first-binding (assoc old :form "!x 1")
+        second-binding (assoc old :form "!x 2")
+        current #{first-binding second-binding}]
+    (is (= {:new #{}
+            :present current
+            :fixed #{}}
+           (baseline/diff-baseline #{old} current))
+        "one legacy identity covers distinct bindings in its written form")
+    (let [added (assoc old :form "!x 0")]
+      (is (= {:new #{added}
+              :present current
+              :fixed #{}}
+             (baseline/diff-baseline #{old} (conj current added)))
+          "unchanged bindings take priority over lexically earlier additions"))
+    (is (= {:new #{}
+            :present #{first-binding}
+            :fixed #{old}}
+           (baseline/diff-baseline #{old} #{first-binding}))
+        "removing one of two distinct bindings reports a real fix")))
+
+(deftest bang-binding-migration-collapses-two-whole-forms
+  (let [old (assoc old-bang-binding :kind '!x :form "(let [!x 1] !x)")
+        other (assoc old :form "(let [!x 1] (+ !x 1))")
+        current (assoc old :form "!x 1")]
+    (is (= {:new #{}
+            :present #{current}
+            :fixed #{}}
+           (baseline/diff-baseline #{old other} #{current}))
+        "two legacy entries representing one current identity produce no false fix")
+    (let [added (assoc current :form "!x 2")]
+      (is (= {:new #{added}
+              :present #{current}
+              :fixed #{}}
+             (baseline/diff-baseline #{old other} #{current added}))
+          "duplicate legacy coverage cannot hide a new binding"))
+    (is (= {:new #{}
+            :present #{}
+            :fixed #{old other}}
+           (baseline/diff-baseline #{old other} #{}))
+        "removing all bindings fixes both legacy entries")))
+
 (deftest bang-binding-old-baseline-keeps-unmatched-entry-fixed
   (let [other-old (assoc old-bang-binding :form "(let [!open (atom true)] @!open)")]
     (is (= {:new #{}
