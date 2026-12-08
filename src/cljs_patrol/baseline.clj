@@ -3,6 +3,7 @@
   (:require
    [cljs-patrol.fs :as fs]
    [cljs-patrol.group :as group]
+   [cljs-patrol.groups.idioms :as idioms]
    [cljs-patrol.parser :as parser]
    [clojure.edn :as edn]
    [clojure.string :as str])
@@ -189,7 +190,9 @@
        (cond-> {:rule rule
                 :kind (:kw issue)
                 :file (rel (:file issue))
-                :form (parser/normalize-form (:form issue))}
+                :form (parser/normalize-form (if (= :bang-prefixed-binding rule)
+                                               (:binding-form issue)
+                                               (:form issue)))}
          ;; A finding whose form is short — a var name and nothing else — needs the test
          ;; it sits in to tell two of them in a file apart. The test name moves with the
          ;; code, where a row does not.
@@ -375,15 +378,52 @@
         {:error (str "Failed to parse baseline file: " text "\n" (.getMessage e)
                      "\nRe-run --baseline-write --allow-new to regenerate.")}))))
 
+(defn- binding-key [identity]
+  (select-keys identity [:rule :file :test :kind]))
+
+(defn- legacy-binding-slots [entries]
+  (reduce (fn [slots old]
+            (reduce #(update %1 %2 (fnil conj #{}) old)
+                    slots
+                    (idioms/legacy-binding-forms (:form old) (:kind old))))
+          (sorted-map)
+          entries))
+
+(defn- migrate-binding-group [{:keys [new]
+                               :as diff} [migration-key entries]]
+  (let [slots (legacy-binding-slots entries)
+        current (->> new
+                     (filter #(= migration-key (binding-key %)))
+                     (sort-by (juxt #(not (contains? slots (:form %))) :form)))
+        covered (take (count slots) current)
+        exact (into #{} (comp (map :form) (filter #(contains? slots %))) covered)
+        remaining (remove exact (keys slots))
+        used (into exact (take (- (count covered) (count exact))) remaining)
+        fixed (mapcat val (remove #(contains? used (key %)) slots))]
+    (-> diff
+        (update :new #(apply disj % covered))
+        (update :present into covered)
+        (update :fixed #(apply disj % entries))
+        (update :fixed into fixed))))
+
 (defn diff-baseline
   "Compare found issues against a baseline.
 
   `baseline` and `found` are both sets of identity maps.
   Returns {:new #{...} :present #{...} :fixed #{...}}."
   [baseline found]
-  {:new (into #{} (remove baseline) found)
-   :present (into #{} (filter baseline) found)
-   :fixed (into #{} (remove found) baseline)})
+  (let [diff {:new (into #{} (remove baseline) found)
+              :present (into #{} (filter baseline) found)
+              :fixed (into #{} (remove found) baseline)}
+        legacy? #(and (= :bang-prefixed-binding (:rule %))
+                      (str/starts-with? (:form %) "("))]
+    ;; Releases through 0.0.67 deduplicated whole forms. Reconstruct their distinct binding
+    ;; forms before counting migration slots, so unchanged source produces no new or fixed entries.
+    (->> diff
+         :fixed
+         (filter legacy?)
+         (group-by binding-key)
+         (reduce migrate-binding-group diff))))
 
 (defn find-added-identities
   "Compare the identities a write would record against the baseline file `baseline`, a {:path :text} map.

@@ -683,6 +683,147 @@
                                         :text "./ci//baseline.edn"}))
             "typed text and exception class, not path in message")))))
 
+(def ^:private old-bang-binding
+  {:rule :bang-prefixed-binding
+   :file "views.cljs"
+   :test "panel"
+   :kind '!open
+   :form "(let [!open (atom false)] [:div @!open])"})
+
+(def ^:private short-bang-binding
+  (assoc old-bang-binding :form "!open (atom false)"))
+
+(defn- write-old-bang-baseline [path issues]
+  (memory-fs/write! path (pr-str {:version baseline/baseline-version
+                                  :tool-version "0.0.67"
+                                  :issues issues})))
+
+(deftest bang-binding-old-baseline-matches-after-body-edit
+  (memory-fs/with-baseline-path
+    (fn [path]
+      (write-old-bang-baseline path #{old-bang-binding})
+      (let [old (-> path memory-fs/typed baseline/read-baseline :ok)]
+        (is (= {:new #{}
+                :present #{short-bang-binding}
+                :fixed #{}}
+               (baseline/diff-baseline old #{short-bang-binding}))
+            "whole-form entry matches current binding without new or fixed findings")))))
+
+(deftest bang-binding-old-baseline-rewrites-short
+  (memory-fs/with-baseline-path
+    (fn [path]
+      (write-old-bang-baseline path #{old-bang-binding})
+      (is (= {:added #{}} (baseline/find-added-identities (memory-fs/typed path) #{short-bang-binding}))
+          "migration passes baseline write guard without allow-new")
+      (baseline/write-baseline path #{short-bang-binding})
+      (is (= #{short-bang-binding} (-> path memory-fs/typed baseline/read-baseline :ok))
+          "next write replaces whole form with binding pair"))))
+
+(deftest bang-binding-old-baseline-matches-one-current-binding
+  (let [other (assoc short-bang-binding :form "!open (atom true)")
+        expected {:new #{other}
+                  :present #{short-bang-binding}
+                  :fixed #{}}]
+    (is (= expected (baseline/diff-baseline #{old-bang-binding} #{short-bang-binding other}))
+        "one old entry matches lexically first current form with shared keys")
+    (is (= expected (baseline/diff-baseline #{old-bang-binding} (set [other short-bang-binding])))
+        "input order leaves ambiguous match unchanged")))
+
+(deftest bang-binding-old-baseline-matches-two-current-bindings
+  (let [other-old (assoc old-bang-binding :form "(let [!open (atom true)] @!open)")
+        current #{short-bang-binding (assoc short-bang-binding :form "!open (atom true)")}]
+    (is (= {:new #{}
+            :present current
+            :fixed #{}}
+           (baseline/diff-baseline #{old-bang-binding other-old} current))
+        "two old entries cover two bindings sharing migration keys")))
+
+(deftest bang-binding-migration-expands-one-whole-form
+  (let [old (assoc old-bang-binding :kind '!x :form "(let [!x 1 !x 2] !x)")
+        first-binding (assoc old :form "!x 1")
+        second-binding (assoc old :form "!x 2")
+        current #{first-binding second-binding}]
+    (is (= {:new #{}
+            :present current
+            :fixed #{}}
+           (baseline/diff-baseline #{old} current))
+        "one legacy identity covers distinct bindings in its written form")
+    (let [added (assoc old :form "!x 0")]
+      (is (= {:new #{added}
+              :present current
+              :fixed #{}}
+             (baseline/diff-baseline #{old} (conj current added)))
+          "unchanged bindings take priority over lexically earlier additions"))
+    (is (= {:new #{}
+            :present #{first-binding}
+            :fixed #{old}}
+           (baseline/diff-baseline #{old} #{first-binding}))
+        "removing one of two distinct bindings reports a real fix")))
+
+(deftest bang-binding-migration-collapses-two-whole-forms
+  (let [old (assoc old-bang-binding :kind '!x :form "(let [!x 1] !x)")
+        other (assoc old :form "(let [!x 1] (+ !x 1))")
+        current (assoc old :form "!x 1")]
+    (is (= {:new #{}
+            :present #{current}
+            :fixed #{}}
+           (baseline/diff-baseline #{old other} #{current}))
+        "two legacy entries representing one current identity produce no false fix")
+    (let [added (assoc current :form "!x 2")]
+      (is (= {:new #{added}
+              :present #{current}
+              :fixed #{}}
+             (baseline/diff-baseline #{old other} #{current added}))
+          "duplicate legacy coverage cannot hide a new binding"))
+    (is (= {:new #{}
+            :present #{}
+            :fixed #{old other}}
+           (baseline/diff-baseline #{old other} #{}))
+        "removing all bindings fixes both legacy entries")))
+
+(deftest bang-binding-old-baseline-keeps-unmatched-entry-fixed
+  (let [other-old (assoc old-bang-binding :form "(let [!open (atom true)] @!open)")]
+    (is (= {:new #{}
+            :present #{short-bang-binding}
+            :fixed #{other-old}}
+           (baseline/diff-baseline #{old-bang-binding other-old} #{short-bang-binding}))
+        "old form text order chooses which excess entry stays fixed")))
+
+(deftest bang-binding-migration-reserves-exact-matches
+  (let [other (assoc short-bang-binding :form "!open (atom true)")
+        current #{short-bang-binding other}]
+    (is (= {:new #{}
+            :present current
+            :fixed #{}}
+           (baseline/diff-baseline #{old-bang-binding short-bang-binding} current))
+        "exact short match cannot consume whole-form migration slot")))
+
+(deftest bang-binding-migration-requires-all-binding-keys
+  (doseq [[key value] [[:rule :negated-test] [:file "other.cljs"] [:test "other-panel"] [:kind '!ready]]]
+    (let [other (assoc short-bang-binding key value)]
+      (is (= {:new #{other}
+              :present #{}
+              :fixed #{old-bang-binding}}
+             (baseline/diff-baseline #{old-bang-binding} #{other}))
+          (str "migration requires matching " (name key))))))
+
+(deftest bang-binding-short-baseline-requires-initializer
+  (let [other (assoc short-bang-binding :form "!open (atom true)")]
+    (is (= {:new #{other}
+            :present #{}
+            :fixed #{short-bang-binding}}
+           (baseline/diff-baseline #{short-bang-binding} #{other}))
+        "short entries never use loose migration matching")))
+
+(deftest bang-binding-migration-leaves-other-rules-exact
+  (let [old (assoc old-bang-binding :rule :negated-test)
+        current (assoc short-bang-binding :rule :negated-test)]
+    (is (= {:new #{current}
+            :present #{}
+            :fixed #{old}}
+           (baseline/diff-baseline #{old} #{current}))
+        "whole forms of other rules receive no migration")))
+
 (deftest find-added-identities-throws-on-nil-path
   (is (thrown? NullPointerException (baseline/find-added-identities {:path nil
                                                                      :text ""}
