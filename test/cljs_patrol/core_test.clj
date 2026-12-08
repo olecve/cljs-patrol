@@ -113,6 +113,152 @@
 (defn- run-main [& args]
   (capture-exit #(apply core/-main args)))
 
+(def ^:private styles-source
+  "(ns styles (:require [spade.core :refer [defclass]]))
+(defclass unused [] {:color :red})
+(defclass broken [] {:&:hover {:color :blue}})")
+
+(defn- with-styles-project [f]
+  (temp-dir/with-dir "cljs-patrol-disabled-rules"
+    (fn [dir]
+      (let [src (str dir "/src")
+            file (disk/path src "styles.cljs")]
+        (disk/write! file styles-source)
+        (f src file)))))
+
+(deftest disable-rules-cli-flag
+  (with-styles-project
+    (fn [src _]
+      (let [{:keys [exit out]} (run-main "--only" "spade" "--disable-rules" "unused-styles,pseudo-in-main-map"
+                                         "--output" "edn" src)
+            report (edn/read-string out)]
+        (is (= 0 exit)
+            "disabled findings do not fail run")
+        (is (= 0 (:blocking-count report) (:warning-count report))
+            "disabled findings are not counted")
+        (is (not-any? (get-in report [:results :spade]) [:unused-styles :pseudo-in-main-map])
+            "comma separated rules are absent from reported results")))))
+
+(deftest empty-disable-rules-flag-clears-configured-rules
+  (let [{:keys [options errors]} (cli/parse-opts ["--disable-rules="] core/cli-options)]
+    (is (nil? errors)
+        "empty flag parses")
+    (is (= #{} (:disabled-rules options))
+        "empty flag gives empty set")
+    (is (= #{} (:disabled-rules (baseline/merge-config {:disabled-rules #{:unused-styles}} options)))
+        "empty flag replaces configured rules")))
+
+(deftest unknown-disabled-rule-is-error
+  (let [{:keys [exit out err]} (run-main "--only" "a11y" "--disable-rules" "unused-style" "missing-source")]
+    (is (= 1 exit)
+        "unknown rule exits with error")
+    (is (str/includes? out "Unknown disabled rule ids: :unused-style")
+        "error names unknown rule")
+    (is (str/includes? out "Known rule ids:")
+        "error introduces known ids")
+    (is (str/includes? out ":unused-styles")
+        "known ids include rules outside selected group")
+    (is (empty? err)
+        "invalid rule is rejected before analysis")))
+
+(deftest disabled-rule-keeps-sibling-rule-running
+  (with-styles-project
+    (fn [src _]
+      (let [{:keys [exit out]} (run-main "--only" "spade" "--disable-rules" "unused-styles" "--output" "edn" src)
+            report (edn/read-string out)]
+        (is (= 1 exit)
+            "sibling bug still fails run")
+        (is (= 1 (:blocking-count report))
+            "only sibling finding counts")
+        (is (nil? (get-in report [:results :spade :unused-styles]))
+            "disabled rule has no reported findings")
+        (is (= 1 (count (get-in report [:results :spade :pseudo-in-main-map])))
+            "sibling rule keeps its finding")))))
+
+(deftest disabled-rule-in-excluded-group-is-valid
+  (with-styles-project
+    (fn [src _]
+      (doseq [selection [["--only" "a11y"] ["--disable" "spade"]]]
+        (let [{:keys [exit out]} (apply run-main (concat selection ["--disable-rules" "unused-styles"
+                                                                    "--output" "edn" src]))]
+          (is (= 0 exit)
+              "rule remains valid when group does not run")
+          (is (not (contains? (:results (edn/read-string out)) :spade))
+              "disabled rule does not enable its group"))))))
+
+(deftest disabled-rule-does-not-fail-explicit-fail-on
+  (with-styles-project
+    (fn [src _]
+      (let [{:keys [exit out]} (run-main "--only" "spade" "--disable-rules" "unused-styles"
+                                         "--fail-on" "unused-styles" "--output" "edn" src)
+            report (edn/read-string out)]
+        (is (= 0 exit)
+            "explicit fail-on cannot restore disabled findings")
+        (is (= 0 (:blocking-count report))
+            "disabled rule contributes no blocking count")
+        (is (= 1 (:warning-count report))
+            "sibling finding remains a warning")))))
+
+(deftest baseline-write-omits-disabled-rule
+  (with-styles-project
+    (fn [src _]
+      (let [{:keys [exit out]} (run-main "--only" "spade" "--disable-rules" "unused-styles" "--baseline-write" src)
+            issues (:issues (edn/read-string (slurp (str src "/.cljs-patrol/baseline.edn"))))]
+        (is (= 0 exit)
+            "baseline write succeeds")
+        (is (str/includes? out "Wrote baseline with 1 entries")
+            "written count excludes disabled findings")
+        (is (= [:pseudo-in-main-map] (mapv :rule issues))
+            "baseline records only sibling finding")))))
+
+(deftest baseline-compare-excludes-disabled-rule
+  (with-styles-project
+    (fn [src file]
+      (is (= 0 (:exit (run-main "--only" "spade" "--baseline-write" src)))
+          "initial baseline includes all rules")
+      (doseq [source [styles-source (str/replace styles-source "defclass unused" "defclass another")]]
+        (disk/write! file source)
+        (let [{:keys [exit out]} (run-main "--only" "spade" "--disable-rules" "unused-styles"
+                                           "--baseline" "--strict-baseline" "--output" "edn" src)
+              report (edn/read-string out)]
+          (is (= 0 exit (:exit-code report))
+              "strict baseline ignores disabled rule")
+          (is (= [] (:new-issues report) (:fixed-issues report))
+              "disabled findings are neither new nor fixed")
+          (is (= [:pseudo-in-main-map] (mapv :rule (:baseline-issues report)))
+              "only sibling finding counts as present")
+          (is (= 0 (:blocking-count report) (:warning-count report))
+              "disabled findings add no baseline counts"))))))
+
+(deftest baseline-compare-excludes-groups-that-did-not-run
+  (with-styles-project
+    (fn [src _]
+      (is (= 0 (:exit (run-main "--only" "spade" "--baseline-write" src)))
+          "initial baseline includes spade findings")
+      (let [{:keys [exit out]} (run-main "--only" "a11y" "--baseline" "--strict-baseline" "--output" "edn" src)
+            report (edn/read-string out)]
+        (is (= 0 exit)
+            "excluded group cannot fail strict baseline")
+        (is (= [] (:new-issues report) (:fixed-issues report) (:baseline-issues report))
+            "excluded group is outside baseline scope")))))
+
+(deftest list-rules-marks-disabled-rules
+  (let [{:keys [exit out]} (run-main "--only" "spade" "--disable-rules" "unused-styles" "--list-rules")
+        lines (str/split-lines out)]
+    (is (= 0 exit)
+        "listing succeeds")
+    (is (some #(and (str/includes? % ":unused-styles") (str/includes? % "[disabled]")) lines)
+        "disabled rule is marked")
+    (is (some #(and (str/includes? % ":pseudo-in-main-map") (not (str/includes? % "[disabled]"))) lines)
+        "sibling rule stays enabled")))
+
+(deftest disabled-info-only-rule-is-valid
+  (let [{:keys [exit out]} (run-main "--only" "re-frame" "--disable-rules" "dynamic-sites" "--list-rules")]
+    (is (= 0 exit)
+        "info-only id is recognized")
+    (is (re-find #":dynamic-sites[^\n]*\[disabled\]" out)
+        "info-only rule is marked disabled")))
+
 (deftest main-reports-missing-source-dirs-as-typed
   (is (= {:err ""
           :exit 1

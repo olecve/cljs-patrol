@@ -98,13 +98,17 @@ The first write, with no baseline file yet, needs no flag. A baseline that canno
 or a file that does not parse, stops the write with the read error unless `--allow-new` is passed. `--allow-new` without
 `--baseline-write` is an error.
 
-A write records only the groups it runs. Run it with the same `--only` or `--disable` as the `--baseline` check: a
-narrower write drops the other groups' entries as if fixed, and a later full write then needs `--allow-new` to put them
-back.
+A write records only enabled rules in the groups it runs. Use the same `--only`, `--disable` and
+[`--disable-rules`](rules.md#rule-selection) settings as the `--baseline` check. A narrower write drops the excluded
+entries, and a later write that enables them again needs `--allow-new` to put them back.
 
 </details>
 
 ## Output with baseline
+
+Entries for disabled rules and groups that did not run are outside the comparison scope: they count as neither new,
+present nor fixed, and cannot fail `--strict-baseline`. This applies to both `:disabled-rules` in the config and
+`--disable-rules` on the CLI.
 
 Console output labels a new issue `error`, or `warning` when it is outside `--fail-on`, and a baselined one `baseline`.
 `--quiet-baseline` leaves the baselined ones out. The totals count new issues, then the baseline:

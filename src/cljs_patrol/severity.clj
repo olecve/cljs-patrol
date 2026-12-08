@@ -105,25 +105,27 @@
   [:bugs :deprecations :cleanup :info-only])
 
 (defn list-rules
-  "Return a map of tier -> sorted seq of {:rule :group :platforms :suggestion :docs} entries.
+  "Return a map of tier -> sorted seq of {:rule :group :platforms :suggestion :docs :disabled?} entries.
   Rules absent from a group's rule->tier go under :info-only."
-  [groups]
-  (let [entries (for [g groups
-                      :let [gid (group/group-id g)
-                            tier-map (group/rule->tier g)
-                            suggs (group/suggestions g)]
-                      [rule suggestion] suggs]
-                  {:rule rule
-                   :group gid
-                   :platforms (group/platforms-for-rule g rule)
-                   :tier (get tier-map rule :info-only)
-                   :suggestion suggestion
-                   :docs (group/docs-url g rule)})]
-    (->> entries
-         (group-by :tier)
-         (map (fn [[tier es]]
-                [tier (sort-by (juxt :group :rule) es)]))
-         (into {}))))
+  ([groups] (list-rules groups #{}))
+  ([groups disabled-rules]
+   (let [entries (for [g groups
+                       :let [gid (group/group-id g)
+                             tier-map (group/rule->tier g)
+                             suggs (group/suggestions g)]
+                       [rule suggestion] suggs]
+                   {:rule rule
+                    :disabled? (contains? disabled-rules rule)
+                    :group gid
+                    :platforms (group/platforms-for-rule g rule)
+                    :tier (get tier-map rule :info-only)
+                    :suggestion suggestion
+                    :docs (group/docs-url g rule)})]
+     (->> entries
+          (group-by :tier)
+          (map (fn [[tier es]]
+                 [tier (sort-by (juxt :group :rule) es)]))
+          (into {})))))
 
 (defn- truncate [s n]
   (if (<= (count s) n) s (str (subs s 0 n) "...")))
@@ -137,11 +139,12 @@
          line (concat [(str "\n" (if (= tier :info-only)
                                    "info-only (do not block CI):"
                                    (str (name tier) ":")))]
-                      (for [{:keys [rule group platforms suggestion docs]} entries]
+                      (for [{:keys [rule group platforms suggestion docs disabled?]} entries]
                         (cond-> (format "  %-25s (%s)  [%-9s]  %s"
                                         (str rule)
                                         (name group)
                                         (->> platforms (map name) sort (str/join ", "))
                                         (truncate suggestion 80))
+                          disabled? (str " [disabled]")
                           docs (str "\n      " docs))))]
      line)))
