@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.0.68] - 2026-12-08
+
+* Bump mutacio-clj to v0.1.6 by @olecve in https://github.com/olecve/cljs-patrol/pull/211
+* Turn off single rules with :disabled-rules and --disable-rules by @olecve in https://github.com/olecve/cljs-patrol/pull/212
+* Identify a bang-prefixed-binding finding by its binding by @olecve in https://github.com/olecve/cljs-patrol/pull/213
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.67...v0.0.68
+
 ## [v0.0.67] - 2026-12-07
 
 * Bump mutacio-clj to v0.1.5 by @olecve in https://github.com/olecve/cljs-patrol/pull/206
