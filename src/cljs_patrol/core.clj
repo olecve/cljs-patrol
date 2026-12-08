@@ -92,7 +92,7 @@
     :parse-fn #(set (map keyword (str/split % #",")))]
    [nil "--disable-rules RULES" "Disable these rules (comma-separated); overrides :disabled-rules"
     :id :disabled-rules
-    :parse-fn #(set (map keyword (remove str/blank? (str/split % #","))))]
+    :parse-fn #(->> (str/split % #",") (remove str/blank?) (map keyword) set)]
    [nil "--output FORMAT" "Output format: html, edn, or markdown"
     :parse-fn keyword]
    [nil "--files FILES" "Limit results to these files (comma-separated)"
