@@ -253,7 +253,7 @@
 
 (def ^:private top-level-config-keys
   "Config keys that name no group."
-  #{:baseline :experimental-clj :fail-on})
+  #{:baseline :disabled-rules :experimental-clj :fail-on})
 
 (def ^:private page-groups
   "The groups the labeled examples of a page run under, for a page not named after one group."

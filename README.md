@@ -97,6 +97,16 @@ Disable specific groups:
 clojure -M:run --disable spade src/cljs/myapp
 ```
 
+Disable individual rules while keeping their groups enabled:
+
+```bash
+clojure -M:run --disable-rules unused-styles,defattrs-as-data src
+```
+
+`--disable-rules` takes comma-separated rule ids and replaces the config's `:disabled-rules` set. It applies after
+`--only` and `--disable`. Disabled findings are omitted from reports, counts, baselines and the exit status. Unknown ids
+are errors, even when their group is excluded. `--list-rules` marks disabled rules with `[disabled]`.
+
 The `docstrings`, `tests`, `layout`, `idioms` and `comments` groups are about Clojure rather than ClojureScript, and
 `--experimental-clj` lets them read `.clj` files too — see
 [Reading .clj files](docs/rules.md#experimental-reading-clj-files).
@@ -205,6 +215,7 @@ Every setting can live in `.cljs-patrol/config.edn`, where it persists for the p
 
 ```edn
 {:fail-on [:bugs :deprecated-effects]
+ :disabled-rules #{:unused-styles}
  :baseline {:path ".cljs-patrol/baseline.edn"
             :strict false
             :quiet false}
@@ -235,15 +246,15 @@ Every setting can live in `.cljs-patrol/config.edn`, where it persists for the p
  :experimental-clj true}
 ```
 
-A CLI flag overrides the matching setting. See [Severity tiers](docs/severity.md) for `:fail-on`,
-[Baseline](docs/baseline.md) for `:baseline`, [Property-order tables](docs/rules/css-order.md#property-order-tables) for
-`:css-order`, [A11y component aliases](docs/rules/a11y.md#a11y-component-aliases),
-[Role values](docs/rules/a11y.md#role-values), [Label components](docs/rules/a11y.md#label-components),
-[Label styles](docs/rules/a11y.md#label-styles) and [Tooltip components](docs/rules/a11y.md#tooltip-components) for
-`:a11y`, [Test id elements](docs/rules/react-testing-library-cljs.md#test-id-elements) for
-`:react-testing-library-cljs`, [Test paths](docs/rules/tests.md#test-paths) for `:tests`,
-[Layout options](docs/rules/layout.md#layout-options) for `:layout`,
-[Colors options](docs/rules/colors.md#colors-options) for `:colors`,
+A CLI flag overrides the matching setting. See [Rule selection](docs/rules.md#rule-selection) for `:disabled-rules`,
+[Severity tiers](docs/severity.md) for `:fail-on`, [Baseline](docs/baseline.md) for `:baseline`,
+[Property-order tables](docs/rules/css-order.md#property-order-tables) for `:css-order`,
+[A11y component aliases](docs/rules/a11y.md#a11y-component-aliases), [Role values](docs/rules/a11y.md#role-values),
+[Label components](docs/rules/a11y.md#label-components), [Label styles](docs/rules/a11y.md#label-styles) and
+[Tooltip components](docs/rules/a11y.md#tooltip-components) for `:a11y`,
+[Test id elements](docs/rules/react-testing-library-cljs.md#test-id-elements) for `:react-testing-library-cljs`,
+[Test paths](docs/rules/tests.md#test-paths) for `:tests`, [Layout options](docs/rules/layout.md#layout-options) for
+`:layout`, [Colors options](docs/rules/colors.md#colors-options) for `:colors`,
 [Focus ring options](docs/rules/focus-ring.md#focus-ring-options) for `:focus-ring`,
 [Forbid props options](docs/rules/forbid-props.md#forbid-props-options) for `:forbid-props`,
 [Idioms options](docs/rules/idioms.md#idioms-options) for `:idioms`, and

@@ -429,7 +429,7 @@
     {}))
 
 (defn merge-config
-  "Apply :baseline config-file settings to CLI opts, with CLI flags taking precedence.
+  "Apply :baseline and :disabled-rules config settings to CLI opts, with CLI flags taking precedence.
 
   Always returns all baseline keys (:baseline-path, :strict-baseline, :quiet-baseline)
   so callers don't have to handle missing keys.
@@ -439,4 +439,5 @@
     (merge {:baseline-path (:path baseline-config)
             :strict-baseline (boolean (:strict baseline-config))
             :quiet-baseline (boolean (:quiet baseline-config))}
+           (select-keys config [:disabled-rules])
            cli-opts)))

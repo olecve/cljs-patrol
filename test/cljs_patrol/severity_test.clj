@@ -256,6 +256,16 @@
         (is (every? entry [:rule :group :platforms :tier :suggestion])
             (str "entry under " tier " missing keys"))))))
 
+(deftest list-rules-preserves-disabled-state
+  (let [entries (into {} (map (juxt :rule identity))
+                      (mapcat val (severity/list-rules [spade/group] #{:unused-styles})))]
+    (is (true? (:disabled? (get entries :unused-styles)))
+        "disabled rule has explicit disabled state")
+    (is (false? (:disabled? (get entries :pseudo-in-main-map)))
+        "sibling rule has explicit enabled state")
+    (is (= :cleanup (:tier (get entries :unused-styles)))
+        "disabled rule keeps its tier")))
+
 (deftest format-rules-links-docs-test
   (is (str/includes? (severity/format-rules (severity/list-rules [re-frame/group]))
                      "\n      https://github.com/olecve/cljs-patrol/blob/")

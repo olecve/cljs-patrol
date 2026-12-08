@@ -16,7 +16,8 @@
    [cljs-patrol.temp-dir :as temp-dir]
    [clojure.edn :as edn]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing use-fixtures]])
+   [clojure.test :refer [deftest is testing use-fixtures]]
+   [clojure.tools.cli :as cli])
   (:import
    (java.io
     IOException
@@ -870,6 +871,30 @@
                                             :strict true}}
                                 {:baseline-path "cli.edn"}))
       "cli path overrides config path"))
+
+(deftest disabled-rules-config-key
+  (with-open [file-system (memory-fs/unix)]
+    (let [path (memory-fs/path file-system "/work/.cljs-patrol/config.edn")]
+      (memory-fs/write! path "{:disabled-rules #{:unused-styles}}")
+      (let [opts (baseline/merge-config (baseline/read-config path) {})
+            run-results [{:source-dir :source
+                          :group-results [{:unused-styles [{:kw :styles/unused}]
+                                           :pseudo-in-main-map [{:kw :styles/broken}]}]}]]
+        (is (= #{:unused-styles} (:disabled-rules opts))
+            "config preserves disabled rule ids")
+        (is (= [{:source-dir :source
+                 :group-results [{:pseudo-in-main-map [{:kw :styles/broken}]}]}]
+               (core/filter-disabled-rules run-results (:disabled-rules opts)))
+            "configured rule is removed while sibling finding and source are preserved")))))
+
+(deftest disable-rules-flag-overrides-config
+  (let [options (:options (cli/parse-opts ["--disable-rules" "unused-subs"] core/cli-options))]
+    (is (= #{:unused-subs}
+           (:disabled-rules (baseline/merge-config {:disabled-rules #{:unused-styles}} options)))
+        "flag replaces configured rules instead of adding to them")
+    (is (= #{}
+           (:disabled-rules (baseline/merge-config {:disabled-rules #{:unused-styles}} {:disabled-rules #{}})))
+        "explicit empty set clears configured rules")))
 
 (deftest resolve-baseline-path-test
   (is (= (disk/typed-path "/projects/myapp/.cljs-patrol/baseline.edn")
