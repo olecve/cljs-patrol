@@ -27,6 +27,23 @@ code block splits into examples.
 - **[`idioms`](rules/idioms.md)**
 - **[`comments`](rules/comments.md)**
 
+## Rule selection
+
+`--only` and `--disable` select whole groups. To disable individual rules in the groups that run, use
+`--disable-rules unused-styles,defattrs-as-data` or set `:disabled-rules` in `.cljs-patrol/config.edn`:
+
+```edn
+{:disabled-rules #{:unused-styles}}
+```
+
+The flag replaces the configured set. Rule disabling applies after group selection and leaves the group's analysis
+unchanged. Disabled findings are omitted from reports, counts, baseline writes and the exit status, even when named by
+`--fail-on`. During [baseline comparison](baseline.md#output-with-baseline), disabled rules are outside the comparison
+scope. Unknown ids produce an error listing known ids; a known rule in an excluded group is valid.
+
+`--list-rules` lists the selected groups' rules with their tiers and platforms, marking disabled rules with
+`[disabled]`.
+
 ## Data `def`s
 
 The groups that read Hiccup, `a11y`, `forbid-props`, `reagent` and `react-testing-library-cljs`, read the value of a

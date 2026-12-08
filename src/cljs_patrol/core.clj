@@ -90,6 +90,9 @@
     :parse-fn #(set (map keyword (str/split % #",")))]
    [nil "--disable GROUPS" "Disable these groups (comma-separated)"
     :parse-fn #(set (map keyword (str/split % #",")))]
+   [nil "--disable-rules RULES" "Disable these rules (comma-separated); overrides :disabled-rules"
+    :id :disabled-rules
+    :parse-fn #(->> (str/split % #",") (remove str/blank?) (map keyword) set)]
    [nil "--output FORMAT" "Output format: html, edn, or markdown"
     :parse-fn keyword]
    [nil "--files FILES" "Limit results to these files (comma-separated)"
@@ -131,6 +134,21 @@
     (mapv (fn [rr]
             (update rr :group-results #(mapv (fn [r] (filter-result r file-system files-set)) %)))
           run-results)))
+
+(defn filter-disabled-rules [run-results disabled-rules]
+  (mapv (fn [rr]
+          (update rr :group-results #(mapv (fn [result] (apply dissoc result disabled-rules)) %)))
+        run-results))
+
+(defn- rule-ids [groups]
+  (into #{} (mapcat (comp keys group/suggestions)) groups))
+
+(defn- disabled-rules-error [all-groups disabled-rules]
+  (let [known (rule-ids all-groups)
+        unknown (remove known disabled-rules)]
+    (when (seq unknown)
+      (str "Unknown disabled rule ids: " (str/join ", " (sort unknown))
+           ". Known rule ids: " (str/join ", " (sort known))))))
 
 (defn- print-summary [enabled-groups group-results]
   (println "\n=== SUMMARY ===")
@@ -350,9 +368,12 @@
       (println (str "Error: " error))
       (exit! opts 1))
     (let [found (baseline/collect-identities run-results)
+          active-rules (apply disj (rule-ids enabled-groups) (:disabled-rules opts))
           {new-issues :new
            present :present
-           fixed :fixed} (baseline/diff-baseline ok found)
+           fixed :fixed} (baseline/diff-baseline
+                          (into #{} (filter #(contains? active-rules (:rule %))) ok)
+                          found)
           fail-on-rules (:fail-on-rules opts)
           exit-code (if (baseline-failed? {:new-issues new-issues
                                            :fixed-issues fixed
@@ -447,7 +468,7 @@
                    (:css-order options) (assoc-in [:css-order :order] (:css-order options)))
           base-opts (baseline/merge-config
                      config
-                     (select-keys options [:only :disable :output :files
+                     (select-keys options [:only :disable :disabled-rules :output :files
                                            :baseline-write :allow-new :baseline :strict-baseline
                                            :quiet-baseline]))
           sources (mapv (fn [dir]
@@ -457,6 +478,10 @@
           clj? (experimental-clj? options config)
           all-groups (assemble-groups config clj?)
           enabled-groups (filter-groups all-groups base-opts)
+          disabled-rules (:disabled-rules base-opts)
+          _ (when-let [error (disabled-rules-error all-groups disabled-rules)]
+              (println (str "Error: " error))
+              (exit! nil 1))
           fail-on-input (or (:fail-on options) (:fail-on config))
           rule->tier (severity/collect-rule->tier enabled-groups)
           {:keys [ok error]} (severity/parse-fail-on fail-on-input rule->tier)
@@ -468,7 +493,7 @@
                       :report-path (fs/path file-system report-file)
                       :timings recorder)]
       (when (:list-rules options)
-        (println (severity/format-rules (severity/list-rules enabled-groups)))
+        (println (severity/format-rules (severity/list-rules enabled-groups disabled-rules)))
         (exit! nil 0))
       (when (empty? sources)
         (println "Error: no source directories specified")
@@ -487,7 +512,7 @@
                             "the groups that can are docstrings, tests, layout, idioms and comments.")))))
         (let [analyzed (run-all sources enabled-groups recorder (or (:jobs options) (available-processors)) (:files opts))
               _ (some-> recorder (timings/start-phase! :report))
-              run-results (cond-> analyzed
+              run-results (cond-> (filter-disabled-rules analyzed disabled-rules)
                             (:files opts) (filter-run-results file-system (:files opts)))]
           (cond
             (:baseline-write opts)
