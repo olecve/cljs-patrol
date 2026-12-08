@@ -139,6 +139,15 @@
         (is (not-any? (get-in report [:results :spade]) [:unused-styles :pseudo-in-main-map])
             "comma separated rules are absent from reported results")))))
 
+(deftest empty-disable-rules-flag-clears-configured-rules
+  (let [{:keys [options errors]} (cli/parse-opts ["--disable-rules="] core/cli-options)]
+    (is (nil? errors)
+        "empty flag parses")
+    (is (= #{} (:disabled-rules options))
+        "empty flag gives empty set")
+    (is (= #{} (:disabled-rules (baseline/merge-config {:disabled-rules #{:unused-styles}} options)))
+        "empty flag replaces configured rules")))
+
 (deftest unknown-disabled-rule-is-error
   (let [{:keys [exit out err]} (run-main "--only" "a11y" "--disable-rules" "unused-style" "missing-source")]
     (is (= 1 exit)
