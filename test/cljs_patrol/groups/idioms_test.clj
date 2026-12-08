@@ -1475,6 +1475,91 @@
 (defn- bang-bindings [code]
   (:bang-prefixed-binding (parse [code])))
 
+(defn- bang-identities [code]
+  (baseline/result->identities {:bang-prefixed-binding (bang-bindings code)}))
+
+(deftest bang-binding-baseline-survives-body-edit
+  (let [before (bang-identities "(defn panel [] (let [!open (atom false)] [:div {:open? @!open}]))")
+        after (bang-identities "(defn panel [] (let [!open (atom false)] [:div {:open? @!open :title \"Settings\"}]))")]
+    (is (= {:new #{}
+            :present after
+            :fixed #{}}
+           (baseline/diff-baseline before after))
+        "body edit preserves binding identity")))
+
+(deftest bang-binding-baseline-survives-other-local-rename
+  (let [before (bang-identities "(defn panel [] (let [title \"Settings\" !open (atom false)] [title @!open]))")
+        after (bang-identities "(defn panel [] (let [label \"Settings\" !open (atom false)] [label @!open]))")]
+    (is (= before after)
+        "rename of another binding and its uses preserves identity")))
+
+(deftest bang-binding-baseline-separates-initializers
+  (let [identities (bang-identities "(defn panel [] [(let [!open (atom false)] @!open) (let [!open (atom true)] @!open)])")]
+    (is (= #{{:rule :bang-prefixed-binding
+              :file "views.cljs"
+              :test "panel"
+              :kind '!open
+              :form "!open (atom false)"}
+             {:rule :bang-prefixed-binding
+              :file "views.cljs"
+              :test "panel"
+              :kind '!open
+              :form "!open (atom true)"}}
+           identities)
+        "same name in one definition keeps distinct initializers")
+    (is (= 1 (count (:fixed (baseline/diff-baseline
+                             identities
+                             (bang-identities "(defn panel [] (let [!open (atom true)] @!open))")))))
+        "fixing one binding leaves the other present")))
+
+(deftest bang-binding-baseline-normalizes-pair
+  (is (= (bang-identities "(let [!open (atom false)] @!open)")
+         (bang-identities "(let [!open\n (atom\n false\n )] @!open)"))
+      "binding pair normalizes whitespace like other forms"))
+
+(deftest bang-binding-baseline-stores-parameter-entry
+  (is (= #{{:rule :bang-prefixed-binding
+            :file "views.cljs"
+            :test "panel"
+            :kind '!source
+            :form "!source"}}
+         (bang-identities "(defn panel [!source] [:div !source])"))
+      "parameter identity holds only its entry"))
+
+(deftest bang-binding-baseline-stores-destructuring-entry
+  (is (= #{{:rule :bang-prefixed-binding
+            :file "views.cljs"
+            :test "panel"
+            :kind '!source
+            :form "!source"}}
+         (bang-identities "(defn panel [data] (let [{:keys [!source]} data] [:div !source]))"))
+      "destructuring identity leaves out container and initializer"))
+
+(deftest bang-binding-baseline-stores-def-pair
+  (is (= #{"!ready (atom false)"}
+         (set (map :form (bang-identities "(def !ready (atom false))"))))
+      "def identity includes its initializer"))
+
+(deftest bang-binding-baseline-stores-defonce-pair
+  (is (= #{"!ready (atom false)"}
+         (set (map :form (bang-identities "(defonce !ready (atom false))"))))
+      "defonce identity includes its initializer"))
+
+(deftest bang-binding-baseline-survives-platform-hint-change
+  (let [before (str "(let [!node #?(:clj (atom nil) :cljs (atom false))] "
+                    "#?(:clj @!node :cljs [:div {:ref !node}]))")
+        after (str "(let [!node #?(:clj (atom nil) :cljs (atom false))] "
+                   "#?(:clj [:div {:ref !node}] :cljs @!node))")]
+    (is (= (bang-identities before) (bang-identities after))
+        "body hint priority cannot choose a different platform initializer")
+    (is (= #{"!node (atom nil)"} (->> before bang-identities (map :form) set))
+        "merged binding identity uses first platform view consistently")))
+
+(deftest bang-binding-baseline-stores-metadata-binding-pair
+  (is (= #{"!source (atom nil)"}
+         (set (map :form (bang-identities "(let [^js !source (atom nil)] @!source)"))))
+      "metadata binding keeps its initializer"))
+
 (deftest bang-prefixed-let-binding
   (is (= 1 (count (bang-bindings "(let [!open (atom false)] @!open)")))
       "let binding reports only binding sites"))
@@ -1763,6 +1848,7 @@
   (is (= {:type :bang-prefixed-binding
           :kw '!open
           :form "(let [!open false] !open)"
+          :binding-form "!open false"
           :file "views.cljs"
           :row 2
           :col 9

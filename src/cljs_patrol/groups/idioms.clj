@@ -862,7 +862,7 @@
        (mapcat (fn [[binding init]]
                  (if (= :let (heads/token-value (z/node binding)))
                    (paired-binding-sites init)
-                   (map #(vector % init) (binding-sites binding)))))))
+                   (map #(vector % init binding) (binding-sites binding)))))))
 
 (defn- binding-parameter-vectors
   "Return parameter vectors, stopping before any body vectors."
@@ -923,7 +923,7 @@
         name-site (when (symbol? (some-> args first heads/unwrap-meta z/node heads/token-value))
                     (first args))]
     (case (name head)
-      ("def" "defonce") (when (seq args) [[(first args) (last args)]])
+      ("def" "defonce") (when (seq args) [[(first args) (last args) (first args)]])
       ("fn" "defn" "defn-") (concat (when name-site [[name-site nil]])
                                     (params (if name-site (rest args) args)))
       "letfn" (->> args first binding-children
@@ -1020,7 +1020,7 @@
     {:hint (str base (when key (str " It also renames the key `" key "`; rename it where the map is built.")))
      ::hint-priority (cond clash? 2 ref? 1 :else 0)}))
 
-(defn- bang-binding-finding [form file names refs [site init]]
+(defn- bang-binding-finding [form file names refs [site init binding]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
     (when (and text (str/starts-with? text "!") (> (count text) 1))
@@ -1032,6 +1032,10 @@
         (cond-> (merge {:type :bang-prefixed-binding
                         :kw (symbol text)
                         :form (parser/normalize-form (z/string form))
+                        :binding-form (parser/normalize-form
+                                       (str (z/string site)
+                                            (when (and init (= site (some-> binding heads/unwrap-meta)))
+                                              (str " " (z/string init)))))
                         :file file
                         :row row
                         :col col}
@@ -1039,7 +1043,11 @@
           (parser/top-level-name form) (assoc :test (parser/top-level-name form)))))))
 
 (defn- merge-binding-hints [findings]
-  (dissoc (apply max-key ::hint-priority findings) ::hint-priority))
+  ;; Hint priority can change with body edits. Keep the first platform's binding
+  ;; identity (clj before cljs) even when another platform supplies the hint.
+  (-> (apply max-key ::hint-priority findings)
+      (dissoc ::hint-priority)
+      (assoc :binding-form (:binding-form (first findings)))))
 
 (defn- bang-binding-findings [loc ns-info file]
   (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))

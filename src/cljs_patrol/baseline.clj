@@ -189,7 +189,9 @@
        (cond-> {:rule rule
                 :kind (:kw issue)
                 :file (rel (:file issue))
-                :form (parser/normalize-form (:form issue))}
+                :form (parser/normalize-form (if (= :bang-prefixed-binding rule)
+                                               (:binding-form issue)
+                                               (:form issue)))}
          ;; A finding whose form is short — a var name and nothing else — needs the test
          ;; it sits in to tell two of them in a file apart. The test name moves with the
          ;; code, where a row does not.
@@ -381,9 +383,32 @@
   `baseline` and `found` are both sets of identity maps.
   Returns {:new #{...} :present #{...} :fixed #{...}}."
   [baseline found]
-  {:new (into #{} (remove baseline) found)
-   :present (into #{} (filter baseline) found)
-   :fixed (into #{} (remove found) baseline)})
+  (let [diff {:new (into #{} (remove baseline) found)
+              :present (into #{} (filter baseline) found)
+              :fixed (into #{} (remove found) baseline)}
+        legacy? #(and (= :bang-prefixed-binding (:rule %))
+                      (str/starts-with? (:form %) "("))
+        binding-key #(select-keys % [:rule :file :test :kind])]
+    ;; Releases through 0.0.67 stored the whole list. Reserve exact matches first, then
+    ;; pair unmatched old and current entries one for one, ordered by normalized form text.
+    ;; The old form cannot identify an initializer after edits; this order makes that
+    ;; ambiguity deterministic without allowing one old entry to suppress several bindings.
+    (->> diff
+         :fixed
+         (filter legacy?)
+         (sort-by :form)
+         (reduce (fn [{:keys [new]
+                       :as diff} old]
+                   (if-let [current (->> new
+                                         (filter #(= (binding-key old) (binding-key %)))
+                                         (sort-by :form)
+                                         first)]
+                     (-> diff
+                         (update :new disj current)
+                         (update :present conj current)
+                         (update :fixed disj old))
+                     diff))
+                 diff))))
 
 (defn find-added-identities
   "Compare the identities a write would record against the baseline file `baseline`, a {:path :text} map.

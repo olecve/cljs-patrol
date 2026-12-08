@@ -35,6 +35,19 @@ registration, or running `cljfmt` leaves the baseline as it is, while an offendi
 counts as new. The two exceptions are a deprecated effect and a dynamic dispatch or subscribe site, identified by their
 file and line: a line added above one makes it count as new.
 
+`bang-prefixed-binding` uses the rule, file, enclosing top-level name (`:test`), binding name (`:kind`) and the binding
+at fault (`:form`). A plain binding stores its name and initializer, such as `!open (atom false)`; a parameter or
+destructuring entry stores only that entry, such as `!source`. Whitespace is normalized as for other forms. Edits to the
+body or other bindings keep the identity. Two bindings with the same name in one definition stay distinct when their
+initializers differ. A binding read in both platform views uses the first view (Clojure before ClojureScript) for its
+identity, even when the other view supplies the rename hint.
+
+Baselines written by 0.0.67 or earlier store the whole form for this rule. These entries match current findings by rule,
+file, top-level name and binding name. Exact matches take priority. Remaining old entries and current findings with the
+same keys are paired one for one in normalized form text order, so one old entry cannot hide two bindings. The next
+`--baseline-write` replaces the whole forms with short binding forms without `--allow-new`. This migration does not
+change identities for other rules or the baseline format version.
+
 A baseline written by an older release can carry an older format version. The tool then stops with an error asking you
 to run `--baseline-write --allow-new` once.
 

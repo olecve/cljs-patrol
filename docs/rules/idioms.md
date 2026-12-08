@@ -805,7 +805,10 @@ without suggesting a suffix. Scope checks are conservative, not a full compiler 
 
 There is no general per-rule off-by-default mechanism. This rule runs in the cleanup tier and does not fail a normal
 run. Codebases that use the prefix on purpose can [baseline](../baseline.md) existing findings or choose which rules
-block with [`--fail-on`](../severity.md#fail-on). No new opt-in setting is needed.
+block with [`--fail-on`](../severity.md#fail-on). Its baseline identity uses the binding pair (name and initializer), or
+the entry itself for parameters and destructuring, plus file, top-level name and binding name. Body edits and edits to
+other bindings leave it unchanged. Baselines from 0.0.67 or earlier migrate on the next write; see
+[baseline identities and migration](../baseline.md#why-baselines-survive-refactors-and-reformats).
 
 ```clojure clj
 ;; flagged
