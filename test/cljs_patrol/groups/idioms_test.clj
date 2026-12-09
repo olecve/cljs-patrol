@@ -1812,6 +1812,157 @@
   (is (= "Name it `open`." (:hint (first (bang-bindings "(let [!open false] !open)"))))
       "unbound plain name is the suggested name"))
 
+(deftest bang-prefixed-body-rebinds-parameter-key
+  (let [code "(defn advance [{:keys [!step]} change]
+                (let [step (merge @!step change)]
+                  (reset! !step step)))"]
+    (is (= (str "`step` is already bound; pick another name."
+                " It also renames the key `:!step`; rename it where the map is built.")
+           (-> code bang-bindings first :hint))
+        "inner use keeps referring to the destructured parameter")))
+
+(deftest bang-prefixed-body-binding-after-last-use
+  (is (= "Name it `step`."
+         (-> "(let [!step (atom {})] @!step (let [step {}] step))" bang-bindings first :hint))
+      "binding after the last bang use leaves the plain name free"))
+
+(deftest bang-prefixed-body-clash-keeps-ref-suffix
+  (is (= "Name it `root-ref`: it holds a ref."
+         (-> "(let [!root (react/createRef)] (let [root nil] [root !root]))" bang-bindings first :hint))
+      "ref suffix remains free where the plain name is bound"))
+
+(deftest bang-prefixed-body-rebinds-destructured-key
+  (is (= (str "`source` is already bound; pick another name."
+              " It also renames the key `:!source`; rename it where the map is built.")
+         (-> "(let [{:keys [!source]} data] (let [source @!source] [source !source]))"
+             bang-bindings first :hint))
+      "destructured local keeps its key note when the body takes its plain name"))
+
+(deftest bang-prefixed-body-binding-in-sibling-branch
+  (is (= "Name it `step`."
+         (-> "(let [!step (atom {})] (if ready? @!step (let [step {}] step)))" bang-bindings first :hint))
+      "sibling branch without a bang use leaves the plain name free"))
+
+(deftest bang-prefixed-body-rebinds-fn-parameter
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn [!step] (let [step @!step] (reset! !step step)))" bang-bindings first :hint))
+      "fn parameter cannot take a name bound around its use"))
+
+(deftest bang-prefixed-body-rebinds-ref-suffix
+  (is (= "`root-ref` is already bound; pick another name."
+         (-> "(let [!root (react/createRef)] (let [root-ref nil] [root-ref !root]))" bang-bindings first :hint))
+      "ref suffix must also be free at the bang use"))
+
+(deftest bang-prefixed-body-binding-in-own-initializer
+  (is (= "Name it `step`."
+         (-> "(let [!step (atom {})] (let [step @!step] step))" bang-bindings first :hint))
+      "plain name is not bound in its own initializer"))
+
+(deftest bang-prefixed-body-binding-in-later-initializer
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] (let [step {} value @!step] [step value]))" bang-bindings first :hint))
+      "plain name is bound in later initializers"))
+
+(deftest bang-prefixed-body-rebinds-callback-parameter
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] (fn [step] [step @!step]))" bang-bindings first :hint))
+      "callback parameter would capture the renamed use"))
+
+(deftest bang-prefixed-body-rebinds-letfn-name
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] (letfn [(step [] @!step)] (step)))" bang-bindings first :hint))
+      "letfn name is bound inside its function body"))
+
+(deftest bang-prefixed-body-rebinds-global-name
+  (is (= "`step` is already bound; pick another name."
+         (-> "(defn !step [] (let [step nil] [step (!step)]))" bang-bindings first :hint))
+      "global function name cannot take a name bound around its recursive use"))
+
+(deftest bang-prefixed-body-rebinds-named-fn
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn !step [] (let [step nil] [step (!step)]))" bang-bindings first :hint))
+      "named fn binding owns recursive uses inside its body"))
+
+(deftest bang-prefixed-body-shadowed-bang-use
+  (is (= "Name it `step`."
+         (-> "(fn [!step] (let [step nil !step nil] [step !step]))" bang-bindings first :hint))
+      "inner bang binding owns its uses"))
+
+(deftest bang-prefixed-body-use-before-bang-binding
+  (is (= "Name it `step`."
+         (-> "(let [!step (let [step nil] [step !step])] @!step)" bang-bindings first :hint))
+      "own initializer does not use the new bang binding"))
+
+(deftest bang-prefixed-body-unevaluated-bang-use
+  (doseq [body ["'!step" "(quote !step)" "(comment !step)" "#_!step nil"]]
+    (is (= "Name it `step`."
+           (-> (str "(let [!step nil] (let [step nil] " body "))") bang-bindings first :hint))
+        "unevaluated bang text does not block the plain name")))
+
+(deftest bang-prefixed-body-case-constant-bang-use
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] (case value !step step nil)))" bang-bindings first :hint))
+      "case constant does not refer to the bang binding"))
+
+(deftest bang-prefixed-body-qualified-bang-use
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] [step app/!step]))" bang-bindings first :hint))
+      "qualified symbol does not refer to the local bang binding"))
+
+(deftest bang-prefixed-body-partial-platform-shadowing
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn [!step] (let [#?@(:clj [!step nil] :cljs [step nil])] !step))" bang-bindings first :hint))
+      "bang shadow on one platform leaves the other platform use exposed"))
+
+(deftest bang-prefixed-body-clash-only-on-shadowed-platform
+  (is (= "Name it `step`."
+         (-> "(fn [!step] (let [#?@(:clj [step nil !step nil] :cljs [])] !step))" bang-bindings first :hint))
+      "plain name is free on the platform that uses the outer bang binding"))
+
+(deftest bang-prefixed-body-shared-clash-with-partial-shadowing
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn [!step] (let [step nil #?@(:clj [!step nil] :cljs [])] [step !step]))" bang-bindings first :hint))
+      "clash on either platform blocks the name even when the other shadows the bang use"))
+
+(deftest bang-prefixed-body-if-let-else-use
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (if-let [step value] step !step))" bang-bindings first :hint))
+      "if-let binding does not reach the else branch"))
+
+(deftest bang-prefixed-body-clash-preserves-finding
+  (let [code "(defn advance [!step] (let [step nil] [step !step]))"]
+    (is (= {:type :bang-prefixed-binding
+            :kw '!step
+            :form code
+            :binding-form "!step"
+            :file "views.cljs"
+            :row 1
+            :col 16
+            :test "advance"}
+           (-> code bang-bindings first (dissoc :hint)))
+        "body clash changes only the hint in the finding")
+    (is (= #{{:rule :bang-prefixed-binding
+              :file "views.cljs"
+              :test "advance"
+              :form "!step"
+              :kind '!step}}
+           (bang-identities code))
+        "body clash preserves the binding-form baseline identity")))
+
+(deftest bang-prefixed-body-clash-check-runs-per-finding
+  (let [descendants parser/descendant-locs
+        scans (atom 0)]
+    (with-redefs [parser/descendant-locs (fn [loc]
+                                           (swap! scans inc)
+                                           (descendants loc))]
+      (bang-bindings "(let [step nil] (fn [value] [step value]))")
+      (is (zero? @scans)
+          "forms without findings need no body clash scan")
+      (is (= 2 (count (bang-bindings "(let [!step (react/createRef) !root (react/createRef)] [!step !root])")))
+          "both bang bindings still report")
+      (is (= 2 @scans)
+          "each finding checks only its suggested name"))))
+
 (deftest bang-prefixed-same-form-clash
   (is (= "`open` is already bound; pick another name."
          (:hint (first (bang-bindings "(let [open false !open (atom false)] !open)"))))

@@ -1052,11 +1052,29 @@
          (map binding-form)
          set)))
 
-(defn- bang-binding-finding [form file names refs [site init :as binding]]
+(defn- inner-binding-clash? [form site text suggested]
+  (let [owner? #(identical? (z/node form) (z/node (:form %)))
+        local? (some owner? (heads/binding-scopes site text))]
+    (some (fn [loc]
+            (when (and (= (symbol text) (heads/token-value (z/node loc)))
+                       (not (unevaluated? loc))
+                       (not (case-constant? loc)))
+              (let [scopes (heads/binding-scopes loc text)]
+                (some (fn [{:keys [platforms]}]
+                        (some (fn [platform]
+                                (let [scope (first (filter #(contains? (:platforms %) platform) scopes))]
+                                  (if scope (owner? scope) (not local?))))
+                              platforms))
+                      (take-while (complement owner?) (heads/binding-scopes loc suggested))))))
+          (parser/descendant-locs form))))
+
+(defn- bang-binding-finding [form view file names refs [site init :as binding]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
     (when (and text (str/starts-with? text "!") (> (count text) 1))
-      (let [taken? #(or (contains? names %) (heads/locally-bound? site %))
+      (let [taken? #(or (contains? names %)
+                        (heads/locally-bound? site %)
+                        (inner-binding-clash? view site text %))
             init-head (when (= :list (some-> init z/tag)) (some-> init z/down parser/sym-name))
             ref? (or (contains? ref-initializers init-head)
                      (and (not (heads/locally-bound? form text)) (contains? @refs text)))
@@ -1087,7 +1105,7 @@
                              (let [sites (vec (form-binding-sites form head))
                                    names (set (map (comp binding-site-name first) sites))
                                    refs (delay (ref-binding-names form ns-info))]
-                               (keep #(bang-binding-finding loc file names refs %) sites)))
+                               (keep #(bang-binding-finding loc form file names refs %) sites)))
                            forms)]
       (->> findings
            (group-by (juxt :row :col :kw))
