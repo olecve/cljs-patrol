@@ -184,48 +184,79 @@
          (contains? #{:list :fn} (some-> parent z/tag))
          (contains? method-defining-heads (some-> parent z/down parser/sym-name)))))
 
-(defn- binding-scope
-  ([children binding regions]
-   (binding-scope children binding regions (last regions)))
-  ([children binding regions end]
-   {:names (if binding (binding-names binding children) #{})
-    :binding binding
-    :regions regions
-    :region-ranges (when-let [start (first regions)] [[start end]])}))
+(defn- binding-scope [children binding regions]
+  {:names (if binding (binding-names binding children) #{})
+   :regions regions})
 
 (defn- sequential-scopes [children elements body]
-  (let [end (or (last body) (last elements))]
-    (letfn [(scopes [elements]
-              (when-let [[binding value & later] (seq elements)]
-                (let [regions (concat later body)]
-                  (concat
-                   (when value
-                     (if (= :let (token-value binding))
-                       (sequential-scopes children (children value) regions)
-                       [(assoc (binding-scope children binding [binding]) :possible? true)
-                        (binding-scope children binding regions end)]))
-                   (scopes later)))))]
-      (scopes elements))))
+  (when-let [[binding value & later] (seq elements)]
+    (let [regions (concat later body)]
+      (concat
+       (when value
+         (if (= :let (token-value binding))
+           (sequential-scopes children (children value) regions)
+           [(binding-scope children binding (cons binding regions))]))
+       (sequential-scopes children later body)))))
 
 (defn- function-scopes [children arguments]
   (loop [remaining (seq arguments)]
     (when-let [opening (first remaining)]
       (let [node (unwrap-meta-node opening)]
         (cond
-          ;; A pattern's defaults can still refer to an outer binding of the same name.
-          (= :vector (n/tag node)) [(assoc (binding-scope children node [opening]) :possible? true)
-                                    (binding-scope children node (rest remaining))]
+          ;; Defaults can call earlier parameters; keeping the whole vector errs toward a local.
+          (= :vector (n/tag node)) [(binding-scope children node remaining)]
           (and (contains? #{:list :fn} (n/tag node))
                (= :vector (some-> node children first unwrap-meta-node n/tag)))
           (mapcat #(function-scopes children (children (unwrap-meta-node %)))
                   (filter #(contains? #{:list :fn} (n/tag (unwrap-meta-node %))) remaining))
           :else (recur (next remaining)))))))
 
-(defn- form-scopes [loc children]
-  (let [[head & arguments] (children (z/node loc))
+(defn- hint-binding-scope
+  ([children binding regions]
+   (hint-binding-scope children binding regions (last regions)))
+  ([children binding regions end]
+   {:names (if binding (binding-names binding children) #{})
+    :binding binding
+    :regions regions
+    :region-ranges (when-let [start (first regions)] [[start end]])}))
+
+(defn- hint-sequential-scopes
+  ([children elements body]
+   (hint-sequential-scopes children elements body (or (last body) (last elements))))
+  ([children elements body end]
+   (letfn [(scopes [elements]
+             (when-let [[binding value & later] (seq elements)]
+               (let [regions (concat later body)]
+                 (concat
+                  (when value
+                    (if (= :let (token-value binding))
+                      (hint-sequential-scopes children (children value) regions end)
+                      [(assoc (hint-binding-scope children binding [binding]) :possible? true)
+                       (hint-binding-scope children binding regions end)]))
+                  (scopes later)))))]
+     (scopes elements))))
+
+(defn- hint-function-scopes [children arguments]
+  (loop [remaining (seq arguments)]
+    (when-let [opening (first remaining)]
+      (let [node (unwrap-meta-node opening)]
+        (cond
+          ;; A pattern's defaults can still refer to an outer binding of the same name.
+          (= :vector (n/tag node)) [(assoc (hint-binding-scope children node [opening]) :possible? true)
+                                    (hint-binding-scope children node (rest remaining))]
+          (and (contains? #{:list :fn} (n/tag node))
+               (= :vector (some-> node children first unwrap-meta-node n/tag)))
+          (mapcat #(hint-function-scopes children (children (unwrap-meta-node %)))
+                  (filter #(contains? #{:list :fn} (n/tag (unwrap-meta-node %))) remaining))
+          :else (recur (next remaining)))))))
+
+(defn- form-scopes [loc children hints?]
+  (let [binding-scope (if hints? hint-binding-scope binding-scope)
+        sequential-scopes (if hints? hint-sequential-scopes sequential-scopes)
+        [head & arguments] (children (z/node loc))
         head-value (some-> head token-value)
         head-name (when (symbol? head-value) (name head-value))
-        functions #(function-scopes children %)
+        functions #((if hints? hint-function-scopes function-scopes) children %)
         method? (method-definition? loc)]
     (cond
       method?
@@ -314,41 +345,45 @@
         :possible? true
         :regions [node]}])))
 
-(defn- possible-form-scopes [loc platform ^IdentityHashMap written-branches]
+(defn- possible-form-scopes
+  ([loc platform written-branches] (possible-form-scopes loc platform written-branches false))
+  ([loc platform ^IdentityHashMap written-branches hints?]
   ;; Keep exact splice slots while the number of views is small; uncertainty beyond the budget stays local.
-  (let [seen (Collections/newSetFromMap (IdentityHashMap.))]
-    (loop [pending [(if written-branches (IdentityHashMap. written-branches) (IdentityHashMap.))]
-           results []]
-      (if-let [^IdentityHashMap branches (peek pending)]
-        (let [untracked (IdentityHashMap.)
-              children (partial platform-children platform branches untracked)
-              result (vec (form-scopes loc children))
-              remaining (pop pending)]
-          (doseq [[reader _] untracked] (.add seen reader))
-          (if (> (.size seen) max-unknown-reader-conditionals)
-            (conservative-form-scopes loc)
-            (if-let [[reader alternatives] (first untracked)]
-              (let [choices (cons nil alternatives)]
-                (if (> (+ (count results) (count remaining) (count choices)) max-form-scope-alternatives)
-                  (conservative-form-scopes loc)
-                  (recur (into remaining
-                               (map (fn [branch]
-                                      (doto (IdentityHashMap. branches) (.put reader branch))))
-                               choices)
-                         results)))
-              (recur remaining (conj results (if (pos? (.size branches))
-                                               (map #(assoc % :possible? true) result)
-                                               result))))))
-        (mapcat identity results)))))
+   (let [seen (Collections/newSetFromMap (IdentityHashMap.))]
+     (loop [pending [(if written-branches (IdentityHashMap. written-branches) (IdentityHashMap.))]
+            results []]
+       (if-let [^IdentityHashMap branches (peek pending)]
+         (let [untracked (IdentityHashMap.)
+               children (partial platform-children platform branches untracked)
+               result (vec (form-scopes loc children hints?))
+               remaining (pop pending)]
+           (doseq [[reader _] untracked] (.add seen reader))
+           (if (> (.size seen) max-unknown-reader-conditionals)
+             (conservative-form-scopes loc)
+             (if-let [[reader alternatives] (first untracked)]
+               (let [choices (cons nil alternatives)]
+                 (if (> (+ (count results) (count remaining) (count choices)) max-form-scope-alternatives)
+                   (conservative-form-scopes loc)
+                   (recur (into remaining
+                                (map (fn [branch]
+                                       (doto (IdentityHashMap. branches) (.put reader branch))))
+                                choices)
+                          results)))
+               (recur remaining (conj results (if (pos? (.size branches))
+                                                (map #(assoc % :possible? true) result)
+                                                result))))))
+         (mapcat identity results))))))
 
-(defn- cached-form-scopes [loc platform]
-  (let [^IdentityHashMap cache @(parser/file-state [::scopes platform] (IdentityHashMap.))
-        node (z/node loc)]
-    (if (.containsKey cache node)
-      (.get cache node)
-      (let [scopes (vec (possible-form-scopes loc platform nil))]
-        (.put cache node scopes)
-        scopes))))
+(defn- cached-form-scopes
+  ([loc platform] (cached-form-scopes loc platform false))
+  ([loc platform hints?]
+   (let [^IdentityHashMap cache @(parser/file-state [::scopes platform hints?] (IdentityHashMap.))
+         node (z/node loc)]
+     (if (.containsKey cache node)
+       (.get cache node)
+       (let [scopes (vec (possible-form-scopes loc platform nil hints?))]
+         (.put cache node scopes)
+         scopes)))))
 
 (defn form-binding-scopes
   "Return a form's binding names and node regions, separately for each platform.
@@ -356,10 +391,12 @@
   Scopes are ordered from earlier bindings to later bindings, so a later scope wins
   when regions overlap. :possible? marks scopes that cannot prove shadowing. :binding
   identifies scopes from the same declaration. :region-ranges compress each contiguous
-  run of region roots to its inclusive endpoints without expanding sequential tails."
+  run of region roots to its inclusive endpoints without expanding sequential tails.
+  This hint-only traversal and cache are separate from binding-scopes so discovering
+  endpoints cannot consume the reader uncertainty budget used by resolve-head."
   [loc]
   (for [platform [:clj :cljs]
-        scope (cached-form-scopes loc platform)]
+        scope (cached-form-scopes loc platform true)]
     (cond-> (assoc scope :form loc :platform platform :binding (or (:binding scope) (z/node loc)))
       (not (contains? scope :region-ranges))
       (assoc :region-ranges (when (seq (:regions scope))

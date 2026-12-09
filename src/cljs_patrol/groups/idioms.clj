@@ -1054,7 +1054,22 @@
          (map binding-form)
          set)))
 
-(defn- indexed-binding-scopes [locs]
+(def ^:private lexical-binding-heads
+  (set (map #(symbol "cljs.core" %)
+            ["let" "let*" "loop" "loop*" "fn" "fn*" "defn" "defn-" "letfn" "letfn*"])))
+
+(defn- syntax-quoted? [loc]
+  (some #(= :syntax-quote (z/tag %)) (take-while some? (iterate z/up (z/up loc)))))
+
+(defn- clash-use? [loc]
+  (let [ancestors (take-while some? (iterate z/up (z/up loc)))
+        syntax (last (filter #(= :syntax-quote (z/tag %)) ancestors))]
+    (not-any? #(or (contains? #{:quote :uneval} (z/tag %))
+                   (and (= :list (z/tag %))
+                        (contains? #{"quote" "comment"} (some-> % z/down parser/sym-name))))
+              (if syntax (take-while some? (iterate z/up syntax)) ancestors))))
+
+(defn- indexed-binding-scopes [locs ns-info]
   (let [starts (IdentityHashMap.)
         ends (IdentityHashMap.)]
     (doseq [[i loc] (map-indexed vector locs)]
@@ -1066,11 +1081,12 @@
       (.put ends parent (max (.get ends parent) (.get ends (z/node loc)))))
     (for [loc locs
           :when (contains? #{:list :fn} (z/tag loc))
+          :let [lexical? (boolean (heads/resolve-head loc ns-info lexical-binding-heads))]
           scope (heads/form-binding-scopes loc)]
-      (assoc scope ::ranges (keep (fn [[start end]]
-                                    (when-let [from (.get starts start)]
-                                      [from (.get ends end)]))
-                                  (:region-ranges scope))))))
+      (assoc scope ::lexical? lexical? ::ranges (keep (fn [[start end]]
+                                                        (when-let [from (.get starts start)]
+                                                          [from (.get ends end)]))
+                                                      (:region-ranges scope))))))
 
 (defn- scope-contains-index? [scope i]
   (some (fn [[start end]] (<= start i (dec end))) (::ranges scope)))
@@ -1084,9 +1100,9 @@
       (aset-int changes end (dec (aget changes end))))
     (vec (rest (reductions + 0 changes)))))
 
-(defn- inner-binding-clash? [form site text suggested]
+(defn- inner-binding-clash? [form site text suggested ns-info]
   (let [locs (->> form parser/descendant-locs (cons form) vec)
-        scopes (->> locs indexed-binding-scopes (map-indexed #(assoc %2 ::order %1)) vec)
+        scopes (->> (indexed-binding-scopes locs ns-info) (map-indexed #(assoc %2 ::order %1)) vec)
         declarations (IdentityHashMap.)
         locations (IdentityHashMap.)
         site-index (first (keep-indexed #(when (identical? (z/node %2) (z/node site)) %1) locs))
@@ -1094,13 +1110,12 @@
     (doseq [loc locs]
       (.put locations (z/node loc) loc)
       (when-let [head (when (contains? #{:list :fn} (z/tag loc))
-                        (let [text (some-> loc z/down parser/sym-name)]
-                          (when (and text (contains? binding-form-heads (symbol "cljs.core" text)))
-                            (symbol text))))]
+                        (heads/resolve-head loc ns-info
+                                            (into lexical-binding-heads '#{cljs.core/def cljs.core/defonce})))]
         (doseq [[binding] (form-binding-sites loc head)]
           (.put declarations (z/node (heads/unwrap-meta binding)) true))))
     (doseq [scope scopes
-            :when (not (:possible? scope))
+            :when (and (::lexical? scope) (not (:possible? scope)))
             :let [binding (.get locations (:binding scope))]
             :when binding
             declaration (binding-sites binding)]
@@ -1117,6 +1132,7 @@
                                                      (= platform (:platform scope))
                                                      (contains? (:names scope) text)
                                                      (not (:possible? scope))
+                                                     (::lexical? scope)
                                                      (not (identical? target-binding (:binding scope))))
                                             scope))
                                         scopes)
@@ -1125,23 +1141,23 @@
                   taken (scope-coverage (filter #(contains? (:names %) suggested) platform-scopes) (count locs))]
               (some (fn [[i loc]]
                       (and (or (nil? target) (pos? (active i)))
-                           (zero? (shadowed i))
+                           (or (syntax-quoted? loc) (zero? (shadowed i)))
                            (pos? (taken i))
                            (= (symbol text) (heads/token-value (z/node loc)))
-                           (not (.containsKey declarations (z/node loc)))
-                           (not (unevaluated? loc))
-                           (not (case-constant? loc))
+                           (or (syntax-quoted? loc) (not (.containsKey declarations (z/node loc))))
+                           (clash-use? loc)
+                           (or (syntax-quoted? loc) (not (case-constant? loc)))
                            (parser/active-branch? #{(str platform)} loc)))
                     (map-indexed vector locs))))
           [:clj :cljs])))
 
-(defn- bang-binding-finding [form view file names refs [site init :as binding]]
+(defn- bang-binding-finding [form view file names refs ns-info [site init :as binding]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
     (when (and text (str/starts-with? text "!") (> (count text) 1))
       (let [taken? #(or (contains? names %)
                         (heads/locally-bound? site %)
-                        (inner-binding-clash? view site text %))
+                        (inner-binding-clash? view site text % ns-info))
             init-head (when (= :list (some-> init z/tag)) (some-> init z/down parser/sym-name))
             ref? (or (contains? ref-initializers init-head)
                      (and (not (heads/locally-bound? form text)) (contains? @refs text)))
@@ -1172,7 +1188,7 @@
                              (let [sites (vec (form-binding-sites form head))
                                    names (set (map (comp binding-site-name first) sites))
                                    refs (delay (ref-binding-names form ns-info))]
-                               (keep #(bang-binding-finding loc form file names refs %) sites)))
+                               (keep #(bang-binding-finding loc form file names refs ns-info %) sites)))
                            forms)]
       (->> findings
            (group-by (juxt :row :col :kw))

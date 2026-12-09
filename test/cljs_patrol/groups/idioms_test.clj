@@ -2687,3 +2687,80 @@
     (is (empty? (:negated-equality
                  (parse idioms/group (parser/find-ns-info (z/of-string source)) "methods.cljc" [source])))
         "method parameters on both platforms hide core negation")))
+
+(deftest bang-prefixed-body-local-for-is-an-evaluated-call
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner for (fn [_ x] x)] (for [!step nil] !step)))"
+             bang-bindings first :hint))
+      "local for arguments use the outer lexical binding"))
+
+(deftest bang-prefixed-body-dynamic-binding-retains-lexical-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(def ^:dynamic !step nil) (let [!step :outer] (let [step :inner] (binding [!step :bound] !step)))"
+             bang-bindings second :hint))
+      "dynamic binding cannot hide an outer lexical use"))
+
+(deftest bang-prefixed-body-with-redefs-retains-lexical-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(def !step nil) (let [!step :outer] (let [step :inner] (with-redefs [!step :bound] !step)))"
+             bang-bindings second :hint))
+      "var replacement cannot hide an outer lexical use"))
+
+(deftest bang-prefixed-body-other-binding-forms-only-possibly-shadow
+  (doseq [head ["for" "doseq" "dotimes" "when-let" "if-let" "when-some" "if-some" "with-open"
+                "lib/let" "lib/defn"]]
+    (is (= "`step` is already bound; pick another name."
+           (-> (str "(let [!step :outer] (let [step :inner] (" head " [!step nil] !step)))")
+               bang-bindings first :hint))
+        "unproven lexical binding cannot hide an outer use")))
+
+(deftest bang-prefixed-body-local-let-does-not-hide-arguments
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner let (fn [_ x] x)] (let [!step nil] !step)))"
+             bang-bindings first :hint))
+      "local let head cannot establish declarations or definite scopes"))
+
+(deftest bang-prefixed-body-syntax-quote-unquote-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `(~!step)))" bang-bindings first :hint))
+      "unquoted expression can evaluate the outer lexical binding"))
+
+(deftest bang-prefixed-body-syntax-quote-counts-all-occurrences
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `(let [!step nil] !step)))"
+             bang-bindings first :hint))
+      "syntax quote retains declaration and body occurrences conservatively"))
+
+(deftest bang-prefixed-body-syntax-quote-nested-data-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `('!step)))" bang-bindings first :hint))
+      "quoted data inside syntax quote still counts as a possible use"))
+
+(deftest bang-prefixed-body-plain-quote-around-syntax-quote-stays-data
+  (is (= "Name it `step`."
+         (-> "(let [!step :outer] (let [step :inner] '`(~!step)))" bang-bindings first :hint))
+      "outer plain quote keeps syntax quote unevaluated"))
+
+(deftest bang-prefixed-body-syntax-quote-spliced-unquote-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `(~@!step)))" bang-bindings first :hint))
+      "spliced unquote can evaluate the outer lexical binding"))
+
+(deftest bang-prefixed-body-foreign-fn-head-retains-arguments
+  (let [source "(ns app (:require [lib :refer [fn]])) (let [!step :outer] (let [step :inner] (fn [!step] !step)))"]
+    (is (= "`step` is already bound; pick another name."
+           (-> (parse idioms/group (parser/find-ns-info (z/of-string source)) [source])
+               :bang-prefixed-binding first :hint))
+        "referred macro cannot establish definite parameter shadows")))
+
+(deftest bang-prefixed-body-local-for-vector-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner for (fn [x] x)] (for [!step nil])))"
+             bang-bindings first :hint))
+      "vector argument of local for remains an evaluated use"))
+
+(deftest bang-prefixed-body-nested-syntax-quote-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `('`(~!step))))"
+             bang-bindings first :hint))
+      "outer syntax quote retains occurrences beneath intervening quote and syntax quote"))

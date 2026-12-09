@@ -957,3 +957,47 @@
     (is (= [["(f [] nil)" "last-body"]]
            (mapv (fn [pair] (mapv str pair)) (:region-ranges scope)))
         "letfn names reach every body form")))
+
+(deftest body-endpoints-preserve-reader-uncertainty-budget
+  (let [source (str "(let [x nil] " (apply str (repeat 40 "nil "))
+                    "#?(:a nil) #?(:b nil) #?(:c nil) #?(:d nil) (map identity xs))")
+        form (z/of-string source)
+        call (-> form z/down z/rightmost)
+        shared-info (parser/find-ns-info form)]
+    (binding [parser/*file-memo* (java.util.HashMap.)]
+      (is (= 'cljs.core/map (heads/resolve-head call shared-info))
+          "body readers do not change head resolution in shared source")
+      (doall (heads/form-binding-scopes form))
+      (is (= 'cljs.core/map (heads/resolve-head call shared-info))
+          "hint scope discovery cannot change later head resolution"))
+    (binding [parser/*file-memo* (java.util.HashMap.)]
+      (doall (heads/form-binding-scopes form))
+      (is (= 'cljs.core/map (heads/resolve-head call shared-info))
+          "hint traversal before resolution cannot consume its uncertainty budget"))))
+
+(deftest repeated-let-clauses-reuse-body-endpoint
+  (let [clauses 200
+        form (z/of-string (str "(for [x xs " (apply str (repeat clauses ":let [a 0] ")) "] x)"))
+        traversed (atom 0)
+        endpoint last]
+    (with-redefs [clojure.core/last (fn [xs]
+                                      (swap! traversed + (count xs))
+                                      (endpoint xs))]
+      (is (= (* 4 (inc clauses)) (count (heads/form-binding-scopes form)))
+          "each platform retains pattern and body scopes for every binding")
+      (is (<= @traversed (* 10 clauses))
+          "endpoint traversal grows linearly across repeated let clauses"))))
+
+(deftest untracked-body-endpoints-preserve-reader-uncertainty-budget
+  (let [source (str "(let [x nil] " (apply str (repeat 40 "nil "))
+                    "#?(:a nil) #?(:b nil) #?(:c nil) #?(:d nil) #?(:e (map identity xs)))")
+        call (z/up (token-at source "map"))]
+    (is (= 'cljs.core/map (heads/resolve-head call (parser/find-ns-info (z/of-string source))))
+        "untracked branch resolution retains main traversal budget")))
+
+(deftest as-thread-body-endpoints-preserve-reader-uncertainty-budget
+  (let [source (str "(as-> value x " (apply str (repeat 40 "nil "))
+                    "#?(:a nil) #?(:b nil) #?(:c nil) #?(:d nil) (map identity xs))")
+        call (-> source z/of-string z/down z/rightmost)]
+    (is (= 'cljs.core/map (heads/resolve-head call (parser/find-ns-info (z/of-string source))))
+        "direct scope construction cannot discover extra body readers")))
