@@ -337,6 +337,16 @@
         (.put cache node scopes)
         scopes))))
 
+(defn form-binding-scopes
+  "Return a form's binding names and node regions, separately for each platform.
+
+  Scopes are ordered from earlier bindings to later bindings, so a later scope wins
+  when regions overlap. Regions include declaration patterns conservatively."
+  [loc]
+  (for [platform [:clj :cljs]
+        scope (cached-form-scopes loc platform)]
+    (assoc scope :form loc :platform platform)))
+
 (defn binding-scopes
   "Return enclosing forms that bind bare name at loc, with their active platforms.
 

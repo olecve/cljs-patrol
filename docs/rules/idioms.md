@@ -782,7 +782,8 @@ The hint suggests a name:
 
 When reader-conditional views give different hints for one site, a clash hint takes priority, then a ref hint, then a
 plain name. If the hints differ and any view reports a clash or rejects a suffix, the hint asks to pick another name
-without suggesting a suffix. Scope checks are conservative, not a full compiler analysis.
+without suggesting a suffix. Scope checks are conservative, not a full compiler analysis. A name bound anywhere in a
+destructuring pattern counts as taken in its defaults.
 
 ```clojure
 ;; flagged: the atom holds a DOM node, so the hint suggests root-ref

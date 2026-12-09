@@ -3,6 +3,7 @@
    [cljs-patrol.baseline :as baseline]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.idioms :as idioms]
+   [cljs-patrol.heads :as heads]
    [cljs-patrol.parser :as parser]
    [clojure.edn :as edn]
    [clojure.string :as str]
@@ -1811,6 +1812,90 @@
 (deftest bang-prefixed-plain-hint
   (is (= "Name it `open`." (:hint (first (bang-bindings "(let [!open false] !open)"))))
       "unbound plain name is the suggested name"))
+
+(deftest bang-prefixed-body-separates-arities
+  (is (= ["Name it `step`." "`step` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn ([!step] !step) ([!step extra] (let [step nil] !step)))")))
+      "each arity owns only its parameter uses"))
+
+(deftest bang-prefixed-body-separates-letfn-functions
+  (is (= ["Name it `step`." "`step` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(letfn [(!step [] (!step)) (other [!step] (let [step nil] !step))] nil)")))
+      "letfn name and sibling parameter own separate uses"))
+
+(deftest bang-prefixed-body-separates-letfn-parameters
+  (is (= ["Name it `step`." "`step` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(letfn [(a [!step] !step) (b [!step] (let [step nil] !step))] nil)")))
+      "sibling functions own separate parameter uses"))
+
+(deftest bang-prefixed-body-separates-fn-name-and-parameter
+  (is (= ["Name it `step`." "`step` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn !step [!step] (let [step nil] !step))")))
+      "parameter owns uses that shadow the function name"))
+
+(deftest bang-prefixed-body-skips-named-fn-declaration
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] (fn !step [] nil)))" bang-bindings first :hint))
+      "named fn declaration does not use the outer binding"))
+
+(deftest bang-prefixed-body-skips-def-declaration
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] (def !step 1)))" bang-bindings first :hint))
+      "def declaration does not use the outer binding"))
+
+(deftest bang-prefixed-body-skips-defonce-declaration
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] (defonce !step 1)))" bang-bindings first :hint))
+      "defonce declaration does not use the outer binding"))
+
+(deftest bang-prefixed-body-skips-defn-declaration
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] (defn !step [] nil)))" bang-bindings first :hint))
+      "defn declaration does not use the outer binding"))
+
+(deftest bang-prefixed-body-skips-letfn-declaration
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] (letfn [(!step [] nil)] nil)))" bang-bindings first :hint))
+      "letfn declaration does not use the outer binding"))
+
+(deftest bang-prefixed-body-skips-binding-declaration
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] (let [!step nil] nil)))" bang-bindings first :hint))
+      "binding declaration does not use the outer binding"))
+
+(deftest bang-prefixed-body-skips-parameter-declaration
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] (let [step nil] (fn [!step] nil)))" bang-bindings first :hint))
+      "parameter declaration does not use the outer binding"))
+
+(deftest bang-prefixed-body-conservative-destructuring-default
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [{:keys [step] :or {step !step}} {}] step))" bang-bindings first :hint))
+      "destructured name counts as taken in its own default"))
+
+(deftest bang-prefixed-body-many-uses-linear-scope-work
+  (let [scope-calls (atom 0)
+        region-visits (atom 0)
+        binding-scopes heads/binding-scopes
+        form-scopes heads/form-binding-scopes
+        uses 200]
+    (with-redefs [heads/binding-scopes (fn [& args]
+                                         (swap! scope-calls inc)
+                                         (apply binding-scopes args))
+                  heads/form-binding-scopes
+                  (fn [loc]
+                    (swap! scope-calls inc)
+                    (map #(update % :regions
+                                  (fn [regions]
+                                    (map (fn [region] (swap! region-visits inc) region) regions)))
+                         (form-scopes loc)))]
+      (is (= ["Name it `step`."]
+             (mapv :hint (bang-bindings (str "(let [!step nil] " (apply str (repeat uses "!step ")) ")"))))
+          "all repeated uses retain the plain hint")
+      (is (<= @scope-calls 10)
+          "scope queries do not grow with repeated uses")
+      (is (<= @region-visits (* 3 uses))
+          "scope regions are visited at most linearly"))))
 
 (deftest bang-prefixed-body-rebinds-parameter-key
   (let [code "(defn advance [{:keys [!step]} change]

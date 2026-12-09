@@ -26,7 +26,9 @@
    [clojure.string :as str]
    [rewrite-clj.node :as n]
    [rewrite-clj.parser :as p]
-   [rewrite-clj.zip :as z]))
+   [rewrite-clj.zip :as z])
+  (:import
+   (java.util IdentityHashMap)))
 
 (def ^:private core-fns
   "Functions of `clojure.core` / `cljs.core` that a one-argument call reads as one step."
@@ -1053,20 +1055,51 @@
          set)))
 
 (defn- inner-binding-clash? [form site text suggested]
-  (let [owner? #(identical? (z/node form) (z/node (:form %)))
-        local? (some owner? (heads/binding-scopes site text))]
-    (some (fn [loc]
-            (when (and (= (symbol text) (heads/token-value (z/node loc)))
-                       (not (unevaluated? loc))
-                       (not (case-constant? loc)))
-              (let [scopes (heads/binding-scopes loc text)]
-                (some (fn [{:keys [platforms]}]
-                        (some (fn [platform]
-                                (let [scope (first (filter #(contains? (:platforms %) platform) scopes))]
-                                  (if scope (owner? scope) (not local?))))
-                              platforms))
-                      (take-while (complement owner?) (heads/binding-scopes loc suggested))))))
-          (parser/descendant-locs form))))
+  (let [locs (cons form (parser/descendant-locs form))
+        regions (IdentityHashMap.)
+        environments (IdentityHashMap.)
+        declarations (IdentityHashMap.)
+        scopes (vec (mapcat #(when (contains? #{:list :fn} (z/tag %))
+                               (heads/form-binding-scopes %))
+                            locs))
+        owner? #(identical? (z/node form) (some-> % :form z/node))]
+    (doseq [{:keys [names]
+             :as scope} scopes
+            :when (or (contains? names text) (contains? names suggested))
+            region (:regions scope)]
+      (.put regions region (conj (.get regions region) scope)))
+    (doseq [loc locs]
+      (when-let [head (when (contains? #{:list :fn} (z/tag loc))
+                        (let [text (some-> loc z/down parser/sym-name)]
+                          (when (and text (contains? binding-form-heads (symbol "cljs.core" text)))
+                            (symbol text))))]
+        (doseq [[binding] (form-binding-sites loc head)]
+          (.put declarations (z/node (heads/unwrap-meta binding)) true)))
+      (let [inherited (.get environments (some-> loc z/up z/node))
+            active (reduce (fn [env {:keys [names platform]
+                                     :as scope}]
+                             (reduce #(assoc %1 [platform %2] scope) env
+                                     (filter #{text suggested} names)))
+                           inherited
+                           (reverse (.get regions (z/node loc))))]
+        (.put environments (z/node loc) active)))
+    (some (fn [platform]
+            (let [at-site (get (.get environments (z/node site)) [platform text])
+                  target (if (owner? at-site)
+                           at-site
+                           (first (filter #(and (owner? %) (= platform (:platform %))
+                                                (contains? (:names %) text)) scopes)))]
+              (some (fn [loc]
+                      (when (and (= (symbol text) (heads/token-value (z/node loc)))
+                                 (not (.containsKey declarations (z/node loc)))
+                                 (not (unevaluated? loc))
+                                 (not (case-constant? loc))
+                                 (parser/active-branch? #{(str platform)} loc))
+                        (let [env (.get environments (z/node loc))]
+                          (and (identical? target (get env [platform text]))
+                               (get env [platform suggested])))))
+                    locs)))
+          [:clj :cljs])))
 
 (defn- bang-binding-finding [form view file names refs [site init :as binding]]
   (let [site (heads/unwrap-meta site)
