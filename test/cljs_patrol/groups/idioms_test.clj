@@ -7,6 +7,7 @@
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]]
+   [rewrite-clj.node :as n]
    [rewrite-clj.zip :as z]))
 
 (def ^:private ns-info
@@ -1794,7 +1795,7 @@
 
 (deftest bang-prefixed-body-vector
   (is (= 0 (count (bang-bindings "(fn [] [!open])")))
-      "body vector reports only binding sites"))
+      "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-initializer-keyword
   (is (= 0 (count (bang-bindings "(let [open {:!open true}] open)")))
@@ -1811,6 +1812,248 @@
 (deftest bang-prefixed-plain-hint
   (is (= "Name it `open`." (:hint (first (bang-bindings "(let [!open false] !open)"))))
       "unbound plain name is the suggested name"))
+
+(deftest bang-prefixed-body-checks-whole-arities
+  (is (= ["`step` is already bound; pick another name." "`step` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn ([!step] !step) ([!step extra] (let [step nil] !step)))")))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-empty-later-arity
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn ([!step] (let [step nil] !step)) ([!step extra]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-letfn-name-after-parameter
+  (is (= "`step` is already bound; pick another name."
+         (-> "(letfn [(f [!step] nil) (!step [] (let [step nil] !step))] nil)" bang-bindings second :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-global-name-across-arities
+  (is (= "`step` is already bound; pick another name."
+         (-> "(defn !step ([] nil) ([value] (let [step nil] (!step))))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-checks-whole-letfn-functions
+  (is (= ["`step` is already bound; pick another name." "`step` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(letfn [(!step [] (!step)) (other [!step] (let [step nil] !step))] nil)")))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-checks-whole-letfn-parameters
+  (is (= ["`step` is already bound; pick another name." "`step` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(letfn [(a [!step] !step) (b [!step] (let [step nil] !step))] nil)")))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-checks-whole-fn-name-and-parameter
+  (is (= ["`step` is already bound; pick another name." "`step` is already bound; pick another name."]
+         (mapv :hint (bang-bindings "(fn !step [!step] (let [step nil] !step))")))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-includes-named-fn-declaration
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] (fn !step [] nil)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-includes-def-declaration
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] (def !step 1)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-includes-defonce-declaration
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] (defonce !step 1)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-includes-defn-declaration
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] (defn !step [] nil)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-includes-letfn-declaration
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] (letfn [(!step [] nil)] nil)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-includes-binding-declaration
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] (let [!step nil] nil)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-includes-parameter-declaration
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] (fn [!step] nil)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-conservative-destructuring-default
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [{:keys [step] :or {step !step}} {}] step))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-possible-as-thread-shadow
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (as-> !step value (let [step :inner] !step)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-possible-unknown-feature-shadow
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [#?@(:unknown [!step :inner] :cljs [])] (let [step :inner] !step)))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-possible-union-shadow
+  (is (= "`step` is already bound; pick another name."
+         (-> (str "(let [!step :outer] (let [a #?(:a !step :cljs nil) b #?(:b nil :cljs nil) "
+                  "c #?(:c nil :cljs nil) d #?(:d nil :cljs nil)] (let [step :inner] !step)))")
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-possible-destructuring-shadow-in-default
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [{:keys [!step] :or {!step (let [step :inner] !step)}} {}] !step))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-possible-parameter-shadow-in-default
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (fn [{:keys [!step] :or {!step (let [step :inner] !step)}}] !step))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-rebinds-parameter-key
+  (let [code "(defn advance [{:keys [!step]} change]
+                (let [step (merge @!step change)]
+                  (reset! !step step)))"]
+    (is (= (str "`step` is already bound; pick another name."
+                " It also renames the key `:!step`; rename it where the map is built.")
+           (-> code bang-bindings first :hint))
+        "symbol anywhere in the form blocks the candidate")))
+
+(deftest bang-prefixed-body-binding-after-last-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] @!step (let [step {}] step))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-clash-keeps-ref-suffix
+  (is (= "Name it `root-ref`: it holds a ref."
+         (-> "(let [!root (react/createRef)] (let [root nil] [root !root]))" bang-bindings first :hint))
+      "ref suffix is absent from the whole form"))
+
+(deftest bang-prefixed-body-rebinds-destructured-key
+  (is (= (str "`source` is already bound; pick another name."
+              " It also renames the key `:!source`; rename it where the map is built.")
+         (-> "(let [{:keys [!source]} data] (let [source @!source] [source !source]))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-binding-in-sibling-branch
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] (if ready? @!step (let [step {}] step)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-rebinds-fn-parameter
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn [!step] (let [step @!step] (reset! !step step)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-rebinds-ref-suffix
+  (is (= "`root-ref` is already bound; pick another name."
+         (-> "(let [!root (react/createRef)] (let [root-ref nil] [root-ref !root]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-binding-in-own-initializer
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] (let [step @!step] step))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-binding-in-later-initializer
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] (let [step {} value @!step] [step value]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-rebinds-callback-parameter
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] (fn [step] [step @!step]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-rebinds-letfn-name
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (atom {})] (letfn [(step [] @!step)] (step)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-rebinds-global-name
+  (is (= "`step` is already bound; pick another name."
+         (-> "(defn !step [] (let [step nil] [step (!step)]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-rebinds-named-fn
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn !step [] (let [step nil] [step (!step)]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-shadowed-bang-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn [!step] (let [step nil !step nil] [step !step]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-use-before-bang-binding
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step (let [step nil] [step !step])] @!step)" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-unevaluated-bang-use
+  (doseq [body ["'!step" "(quote !step)" "(comment !step)" "#_!step nil"]]
+    (is (= "`step` is already bound; pick another name."
+           (-> (str "(let [!step nil] (let [step nil] " body "))") bang-bindings first :hint))
+        "symbol anywhere in the form blocks the candidate")))
+
+(deftest bang-prefixed-body-case-constant-bang-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] (case value !step step nil)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-qualified-bang-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (let [step nil] [step app/!step]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-partial-platform-shadowing
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn [!step] (let [#?@(:clj [!step nil] :cljs [step nil])] !step))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-clash-only-on-shadowed-platform
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn [!step] (let [#?@(:clj [step nil !step nil] :cljs [])] !step))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-shared-clash-with-partial-shadowing
+  (is (= "`step` is already bound; pick another name."
+         (-> "(fn [!step] (let [step nil #?@(:clj [!step nil] :cljs [])] [step !step]))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-if-let-else-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (if-let [step value] step !step))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-clash-preserves-finding
+  (let [code "(defn advance [!step] (let [step nil] [step !step]))"]
+    (is (= {:type :bang-prefixed-binding
+            :kw '!step
+            :form code
+            :binding-form "!step"
+            :file "views.cljs"
+            :row 1
+            :col 16
+            :test "advance"}
+           (-> code bang-bindings first (dissoc :hint)))
+        "body clash preserves finding data")
+    (is (= #{{:rule :bang-prefixed-binding
+              :file "views.cljs"
+              :test "advance"
+              :form "!step"
+              :kind '!step}}
+           (bang-identities code))
+        "body clash preserves baseline identity")))
 
 (deftest bang-prefixed-same-form-clash
   (is (= "`open` is already bound; pick another name."
@@ -2192,10 +2435,10 @@
             (str "`root-ref` is already bound; pick another name."
                  " It also renames the key `:!root`; rename it where the map is built.")]
            ["(let [!root (react/createRef) value root-ref] [value !root])"
-            "Name it `root-ref`: it holds a ref."]
+            "`root-ref` is already bound; pick another name."]
            ["(let [!root (react/createRef)] !root)" "Name it `root-ref`: it holds a ref."]]]
     (is (= hint (-> code bang-bindings first :hint))
-        "suggested suffix is checked in the same form and enclosing scope")))
+        "suggested suffix is absent from the whole form and enclosing bindings")))
 
 (deftest bang-prefixed-ref-props-context
   (doseq [code ["(let [!id 42] [:div {:data {:ref !id}}])"
@@ -2378,3 +2621,212 @@
     (is (empty? (:negated-equality
                  (parse idioms/group (parser/find-ns-info (z/of-string source)) "methods.cljc" [source])))
         "method parameters on both platforms hide core negation")))
+
+(deftest bang-prefixed-body-local-for-is-an-evaluated-call
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner for (fn [_ x] x)] (for [!step nil] !step)))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-dynamic-binding-retains-lexical-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(def ^:dynamic !step nil) (let [!step :outer] (let [step :inner] (binding [!step :bound] !step)))"
+             bang-bindings second :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-with-redefs-retains-lexical-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(def !step nil) (let [!step :outer] (let [step :inner] (with-redefs [!step :bound] !step)))"
+             bang-bindings second :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-other-binding-forms-only-possibly-shadow
+  (doseq [head ["for" "doseq" "dotimes" "when-let" "if-let" "when-some" "if-some" "with-open"
+                "lib/let" "lib/defn"]]
+    (is (= "`step` is already bound; pick another name."
+           (-> (str "(let [!step :outer] (let [step :inner] (" head " [!step nil] !step)))")
+               bang-bindings first :hint))
+        "symbol anywhere in the form blocks the candidate")))
+
+(deftest bang-prefixed-body-local-let-does-not-hide-arguments
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner let (fn [_ x] x)] (let [!step nil] !step)))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-syntax-quote-unquote-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `(~!step)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-syntax-quote-counts-all-occurrences
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `(let [!step nil] !step)))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-syntax-quote-nested-data-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `('!step)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-plain-quote-around-syntax-quote-stays-data
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] '`(~!step)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-syntax-quote-spliced-unquote-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `(~@!step)))" bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-foreign-fn-head-retains-arguments
+  (let [source "(ns app (:require [lib :refer [fn]])) (let [!step :outer] (let [step :inner] (fn [!step] !step)))"]
+    (is (= "`step` is already bound; pick another name."
+           (-> (parse idioms/group (parser/find-ns-info (z/of-string source)) [source])
+               :bang-prefixed-binding first :hint))
+        "symbol anywhere in the form blocks the candidate")))
+
+(deftest bang-prefixed-body-local-for-vector-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner for (fn [x] x)] (for [!step nil])))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-body-nested-syntax-quote-retains-use
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step :outer] (let [step :inner] `('`(~!step))))"
+             bang-bindings first :hint))
+      "symbol anywhere in the form blocks the candidate"))
+
+(deftest bang-prefixed-form-symbols-include-quoted-data
+  (doseq [body ["'step" "(quote step)" "`step" "`(~step)" "'`step" "#_step nil"]]
+    (is (= "`step` is already bound; pick another name."
+           (-> (str "(let [!step nil] " body ")") bang-bindings first :hint))
+        "quoted or discarded symbol blocks the plain name")))
+
+(deftest bang-prefixed-form-symbols-include-comment-body
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (comment step))" bang-bindings first :hint))
+      "symbol in comment form blocks the plain name"))
+
+(deftest bang-prefixed-form-symbols-include-case-constant
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (case value step true false))" bang-bindings first :hint))
+      "symbol used only as case constant blocks the plain name"))
+
+(deftest bang-prefixed-form-symbols-include-qualified-names
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] app/step)" bang-bindings first :hint))
+      "qualified symbol blocks its name part"))
+
+(deftest bang-prefixed-form-symbols-ignore-nonsymbols
+  (is (= "Name it `step`."
+         (-> "(let [!step nil] [:step \"step\" \\s 42])" bang-bindings first :hint))
+      "keywords strings characters and numbers do not block names"))
+
+(deftest bang-prefixed-form-symbols-stay-inside-owning-form
+  (is (= "Name it `step`."
+         (-> "(do step (let [!step nil] !step) step)" bang-bindings first :hint))
+      "symbols outside the binding form do not block names"))
+
+(deftest bang-prefixed-form-symbols-include-initializer
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step step] !step)" bang-bindings first :hint))
+      "symbol in initializer blocks the plain name"))
+
+(deftest bang-prefixed-form-symbols-include-all-reader-branches
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step #?(:clj step :cljs nil)] !step)" bang-bindings first :hint))
+      "whole written form includes every reader branch"))
+
+(deftest bang-prefixed-form-symbols-include-letfn-star
+  (is (= "`step` is already bound; pick another name."
+         (-> "(let [!step nil] (letfn* [step (fn [] !step)] step))" bang-bindings first :hint))
+      "letfn star declaration blocks the plain name"))
+
+(deftest bang-prefixed-form-symbols-block-ref-suffix
+  (doseq [body ["'root-ref" "app/root-ref" "(comment root-ref)"]]
+    (is (= "`root-ref` is already bound; pick another name."
+           (-> (str "(let [!root (react/createRef)] " body ")") bang-bindings first :hint))
+        "symbol occurrence blocks ref suffix")))
+
+(defn- hint-scan-work [code]
+  (let [walk tree-seq
+        scans (atom 0)
+        visits (atom 0)]
+    (with-redefs [clojure.core/tree-seq
+                  (fn [branch? children root]
+                    (if (and (identical? branch? n/inner?) (identical? children n/children))
+                      (do (swap! scans inc)
+                          (walk (fn [node] (swap! visits inc) (branch? node)) children root))
+                      (walk branch? children root)))]
+      {:hints (mapv :hint (bang-bindings code))
+       :scans @scans
+       :visits @visits})))
+
+(deftest bang-prefixed-body-many-uses-linear-work
+  (let [uses 200
+        {:keys [hints scans visits]} (hint-scan-work (str "(let [!step nil] " (apply str (repeat uses "!step ")) ")"))]
+    (is (= ["Name it `step`."] hints)
+        "repeated bang uses leave plain name free")
+    (is (= 1 scans)
+        "finding collects symbol names once")
+    (is (<= uses visits (* 3 uses))
+        "node visits grow linearly with repeated uses")))
+
+(deftest bang-prefixed-body-many-sequential-bindings-linear-work
+  (let [bindings 200
+        {:keys [hints scans visits]}
+        (hint-scan-work (str "(let [!step nil] (let [" (apply str (repeat bindings "step nil ")) "] !step))"))]
+    (is (= ["`step` is already bound; pick another name."] hints)
+        "sequential bindings block plain name")
+    (is (= 1 scans)
+        "finding collects symbol names once")
+    (is (<= bindings visits (* 6 bindings))
+        "node visits grow linearly with sequential bindings")))
+
+(deftest bang-prefixed-body-many-let-clauses-linear-work
+  (let [clauses 200
+        {:keys [hints scans visits]}
+        (hint-scan-work (str "(for [!step xs " (apply str (repeat clauses ":let [a 0] ")) "] !step)"))]
+    (is (= ["Name it `step`."] hints)
+        "let clauses without plain name leave hint free")
+    (is (= 1 scans)
+        "finding collects symbol names once")
+    (is (<= clauses visits (* 10 clauses))
+        "node visits grow linearly across let clauses")))
+
+(deftest bang-prefixed-body-many-case-constants-linear-work
+  (let [constants 200
+        {:keys [hints scans visits]}
+        (hint-scan-work (str "(let [!step nil] (case value (" (apply str (repeat constants "step ")) ") true false))"))]
+    (is (= ["`step` is already bound; pick another name."] hints)
+        "case constants block plain name")
+    (is (= 1 scans)
+        "finding collects symbol names once")
+    (is (<= constants visits (* 3 constants))
+        "node visits grow linearly with case constants")))
+
+(deftest bang-prefixed-body-scan-runs-once-per-form
+  (is (zero? (:scans (hint-scan-work "(let [step nil] (fn [value] [step value]))")))
+      "forms without findings need no symbol scan")
+  (let [{:keys [hints scans]}
+        (hint-scan-work "(let [!step (react/createRef) !root (react/createRef)] [!step !root])")]
+    (is (= ["Name it `step-ref`: it holds a ref." "Name it `root-ref`: it holds a ref."] hints)
+        "both ref findings retain safe suffixes")
+    (is (= 1 scans)
+        "form collects symbol names once for both findings")))
+
+(deftest bang-prefixed-body-many-findings-linear-work
+  (let [bindings 200
+        sites (apply str (map #(str "!root" % " (react/createRef) ") (range bindings)))
+        expected-hints (mapv #(str "Name it `root" % "-ref`: it holds a ref.") (range bindings))]
+    (doseq [[prefix views] [["" 1] ["#?@(:clj [] :cljs []) " 2]]]
+      (let [{:keys [hints scans visits]} (hint-scan-work (str "(let [" prefix sites "] nil)"))]
+        (is (= expected-hints hints)
+            "all findings retain safe ref suffixes")
+        (is (= views scans)
+            "symbol names are collected once per reader view")
+        (is (<= (* bindings views) visits (* 10 bindings views))
+            "node visits grow linearly with findings across reader views")))))

@@ -1052,11 +1052,19 @@
          (map binding-form)
          set)))
 
-(defn- bang-binding-finding [form file names refs [site init :as binding]]
+(defn- form-symbol-names [form]
+  (into #{}
+        (keep (fn [node]
+                (let [value (heads/token-value node)]
+                  (when (symbol? value) (name value)))))
+        (tree-seq n/inner? n/children (z/node form))))
+
+(defn- bang-binding-finding [form file names symbols refs [site init :as binding]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
     (when (and text (str/starts-with? text "!") (> (count text) 1))
-      (let [taken? #(or (contains? names %) (heads/locally-bound? site %))
+      (let [symbols @symbols
+            taken? #(or (contains? symbols %) (contains? names %) (heads/locally-bound? site %))
             init-head (when (= :list (some-> init z/tag)) (some-> init z/down parser/sym-name))
             ref? (or (contains? ref-initializers init-head)
                      (and (not (heads/locally-bound? form text)) (contains? @refs text)))
@@ -1086,8 +1094,9 @@
           findings (mapcat (fn [form]
                              (let [sites (vec (form-binding-sites form head))
                                    names (set (map (comp binding-site-name first) sites))
-                                   refs (delay (ref-binding-names form ns-info))]
-                               (keep #(bang-binding-finding loc file names refs %) sites)))
+                                   refs (delay (ref-binding-names form ns-info))
+                                   symbols (delay (form-symbol-names loc))]
+                               (keep #(bang-binding-finding loc file names symbols refs %) sites)))
                            forms)]
       (->> findings
            (group-by (juxt :row :col :kw))

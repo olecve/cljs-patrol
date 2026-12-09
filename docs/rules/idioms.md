@@ -770,9 +770,9 @@ The hint suggests a name:
   uses shadowed by another binding. When the same name is bound more than once in a form, including its arities, sibling
   `letfn` functions and nested bindings, ref uses do not suggest a suffix for that name. A binding that shadows the same
   name also keeps the plain-name or clash hint. A ref initializer still gives its own binding a `-ref` name.
-- If the plain name is already bound in the same binding form or a visible enclosing one, the hint asks for another
-  name, without suggesting one: a value is best named after what it holds. A suggested `-ref` name must also be free;
-  otherwise the hint only asks for another name.
+- A name that appears anywhere in the binding's form is not suggested, including quoted and qualified symbols (compared
+  by their name part). Same-form and enclosing-form binding checks still apply; a ref gets its `-ref` name when that
+  name is free, and otherwise the hint asks to pick another name.
 - A `:keys`, `:syms` or `:strs` entry names a key too, so the hint adds that renaming it changes the key `:!open`, which
   must be renamed where the map is built. The note preserves the effective key namespace for `:keys` and `:syms`.
   Auto-resolved `::keys`, `::alias/keys`, `#::{...}` and `#::alias{...}` keep the source spelling, such as `::!source`
@@ -781,7 +781,7 @@ The hint suggests a name:
 
 When reader-conditional views give different hints for one site, a clash hint takes priority, then a ref hint, then a
 plain name. If the hints differ and any view reports a clash or rejects a suffix, the hint asks to pick another name
-without suggesting a suffix. Scope checks are conservative, not a full compiler analysis.
+without suggesting a suffix.
 
 ```clojure
 ;; flagged: the atom holds a DOM node, so the hint suggests root-ref
@@ -801,6 +801,16 @@ without suggesting a suffix. Scope checks are conservative, not a full compiler 
 (let [open false
       expanded (atom open)]
   @expanded)
+
+;; flagged: the body binds step around a use of !step, so the hint asks for another name
+(defn advance [!step change]
+  (let [step (merge @!step change)]
+    (reset! !step step)))
+
+;; fix
+(defn advance [state change]
+  (let [step (merge @state change)]
+    (reset! state step)))
 ```
 
 There is no general per-rule off-by-default mechanism. This rule runs in the cleanup tier and does not fail a normal
