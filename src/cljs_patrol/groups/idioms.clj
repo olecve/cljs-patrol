@@ -1054,51 +1054,85 @@
          (map binding-form)
          set)))
 
+(defn- indexed-binding-scopes [locs]
+  (let [starts (IdentityHashMap.)
+        ends (IdentityHashMap.)]
+    (doseq [[i loc] (map-indexed vector locs)]
+      (.put starts (z/node loc) i)
+      (.put ends (z/node loc) (inc i)))
+    (doseq [loc (rseq locs)
+            :let [parent (some-> loc z/up z/node)]
+            :when (.containsKey ends parent)]
+      (.put ends parent (max (.get ends parent) (.get ends (z/node loc)))))
+    (for [loc locs
+          :when (contains? #{:list :fn} (z/tag loc))
+          scope (heads/form-binding-scopes loc)]
+      (assoc scope ::ranges (keep (fn [[start end]]
+                                    (when-let [from (.get starts start)]
+                                      [from (.get ends end)]))
+                                  (:region-ranges scope))))))
+
+(defn- scope-contains-index? [scope i]
+  (some (fn [[start end]] (<= start i (dec end))) (::ranges scope)))
+
+(defn- scope-coverage [scopes size]
+  ;; Endpoint deltas keep overlapping tails from expanding into per-node scope entries.
+  (let [changes (int-array (inc size))]
+    (doseq [scope scopes
+            [start end] (::ranges scope)]
+      (aset-int changes start (inc (aget changes start)))
+      (aset-int changes end (dec (aget changes end))))
+    (vec (rest (reductions + 0 changes)))))
+
 (defn- inner-binding-clash? [form site text suggested]
-  (let [locs (cons form (parser/descendant-locs form))
-        regions (IdentityHashMap.)
-        environments (IdentityHashMap.)
+  (let [locs (->> form parser/descendant-locs (cons form) vec)
+        scopes (->> locs indexed-binding-scopes (map-indexed #(assoc %2 ::order %1)) vec)
         declarations (IdentityHashMap.)
-        scopes (vec (mapcat #(when (contains? #{:list :fn} (z/tag %))
-                               (heads/form-binding-scopes %))
-                            locs))
+        locations (IdentityHashMap.)
+        site-index (first (keep-indexed #(when (identical? (z/node %2) (z/node site)) %1) locs))
         owner? #(identical? (z/node form) (some-> % :form z/node))]
-    (doseq [{:keys [names]
-             :as scope} scopes
-            :when (or (contains? names text) (contains? names suggested))
-            region (:regions scope)]
-      (.put regions region (conj (.get regions region) scope)))
     (doseq [loc locs]
+      (.put locations (z/node loc) loc)
       (when-let [head (when (contains? #{:list :fn} (z/tag loc))
                         (let [text (some-> loc z/down parser/sym-name)]
                           (when (and text (contains? binding-form-heads (symbol "cljs.core" text)))
                             (symbol text))))]
         (doseq [[binding] (form-binding-sites loc head)]
-          (.put declarations (z/node (heads/unwrap-meta binding)) true)))
-      (let [inherited (.get environments (some-> loc z/up z/node))
-            active (reduce (fn [env {:keys [names platform]
-                                     :as scope}]
-                             (reduce #(assoc %1 [platform %2] scope) env
-                                     (filter #{text suggested} names)))
-                           inherited
-                           (reverse (.get regions (z/node loc))))]
-        (.put environments (z/node loc) active)))
+          (.put declarations (z/node (heads/unwrap-meta binding)) true))))
+    (doseq [scope scopes
+            :when (not (:possible? scope))
+            :let [binding (.get locations (:binding scope))]
+            :when binding
+            declaration (binding-sites binding)]
+      (.put declarations (z/node (heads/unwrap-meta declaration)) true))
     (some (fn [platform]
-            (let [at-site (get (.get environments (z/node site)) [platform text])
-                  target (if (owner? at-site)
-                           at-site
-                           (first (filter #(and (owner? %) (= platform (:platform %))
-                                                (contains? (:names %) text)) scopes)))]
-              (some (fn [loc]
-                      (when (and (= (symbol text) (heads/token-value (z/node loc)))
-                                 (not (.containsKey declarations (z/node loc)))
-                                 (not (unevaluated? loc))
-                                 (not (case-constant? loc))
-                                 (parser/active-branch? #{(str platform)} loc))
-                        (let [env (.get environments (z/node loc))]
-                          (and (identical? target (get env [platform text]))
-                               (get env [platform suggested])))))
-                    locs)))
+            (let [platform-scopes (filter #(= platform (:platform %)) scopes)
+                  owners (filter #(and (owner? %) (contains? (:names %) text)) platform-scopes)
+                  target (or (last (filter #(scope-contains-index? % site-index) owners)) (first owners))
+                  target-binding (:binding target)
+                  target-scopes (filter #(identical? target-binding (:binding %)) platform-scopes)
+                  target-order (get target ::order -1)
+                  shadows (keep-indexed (fn [i scope]
+                                          (when (and (> i target-order)
+                                                     (= platform (:platform scope))
+                                                     (contains? (:names scope) text)
+                                                     (not (:possible? scope))
+                                                     (not (identical? target-binding (:binding scope))))
+                                            scope))
+                                        scopes)
+                  active (scope-coverage target-scopes (count locs))
+                  shadowed (scope-coverage shadows (count locs))
+                  taken (scope-coverage (filter #(contains? (:names %) suggested) platform-scopes) (count locs))]
+              (some (fn [[i loc]]
+                      (and (or (nil? target) (pos? (active i)))
+                           (zero? (shadowed i))
+                           (pos? (taken i))
+                           (= (symbol text) (heads/token-value (z/node loc)))
+                           (not (.containsKey declarations (z/node loc)))
+                           (not (unevaluated? loc))
+                           (not (case-constant? loc))
+                           (parser/active-branch? #{(str platform)} loc)))
+                    (map-indexed vector locs))))
           [:clj :cljs])))
 
 (defn- bang-binding-finding [form view file names refs [site init :as binding]]

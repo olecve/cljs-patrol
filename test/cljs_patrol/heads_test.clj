@@ -902,3 +902,58 @@
         source (str "(ns app (:require [library.core :refer [map]])) (let [map (map :a) " reader "] map)")]
     (is (= 'map (resolve-form source "(map :a)"))
         "four nested unknown readers use union even with fewer than eight views")))
+
+(deftest sequential-pattern-scope-is-only-possible
+  (let [scopes (filter #(= :cljs (:platform %)) (heads/form-binding-scopes (z/of-string "(let [x nil] x)")))]
+    (is (= [true nil] (mapv :possible? scopes))
+        "declaration pattern can only possibly shadow defaults")
+    (is (identical? (:binding (first scopes)) (:binding (second scopes)))
+        "pattern and body identify the same binding")))
+
+(deftest function-pattern-scope-is-only-possible
+  (is (= [true nil]
+         (->> "(fn [x] x)" z/of-string heads/form-binding-scopes
+              (filter #(= :cljs (:platform %))) (mapv :possible?)))
+      "parameter pattern can only possibly shadow defaults"))
+
+(deftest as-thread-scopes-are-only-possible
+  (is (every? :possible? (heads/form-binding-scopes (z/of-string "(as-> value x x)")))
+      "either leading symbol can only possibly shadow"))
+
+(deftest unknown-feature-scopes-are-only-possible
+  (is (every? :possible? (heads/form-binding-scopes (z/of-string "(let [#?@(:unknown [x nil] :cljs [])] x)")))
+      "unknown feature alternatives can only possibly shadow"))
+
+(deftest whole-form-union-scope-is-only-possible
+  (is (every? :possible?
+              (heads/form-binding-scopes
+               (z/of-string "(let [a #?(:a nil) b #?(:b nil) c #?(:c nil) d #?(:d nil)] a)")))
+      "whole form fallback can only possibly shadow"))
+
+(deftest sequential-body-ranges-exclude-own-initializer
+  (let [scopes (->> "(let [x first-value y second-value] body)" z/of-string heads/form-binding-scopes
+                    (filter #(= :cljs (:platform %))))]
+    (is (= [[["x" "x"]] [["y" "body"]] [["y" "y"]] [["body" "body"]]]
+           (mapv #(mapv (fn [pair] (mapv str pair)) (:region-ranges %)) scopes))
+        "ranges keep pattern and later forms separate from own initializer")))
+
+(deftest sequential-body-ranges-reach-last-form
+  (let [scopes (->> "(let [x nil] first-body last-body)" z/of-string heads/form-binding-scopes
+                    (filter #(and (= :cljs (:platform %)) (not (:possible? %)))))]
+    (is (= [[["first-body" "last-body"]]]
+           (mapv #(mapv (fn [pair] (mapv str pair)) (:region-ranges %)) scopes))
+        "sequential scope reaches every body form")))
+
+(deftest sequential-ranges-without-body-reach-last-initializer
+  (let [scopes (->> "(let [x nil y later-value])" z/of-string heads/form-binding-scopes
+                    (filter #(and (= :cljs (:platform %)) (not (:possible? %)))))]
+    (is (= [[["y" "later-value"]] []]
+           (mapv #(mapv (fn [pair] (mapv str pair)) (:region-ranges %)) scopes))
+        "sequential scope reaches later initializer without body forms")))
+
+(deftest letfn-name-ranges-reach-last-body-form
+  (let [scope (->> "(letfn [(f [] nil)] first-body last-body)" z/of-string heads/form-binding-scopes
+                   (filter #(and (= :cljs (:platform %)) (= #{"f"} (:names %)))) first)]
+    (is (= [["(f [] nil)" "last-body"]]
+           (mapv (fn [pair] (mapv str pair)) (:region-ranges scope)))
+        "letfn names reach every body form")))

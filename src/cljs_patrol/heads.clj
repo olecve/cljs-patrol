@@ -184,27 +184,37 @@
          (contains? #{:list :fn} (some-> parent z/tag))
          (contains? method-defining-heads (some-> parent z/down parser/sym-name)))))
 
-(defn- binding-scope [children binding regions]
-  {:names (if binding (binding-names binding children) #{})
-   :regions regions})
+(defn- binding-scope
+  ([children binding regions]
+   (binding-scope children binding regions (last regions)))
+  ([children binding regions end]
+   {:names (if binding (binding-names binding children) #{})
+    :binding binding
+    :regions regions
+    :region-ranges (when-let [start (first regions)] [[start end]])}))
 
 (defn- sequential-scopes [children elements body]
-  (when-let [[binding value & later] (seq elements)]
-    (let [regions (concat later body)]
-      (concat
-       (when value
-         (if (= :let (token-value binding))
-           (sequential-scopes children (children value) regions)
-           [(binding-scope children binding (cons binding regions))]))
-       (sequential-scopes children later body)))))
+  (let [end (or (last body) (last elements))]
+    (letfn [(scopes [elements]
+              (when-let [[binding value & later] (seq elements)]
+                (let [regions (concat later body)]
+                  (concat
+                   (when value
+                     (if (= :let (token-value binding))
+                       (sequential-scopes children (children value) regions)
+                       [(assoc (binding-scope children binding [binding]) :possible? true)
+                        (binding-scope children binding regions end)]))
+                   (scopes later)))))]
+      (scopes elements))))
 
 (defn- function-scopes [children arguments]
   (loop [remaining (seq arguments)]
     (when-let [opening (first remaining)]
       (let [node (unwrap-meta-node opening)]
         (cond
-          ;; Defaults can call earlier parameters; keeping the whole vector errs toward a local.
-          (= :vector (n/tag node)) [(binding-scope children node remaining)]
+          ;; A pattern's defaults can still refer to an outer binding of the same name.
+          (= :vector (n/tag node)) [(assoc (binding-scope children node [opening]) :possible? true)
+                                    (binding-scope children node (rest remaining))]
           (and (contains? #{:list :fn} (n/tag node))
                (= :vector (some-> node children first unwrap-meta-node n/tag)))
           (mapcat #(function-scopes children (children (unwrap-meta-node %)))
@@ -222,7 +232,7 @@
       (let [scopes (functions arguments)]
         (if (contains? #{"defprotocol" "definterface"}
                        (some-> loc form-parent z/down parser/sym-name))
-          (map #(assoc % :regions []) scopes)
+          (map #(assoc % :regions [] :region-ranges []) scopes)
           scopes))
 
       (contains? let-like-heads head-name)
@@ -241,7 +251,7 @@
       ;; A surrounding macro can supply an unwritten argument; either symbol may be the name.
       (for [[binding & remaining] (take 2 (take-while seq (iterate rest arguments)))
             :when (symbol? (some-> binding unwrap-meta-node token-value))]
-        (binding-scope children binding remaining))
+        (assoc (binding-scope children binding remaining) :possible? true))
 
       (contains? #{"deftype" "defrecord"} head-name)
       [(binding-scope children (second arguments) (drop 2 arguments))]
@@ -301,6 +311,7 @@
                                (when (or (symbol? value) (keyword? value)) (name value))))
                       (tree-seq n/inner? code-forms node))]
       [{:names names
+        :possible? true
         :regions [node]}])))
 
 (defn- possible-form-scopes [loc platform ^IdentityHashMap written-branches]
@@ -325,7 +336,9 @@
                                       (doto (IdentityHashMap. branches) (.put reader branch))))
                                choices)
                          results)))
-              (recur remaining (conj results result)))))
+              (recur remaining (conj results (if (pos? (.size branches))
+                                               (map #(assoc % :possible? true) result)
+                                               result))))))
         (mapcat identity results)))))
 
 (defn- cached-form-scopes [loc platform]
@@ -341,11 +354,16 @@
   "Return a form's binding names and node regions, separately for each platform.
 
   Scopes are ordered from earlier bindings to later bindings, so a later scope wins
-  when regions overlap. Regions include declaration patterns conservatively."
+  when regions overlap. :possible? marks scopes that cannot prove shadowing. :binding
+  identifies scopes from the same declaration. :region-ranges compress each contiguous
+  run of region roots to its inclusive endpoints without expanding sequential tails."
   [loc]
   (for [platform [:clj :cljs]
         scope (cached-form-scopes loc platform)]
-    (assoc scope :form loc :platform platform)))
+    (cond-> (assoc scope :form loc :platform platform :binding (or (:binding scope) (z/node loc)))
+      (not (contains? scope :region-ranges))
+      (assoc :region-ranges (when (seq (:regions scope))
+                              [[(first (:regions scope)) (last (:regions scope))]])))))
 
 (defn binding-scopes
   "Return enclosing forms that bind bare name at loc, with their active platforms.
