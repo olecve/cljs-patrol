@@ -26,9 +26,7 @@
    [clojure.string :as str]
    [rewrite-clj.node :as n]
    [rewrite-clj.parser :as p]
-   [rewrite-clj.zip :as z])
-  (:import
-   (java.util IdentityHashMap)))
+   [rewrite-clj.zip :as z]))
 
 (def ^:private core-fns
   "Functions of `clojure.core` / `cljs.core` that a one-argument call reads as one step."
@@ -1054,110 +1052,19 @@
          (map binding-form)
          set)))
 
-(def ^:private lexical-binding-heads
-  (set (map #(symbol "cljs.core" %)
-            ["let" "let*" "loop" "loop*" "fn" "fn*" "defn" "defn-" "letfn" "letfn*"])))
+(defn- form-symbol-names [form]
+  (into #{}
+        (keep (fn [node]
+                (let [value (heads/token-value node)]
+                  (when (symbol? value) (name value)))))
+        (tree-seq n/inner? n/children (z/node form))))
 
-(defn- syntax-quoted? [loc]
-  (some #(= :syntax-quote (z/tag %)) (take-while some? (iterate z/up (z/up loc)))))
-
-(defn- clash-use? [loc]
-  (let [ancestors (take-while some? (iterate z/up (z/up loc)))
-        syntax (last (filter #(= :syntax-quote (z/tag %)) ancestors))]
-    (not-any? #(or (contains? #{:quote :uneval} (z/tag %))
-                   (and (= :list (z/tag %))
-                        (contains? #{"quote" "comment"} (some-> % z/down parser/sym-name))))
-              (if syntax (take-while some? (iterate z/up syntax)) ancestors))))
-
-(defn- indexed-binding-scopes [locs ns-info]
-  (let [starts (IdentityHashMap.)
-        ends (IdentityHashMap.)]
-    (doseq [[i loc] (map-indexed vector locs)]
-      (.put starts (z/node loc) i)
-      (.put ends (z/node loc) (inc i)))
-    (doseq [loc (rseq locs)
-            :let [parent (some-> loc z/up z/node)]
-            :when (.containsKey ends parent)]
-      (.put ends parent (max (.get ends parent) (.get ends (z/node loc)))))
-    (for [loc locs
-          :when (contains? #{:list :fn} (z/tag loc))
-          :let [lexical? (boolean (heads/resolve-head loc ns-info lexical-binding-heads))]
-          scope (heads/form-binding-scopes loc)]
-      (assoc scope ::lexical? lexical? ::ranges (keep (fn [[start end]]
-                                                        (when-let [from (.get starts start)]
-                                                          [from (.get ends end)]))
-                                                      (:region-ranges scope))))))
-
-(defn- scope-contains-index? [scope i]
-  (some (fn [[start end]] (<= start i (dec end))) (::ranges scope)))
-
-(defn- scope-coverage [scopes size]
-  ;; Endpoint deltas keep overlapping tails from expanding into per-node scope entries.
-  (let [changes (int-array (inc size))]
-    (doseq [scope scopes
-            [start end] (::ranges scope)]
-      (aset-int changes start (inc (aget changes start)))
-      (aset-int changes end (dec (aget changes end))))
-    (vec (rest (reductions + 0 changes)))))
-
-(defn- inner-binding-clash? [form site text suggested ns-info]
-  (let [locs (->> form parser/descendant-locs (cons form) vec)
-        scopes (->> (indexed-binding-scopes locs ns-info) (map-indexed #(assoc %2 ::order %1)) vec)
-        declarations (IdentityHashMap.)
-        locations (IdentityHashMap.)
-        site-index (first (keep-indexed #(when (identical? (z/node %2) (z/node site)) %1) locs))
-        owner? #(identical? (z/node form) (some-> % :form z/node))]
-    (doseq [loc locs]
-      (.put locations (z/node loc) loc)
-      (when-let [head (when (contains? #{:list :fn} (z/tag loc))
-                        (heads/resolve-head loc ns-info
-                                            (into lexical-binding-heads '#{cljs.core/def cljs.core/defonce})))]
-        (doseq [[binding] (form-binding-sites loc head)]
-          (.put declarations (z/node (heads/unwrap-meta binding)) true))))
-    (doseq [scope scopes
-            :when (and (::lexical? scope) (not (:possible? scope)))
-            :let [binding (.get locations (:binding scope))]
-            :when binding
-            declaration (binding-sites binding)]
-      (.put declarations (z/node (heads/unwrap-meta declaration)) true))
-    (some (fn [platform]
-            (let [platform-scopes (filter #(= platform (:platform %)) scopes)
-                  owners (filter #(and (owner? %) (contains? (:names %) text)) platform-scopes)
-                  target (or (last (filter #(scope-contains-index? % site-index) owners)) (first owners))
-                  target-binding (:binding target)
-                  target-scopes (filter #(identical? target-binding (:binding %)) platform-scopes)
-                  target-order (get target ::order -1)
-                  shadows (keep-indexed (fn [i scope]
-                                          (when (and (> i target-order)
-                                                     (= platform (:platform scope))
-                                                     (contains? (:names scope) text)
-                                                     (not (:possible? scope))
-                                                     (::lexical? scope)
-                                                     (not (identical? target-binding (:binding scope))))
-                                            scope))
-                                        scopes)
-                  active (scope-coverage target-scopes (count locs))
-                  shadowed (scope-coverage shadows (count locs))
-                  taken (scope-coverage (filter #(contains? (:names %) suggested) platform-scopes) (count locs))]
-              (some (fn [[i loc]]
-                      (and (or (nil? target) (pos? (active i)))
-                           (or (syntax-quoted? loc) (zero? (shadowed i)))
-                           (pos? (taken i))
-                           (= (symbol text) (heads/token-value (z/node loc)))
-                           (or (syntax-quoted? loc) (not (.containsKey declarations (z/node loc))))
-                           (clash-use? loc)
-                           (or (syntax-quoted? loc) (not (case-constant? loc)))
-                           (parser/active-branch? #{(str platform)} loc)))
-                    (map-indexed vector locs))))
-          [:clj :cljs])))
-
-(defn- bang-binding-finding [form view file names refs ns-info [site init :as binding]]
+(defn- bang-binding-finding [form file names refs [site init :as binding]]
   (let [site (heads/unwrap-meta site)
         text (binding-site-name site)]
     (when (and text (str/starts-with? text "!") (> (count text) 1))
-      (let [taken? #(or (contains? names %)
-                        (heads/locally-bound? site %)
-                        (inner-binding-clash? view site text % ns-info))
+      (let [symbols (form-symbol-names form)
+            taken? #(or (contains? symbols %) (contains? names %) (heads/locally-bound? site %))
             init-head (when (= :list (some-> init z/tag)) (some-> init z/down parser/sym-name))
             ref? (or (contains? ref-initializers init-head)
                      (and (not (heads/locally-bound? form text)) (contains? @refs text)))
@@ -1188,7 +1095,7 @@
                              (let [sites (vec (form-binding-sites form head))
                                    names (set (map (comp binding-site-name first) sites))
                                    refs (delay (ref-binding-names form ns-info))]
-                               (keep #(bang-binding-finding loc form file names refs ns-info %) sites)))
+                               (keep #(bang-binding-finding loc file names refs %) sites)))
                            forms)]
       (->> findings
            (group-by (juxt :row :col :kw))
