@@ -2808,12 +2808,25 @@
     (is (<= constants visits (* 3 constants))
         "node visits grow linearly with case constants")))
 
-(deftest bang-prefixed-body-scan-runs-per-finding
+(deftest bang-prefixed-body-scan-runs-once-per-form
   (is (zero? (:scans (hint-scan-work "(let [step nil] (fn [value] [step value]))")))
       "forms without findings need no symbol scan")
   (let [{:keys [hints scans]}
         (hint-scan-work "(let [!step (react/createRef) !root (react/createRef)] [!step !root])")]
     (is (= ["Name it `step-ref`: it holds a ref." "Name it `root-ref`: it holds a ref."] hints)
         "both ref findings retain safe suffixes")
-    (is (= 2 scans)
-        "each finding collects symbol names once")))
+    (is (= 1 scans)
+        "form collects symbol names once for both findings")))
+
+(deftest bang-prefixed-body-many-findings-linear-work
+  (let [bindings 200
+        sites (apply str (map #(str "!root" % " (react/createRef) ") (range bindings)))
+        expected-hints (mapv #(str "Name it `root" % "-ref`: it holds a ref.") (range bindings))]
+    (doseq [[prefix views] [["" 1] ["#?@(:clj [] :cljs []) " 2]]]
+      (let [{:keys [hints scans visits]} (hint-scan-work (str "(let [" prefix sites "] nil)"))]
+        (is (= expected-hints hints)
+            "all findings retain safe ref suffixes")
+        (is (= views scans)
+            "symbol names are collected once per reader view")
+        (is (<= (* bindings views) visits (* 10 bindings views))
+            "node visits grow linearly with findings across reader views")))))
