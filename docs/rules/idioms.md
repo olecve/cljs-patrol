@@ -802,7 +802,7 @@ without suggesting a suffix.
       expanded (atom open)]
   @expanded)
 
-;; flagged: the body binds step around a use of !step, so the hint asks for another name
+;; flagged: step already appears in the form, so the hint asks for another name
 (defn advance [!step change]
   (let [step (merge @!step change)]
     (reset! !step step)))
