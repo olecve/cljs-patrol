@@ -133,9 +133,6 @@ nested-call threshold.
 ;; thread-last step
 (->> xs (map :id))
 
-;; no steps
-(-> rows)
-
 ;; fix
 (inc (count rows))
 
@@ -145,8 +142,6 @@ nested-call threshold.
 ;; thread-last step
 (map :id xs)
 
-;; no steps
-rows
 ```
 
 **Left alone:**
@@ -154,6 +149,12 @@ rows
 ```clojure
 ;; enough calls, including initial value
 (-> (distinct rows) count inc)
+
+;; no steps
+(-> rows)
+
+;; empty list initial value
+(-> () count)
 
 ;; conditional thread
 (some-> user :name)
@@ -178,10 +179,14 @@ including initial calls, wrappers, literal starting values and the higher-order 
 rewrite stays below that rule's threshold. A reported nested chain's thread rewrite is left alone by this rule. Both use
 form-keyed baseline identities.
 
-Only resolved core `->` and `->>` qualify. Leave alone `as->`, `cond->`, `cond->>`, `some->`, `some->>`, `doto`, threads
-used as another thread's step, interop steps such as `.method` or `Class/static`, macro or special-form steps and
-initial calls, nested threading steps, unknown function heads, reader conditionals, discards, metadata and comments
-inside the thread, and quoted, discarded or `(comment ...)` forms. Keyword steps are ordinary calls.
+Only literal `->` and `->>` heads, unqualified or qualified with `clojure.core` or `cljs.core`, qualify. The written
+name must resolve to core and have no binding or definition anywhere in the file. Each step must thread into the data
+slot followed by `nested-call-chain`. At least one step is required. Leave alone `as->`, `cond->`, `cond->>`, `some->`,
+`some->>`, `doto`, threads used as another thread's step, interop steps such as `.method` or `Class/static`, macro or
+special-form steps and initial calls, nested threading steps, unknown function heads, reader conditionals, discards,
+metadata and comments in the thread or its direct parent, namespaced maps, empty-list initial values, and quoted,
+discarded or `(comment ...)` forms. A thread passed to a macro, special form or uncertain head stays written, including
+renamed threading macros. Keyword steps are ordinary calls.
 
 ```clojure
 ;; config {:idioms {:higher-order-weight 2}}
@@ -927,7 +932,8 @@ call contributes this weight toward `:min-calls`; other calls contribute 1. The 
 `filter`, `filterv`, `remove`, `keep`, `keep-indexed`, `map-indexed`, `mapcat`, `reduce`, `reduce-kv`, `some`, `every?`,
 `not-any?`, `sort-by`, `group-by`, `partition-by`, `take-while`, `drop-while` and `run!`. Eligibility still uses the
 nested-call rule's data slots and wrapper exclusions. Local functions and functions in other namespaces receive
-weight 1. `into` with a transducer receives weight 1 too.
+weight 1. The bonus requires certain core resolution and no binding or definition of the written head name anywhere in
+the file, including nested definitions and reader branches. `into` with a transducer receives weight 1 too.
 
 ```clojure
 ;; config {:idioms {:higher-order-weight 2}}
