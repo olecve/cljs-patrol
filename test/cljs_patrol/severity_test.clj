@@ -136,7 +136,8 @@
            :deftest-leading-article :assertion-message-inline :conditional-assertion :get-by-presence-check :lookup-helper-name
            :test-id-query-on-role
            :var-deref-in-test :js-hint-in-test :literal-constant-assertion
-           :form-after-split-map :split-map-after-sibling :nested-call-chain :cond-else-nil :negated-test :into-empty :plus-minus-one :negated-equality
+           :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain :cond-else-nil
+           :negated-test :into-empty :plus-minus-one :negated-equality
            :unconditional-cond-threading :vec-of-map-filter :bang-prefixed-binding
            :commented-out-code :restating-comment}
          (severity/tier->rules rule->tier :cleanup)))
@@ -242,7 +243,8 @@
                :deftest-leading-article :assertion-message-inline :conditional-assertion :get-by-presence-check :lookup-helper-name
                :test-id-query-on-role
                :var-deref-in-test :js-hint-in-test :literal-constant-assertion
-               :form-after-split-map :split-map-after-sibling :nested-call-chain :cond-else-nil :negated-test :into-empty :plus-minus-one :negated-equality
+               :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain :cond-else-nil
+               :negated-test :into-empty :plus-minus-one :negated-equality
                :unconditional-cond-threading :vec-of-map-filter :bang-prefixed-binding
                :commented-out-code :restating-comment}
              (->> tiered :cleanup (map :rule) set))))

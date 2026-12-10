@@ -15,7 +15,8 @@ Rules apply to Clojure and ClojureScript. Reading `.clj` requires
 
 ### Nested call chain
 
-`nested-call-chain` · cleanup · config [`:min-calls`](#idioms-options) — Nested calls a thread would read top to bottom.
+`nested-call-chain` · cleanup · config [`:min-calls`, `:higher-order-weight`](#idioms-options) — Nested calls a thread
+would read top to bottom.
 
 ```clojure
 ;; flagged
@@ -113,6 +114,85 @@ above `(request-to "/qa")` rather than three, unless it is the collection of a `
 ;; fix
 (defn normalized-name [^String name]
   (-> name (.substring 1) .trim (.toLowerCase java.util.Locale/ROOT)))
+```
+
+</details>
+
+### Short thread
+
+`short-thread` · cleanup · config [`:min-calls`, `:higher-order-weight`](#idioms-options) — A thread below the
+nested-call threshold.
+
+```clojure
+;; flagged
+(-> rows count inc)
+
+;; keyword step
+(-> user :name)
+
+;; thread-last step
+(->> xs (map :id))
+
+;; no steps
+(-> rows)
+
+;; fix
+(inc (count rows))
+
+;; keyword step
+(:name user)
+
+;; thread-last step
+(map :id xs)
+
+;; no steps
+rows
+```
+
+**Left alone:**
+
+```clojure
+;; enough calls, including initial value
+(-> (distinct rows) count inc)
+
+;; conditional thread
+(some-> user :name)
+
+;; macro step
+(-> rows (when ready))
+
+;; interop step
+(-> text .trim)
+
+;; comment carries context
+(-> rows
+    ;; count includes pending entries
+    count)
+```
+
+<details>
+<summary>Details</summary>
+
+The hint shows the complete nested form. Its calls use the same counting as [`nested-call-chain`](#nested-call-chain),
+including initial calls, wrappers, literal starting values and the higher-order weight. A reported thread's nested
+rewrite stays below that rule's threshold. A reported nested chain's thread rewrite is left alone by this rule. Both use
+form-keyed baseline identities.
+
+Only resolved core `->` and `->>` qualify. Leave alone `as->`, `cond->`, `cond->>`, `some->`, `some->>`, `doto`, threads
+used as another thread's step, interop steps such as `.method` or `Class/static`, macro or special-form steps and
+initial calls, nested threading steps, unknown function heads, reader conditionals, discards, metadata and comments
+inside the thread, and quoted, discarded or `(comment ...)` forms. Keyword steps are ordinary calls.
+
+```clojure
+;; config {:idioms {:higher-order-weight 2}}
+;; flagged: map counts as two, below three
+(->> xs (map :id))
+
+;; fix
+(map :id xs)
+
+;; left alone: map plus distinct reaches three
+(->> xs (map :a) distinct)
 ```
 
 </details>
@@ -832,11 +912,31 @@ other bindings leave it unchanged. Baselines from 0.0.67 or earlier migrate on t
 
 ## Idioms options
 
-The `idioms` group reads one key from `.cljs-patrol/config.edn`:
+The `idioms` group reads these keys from `.cljs-patrol/config.edn`:
 
 ```clojure
-{:idioms {:min-calls 3}}
+{:idioms {:min-calls 3
+          :higher-order-weight 1}}
 ```
 
-The shortest chain reported, counted after a wrapper and a call on a literal are set aside. The default is 3, the
-threshold most style guides give for reaching for a thread; anything below 2 falls back to it.
+`:min-calls` is the shortest nested chain reported, counted after a wrapper and a call on a literal are set aside. The
+default is 3, the threshold most style guides give for reaching for a thread; anything below 2 falls back to it.
+
+`:higher-order-weight` is a positive integer, default 1. Invalid values fall back to 1. A resolved higher-order core
+call contributes this weight toward `:min-calls`; other calls contribute 1. The explicit function list is `map`, `mapv`,
+`filter`, `filterv`, `remove`, `keep`, `keep-indexed`, `map-indexed`, `mapcat`, `reduce`, `reduce-kv`, `some`, `every?`,
+`not-any?`, `sort-by`, `group-by`, `partition-by`, `take-while`, `drop-while` and `run!`. Eligibility still uses the
+nested-call rule's data slots and wrapper exclusions. Local functions and functions in other namespaces receive
+weight 1. `into` with a transducer receives weight 1 too.
+
+```clojure
+;; config {:idioms {:higher-order-weight 2}}
+;; flagged
+(distinct (map :country rows))
+
+;; fix
+(->> rows (map :country) distinct)
+
+;; left alone: two ordinary calls
+(inc (count rows))
+```
