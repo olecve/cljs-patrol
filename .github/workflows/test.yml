@@ -81,10 +81,11 @@ jobs:
         # externs inference, and var-deref-in-test flags @#'private-fn, which
         # docs/rules.md itself calls established on the JVM. A new rule in any of
         # these groups has to be added here, or it will not gate.
-        run: >-
-          clojure -M:run --experimental-clj --only docstrings,tests,layout,idioms,comments --fail-on
-          docstring-summary,docstring-indentation,docstring-leading-trailing-whitespace,docstring-repeats-name,deftest-leading-article,assertion-message-inline,conditional-assertion,form-after-split-map,split-map-after-sibling,nested-call-chain,short-thread,cond-else-nil,negated-test,into-empty,plus-minus-one,negated-equality,unconditional-cond-threading,vec-of-map-filter,bang-prefixed-binding,commented-out-code,restating-comment
-          src test dev build.clj
+        # Set the higher-order weight for this run so CLI tests use their own settings.
+        run: |
+          clojure -M:run --experimental-clj --higher-order-weight 2 --only docstrings,tests,layout,idioms,comments --fail-on \
+            docstring-summary,docstring-indentation,docstring-leading-trailing-whitespace,docstring-repeats-name,deftest-leading-article,assertion-message-inline,conditional-assertion,form-after-split-map,split-map-after-sibling,nested-call-chain,short-thread,cond-else-nil,negated-test,into-empty,plus-minus-one,negated-equality,unconditional-cond-threading,vec-of-map-filter,bang-prefixed-binding,commented-out-code,restating-comment \
+            src test dev build.clj
 
   native-verify:
     needs: test

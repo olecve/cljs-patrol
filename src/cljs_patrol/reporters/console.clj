@@ -39,20 +39,22 @@
         position-width (widest position rows)
         severity-width (widest :severity rows)
         message-width (widest :message rows)]
-    (cons file
-          (map (fn [row]
-                 (str "  " (format (str "%" position-width "s") (position row))
-                      "  " (pad-right (:severity row) severity-width)
-                      "  " (pad-right (:message row) message-width)
-                      "  " (name (:rule row))))
-               rows))))
+    (->> rows
+         (map (fn [row]
+                (str "  " (format (str "%" position-width "s") (position row))
+                     "  " (pad-right (:severity row) severity-width)
+                     "  " (pad-right (:message row) message-width)
+                     "  " (name (:rule row)))))
+         (cons file))))
 
 (defn- counted [n word]
   (str n " " word (when (not= 1 n) "s")))
 
 (defn- totals-line [findings {:keys [present fixed strict?]
                               :as baseline}]
-  (let [by-severity (frequencies (map :severity findings))
+  (let [by-severity (->> findings
+                         (map :severity)
+                         frequencies)
         problems (- (count findings) (get by-severity "baseline" 0))
         baseline-part (when baseline
                         (str " \u00b7 " present " in baseline, " fixed " fixed"))]
@@ -77,8 +79,9 @@
   (let [fired (->> findings (map :rule) distinct (filter #(get docs %)) (sort-by name))]
     (when (seq fired)
       (let [rule-width (widest name fired)]
-        (cons "Rule docs:"
-              (map #(str "  " (pad-right (name %) rule-width) "  " (docs %)) fired))))))
+        (->> fired
+             (map #(str "  " (pad-right (name %) rule-width) "  " (docs %)))
+             (cons "Rule docs:"))))))
 
 (defn print-report
   "Print `findings` grouped by file, then the totals and a docs link per rule that fired.
@@ -86,7 +89,9 @@
     :docs - rule-key -> docs URL
     :baseline - {:present n :fixed n :strict? bool}, for a run compared against a baseline"
   [findings {:keys [docs baseline]}]
-  (doseq [[file file-findings] (sort-by key (group-by :file findings))]
+  (doseq [[file file-findings] (->> findings
+                                    (group-by :file)
+                                    (sort-by key))]
     (println)
     (run! println (file-lines file file-findings)))
   (println)

@@ -89,7 +89,9 @@
 (deftest baseline-console-output-test
   (let [{:keys [run-results]} (run-analysis)
         {:keys [findings present]} (core/baseline-console-rows enabled-groups run-results #{} nil false)]
-    (is (= #{"baseline"} (set (map :severity findings)))
+    (is (= #{"baseline"} (->> findings
+                              (map :severity)
+                              set))
         "every finding labeled baseline when none is new")
     (is (= (count findings) present)
         "baseline count counts rows, as listed")))
@@ -97,7 +99,9 @@
 (deftest baseline-console-count-test
   (let [{:keys [run-results identities]} (run-analysis)
         {:keys [findings present]} (core/baseline-console-rows enabled-groups run-results #{(first identities)} nil false)]
-    (is (= (count (filter #(= "baseline" (:severity %)) findings)) present)
+    (is (= (->> findings
+                (filter #(= "baseline" (:severity %)))
+                count) present)
         "baseline count leaves out new rows")
     (is (some #(= "error" (:severity %)) findings)
         "new row labeled error")))

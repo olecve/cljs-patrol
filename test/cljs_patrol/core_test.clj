@@ -63,7 +63,9 @@
       (is (= 14 (count groups)))
       (is (= #{:re-frame :reagent :typography :focus-ring :forbid-props :a11y :docstrings :css-order :tests
                :react-testing-library-cljs :layout :idioms :comments :colors}
-             (set (map group/group-id groups))))))
+             (->> groups
+                  (map group/group-id)
+                  set)))))
 
   (testing "--only takes precedence over --disable"
     (let [groups (filter-groups default-groups {:only #{:re-frame}
@@ -268,7 +270,9 @@
               "strict baseline ignores disabled rule")
           (is (= [] (:new-issues report) (:fixed-issues report))
               "disabled findings are neither new nor fixed")
-          (is (= [:pseudo-in-main-map] (mapv :rule (:baseline-issues report)))
+          (is (= [:pseudo-in-main-map] (->> report
+                                            :baseline-issues
+                                            (mapv :rule)))
               "only sibling finding counts as present")
           (is (= 0 (:blocking-count report) (:warning-count report))
               "disabled findings add no baseline counts"))))))
@@ -765,7 +769,9 @@
                       (core/run-all sources [a11y/group]))
             findings (mapv #(get-in % [:group-results 0 :button-missing-type]) results)]
         (is (= expected-counts (mapv count findings)))
-        (is (= ["[:button (styles/button-style) \"Save\"]"] (mapv :form (second findings))))
+        (is (= ["[:button (styles/button-style) \"Save\"]"] (->> findings
+                                                                 second
+                                                                 (mapv :form))))
         (is (= (mapv :text sources) (mapv :source-text results)))
         (is (= (mapv :path sources) (mapv :source-dir results)))))))
 

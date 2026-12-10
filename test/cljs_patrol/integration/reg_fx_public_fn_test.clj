@@ -12,7 +12,9 @@
              first
              :reg-fx-public-fn)))
 
-(defn- flagged-keys [] (set (map :kw @findings)))
+(defn- flagged-keys [] (->> @findings
+                            (map :kw)
+                            set))
 
 (deftest reg-fx-public-fn-flags-public-defn-test
   (is (contains? (flagged-keys) :webapp.fx/error)

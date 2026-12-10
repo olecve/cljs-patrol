@@ -104,7 +104,9 @@
 (defn top-level-loc
   "Return the top-level form holding loc, or loc itself when it is one."
   [loc]
-  (last (take-while #(and % (not= :forms (z/tag %))) (iterate z/up loc))))
+  (->> (iterate z/up loc)
+       (take-while #(and % (not= :forms (z/tag %))))
+       last))
 
 (defn top-level-name
   "Return what the top-level form holding loc defines, or nil.
@@ -129,7 +131,9 @@
 (defn written-child-locs
   "Return the locs of loc's children, in order, the `#_` forms dropped."
   [loc]
-  (remove #(= :uneval (z/tag %)) (child-locs loc)))
+  (->> loc
+       child-locs
+       (remove #(= :uneval (z/tag %)))))
 
 (defn reader-conditional-kind
   "Return the marker of a written reader conditional, or nil."
@@ -172,12 +176,13 @@
 (defn cljs-child-locs
   "Read the written children in the ClojureScript reader branch, expanding splices."
   [loc]
-  (mapcat (fn [form]
-            (case (reader-conditional-kind form)
-              "?@" (cljs-child-locs (reader-conditional-branch form #{":cljs"}))
-              "?" (when-let [branch (reader-conditional-branch form #{":cljs"})] [branch])
-              [form]))
-          (written-child-locs loc)))
+  (->> loc
+       written-child-locs
+       (mapcat (fn [form]
+                 (case (reader-conditional-kind form)
+                   "?@" (cljs-child-locs (reader-conditional-branch form #{":cljs"}))
+                   "?" (when-let [branch (reader-conditional-branch form #{":cljs"})] [branch])
+                   [form])))))
 
 (defn- source-children [node]
   (remove #(or (n/whitespace-or-comment? %) (= :uneval (n/tag %))) (n/children node)))
@@ -226,8 +231,12 @@
                                   (let [children (n/children node)
                                         projected (into [] (mapcat #(platform-nodes platform conditionals %)) children)]
                                     (if (or (contains? collection-tags (n/tag node))
-                                            (= (count (remove n/whitespace-or-comment? children))
-                                               (count (remove n/whitespace-or-comment? projected))))
+                                            (= (->> children
+                                                    (remove n/whitespace-or-comment?)
+                                                    count)
+                                               (->> projected
+                                                    (remove n/whitespace-or-comment?)
+                                                    count)))
                                       [(n/replace-children node projected)]
                                       []))))
                               (catch Exception _
@@ -255,7 +264,9 @@
 (defn right-siblings
   "Return the locs to the right of loc, loc itself excluded."
   [loc]
-  (take-while some? (rest (iterate #(some-> % z/right) loc))))
+  (->> (iterate #(some-> % z/right) loc)
+       rest
+       (take-while some?)))
 
 (defn position
   "Return the [row col] where zloc's node starts, or [0 1] for a node the parser gave no position.
@@ -407,7 +418,9 @@
        (if prefix?
          (let [lib (n/sexpr lib)]
            (when-not (and (symbol? lib) (next children)) (invalid-ns!))
-           (mapcat #(expand-libspec % (full-name lib)) (rest children)))
+           (->> children
+                rest
+                (mapcat #(expand-libspec % (full-name lib)))))
          (let [_ (when (some #(::unreadable (meta %)) (tree-seq n/inner? n/children node))
                    (invalid-ns!))
                libspec (n/sexpr node)]
@@ -428,13 +441,17 @@
         ns-name (try (n/sexpr (unmeta-node (second children))) (catch Exception _ nil))
         _ (when-not (symbol? ns-name) (invalid-ns!))
         requires-in (fn [clause-keys]
-                      (for [clause (map unmeta-node (rest children))
+                      (for [clause (->> children
+                                        rest
+                                        (map unmeta-node))
                             :when (= :list (n/tag clause))
                             :let [[head & libspecs] (source-children clause)
                                   clause-key (try (n/sexpr head) (catch Exception _ nil))]
                             :when (contains? clause-keys clause-key)
-                            libspec (mapcat expand-libspec (remove #(contains? #{":reload" ":reload-all" ":verbose"}
-                                                                               (n/string %)) libspecs))
+                            libspec (->> libspecs
+                                         (remove #(contains? #{":reload" ":reload-all" ":verbose"}
+                                                             (n/string %)))
+                                         (mapcat expand-libspec))
                             :let [parsed (try (parse-require libspec (contains? #{:use :use-macros} clause-key))
                                               (catch Exception _ {::invalid-import true}))]]
                         parsed))
@@ -480,20 +497,20 @@
   `:refer-clojure :only` clauses can take names without writing them."
   [ns-node]
   (letfn [(import-tokens [libspec use?]
-            (mapcat
-             (fn [spec]
-               (try
-                 (let [{:keys [full-ns imports]} (parse-require spec use?)]
-                   (if (contains? #{"clojure.core" "cljs.core"} full-ns)
-                     (for [[local original] imports :when (not= local original)] (symbol local))
-                     (cond-> (filter #(or (symbol? %) (keyword? %)) (tree-seq coll? seq spec))
-                       use? (conj :use))))
-                 (catch Exception _
-                   (cond-> (->> (tree-seq n/inner? n/children libspec)
-                                (filter #(= :token (n/tag %)))
-                                (map #(try (n/sexpr %) (catch Exception _ nil))))
-                     use? (conj :use)))))
-             (expand-libspec libspec)))
+            (->> libspec
+                 expand-libspec
+                 (mapcat (fn [spec]
+                           (try
+                             (let [{:keys [full-ns imports]} (parse-require spec use?)]
+                               (if (contains? #{"clojure.core" "cljs.core"} full-ns)
+                                 (for [[local original] imports :when (not= local original)] (symbol local))
+                                 (cond-> (filter #(or (symbol? %) (keyword? %)) (tree-seq coll? seq spec))
+                                   use? (conj :use))))
+                             (catch Exception _
+                               (cond-> (->> (tree-seq n/inner? n/children libspec)
+                                            (filter #(= :token (n/tag %)))
+                                            (map #(try (n/sexpr %) (catch Exception _ nil))))
+                                 use? (conj :use))))))))
           (tokens-in [node]
             (let [children (when (n/inner? node) (source-children node))
                   clause (when (= :list (n/tag node))
@@ -524,7 +541,9 @@
   "Return the name of the symbol heading list node, or nil."
   [node]
   (when (= :list (n/tag node))
-    (let [head (first (remove n/whitespace-or-comment? (n/children node)))
+    (let [head (->> (n/children node)
+                    (remove n/whitespace-or-comment?)
+                    first)
           value (when (= :token (some-> head n/tag)) (try (n/sexpr head) (catch Exception _ nil)))]
       (when (symbol? value) (name value)))))
 
@@ -539,7 +558,9 @@
   "Return the vars a list node defines: a `def`-headed form's, a `declare`'s, a `defprotocol`'s methods."
   [node]
   (let [head (list-head-name node)
-        arguments (rest (remove n/whitespace-or-comment? (n/children node)))]
+        arguments (->> (n/children node)
+                       (remove n/whitespace-or-comment?)
+                       rest)]
     (concat
      (when (= "declare" head)
        (keep written-name arguments))
@@ -578,12 +599,16 @@
       (into by-ns by-others))))
 
 (defn- written-shadowed-core [nodes]
-  (if-let [ns-node (first (filter #(= "ns" (list-head-name %)) nodes))]
+  (if-let [ns-node (->> nodes
+                        (filter #(= "ns" (list-head-name %)))
+                        first)]
     (shadowed-core ns-node (remove #(identical? ns-node %) nodes))
     :all))
 
 (defn- ns-info-from-nodes [nodes ^Map ns-cache]
-  (when-let [ns-node (first (filter #(= "ns" (list-head-name %)) nodes))]
+  (when-let [ns-node (->> nodes
+                          (filter #(= "ns" (list-head-name %)))
+                          first)]
     (let [parsed (try (if (.containsKey ns-cache ns-node)
                         (.get ns-cache ns-node)
                         (let [parsed (parse-ns-form ns-node)]
@@ -612,7 +637,9 @@
   ([zloc] (find-ns-info zloc (conditional-nodes (z/root zloc))))
   ([zloc conditionals] (find-ns-info zloc conditionals (IdentityHashMap.)))
   ([zloc ^IdentityHashMap conditionals ns-cache]
-   (let [nodes (map z/node (take-while some? (iterate z/right zloc)))]
+   (let [nodes (->> (iterate z/right zloc)
+                    (take-while some?)
+                    (map z/node))]
      (if (some #(and (= :reader-macro (n/tag %))
                      (contains? #{"?" "?@"} (some-> % source-children first n/string)))
                (when-not (.isEmpty conditionals) (mapcat #(tree-seq n/inner? n/children %) nodes)))
@@ -720,7 +747,9 @@
   the position in `enabled-groups` of the first group naming the handler."
   ([enabled-groups] (collect-handlers enabled-groups (fn [_ handler] handler)))
   ([enabled-groups wrap]
-   (let [all-handlers (map-indexed vector (map group/parse-handlers enabled-groups))
+   (let [all-handlers (->> enabled-groups
+                           (map group/parse-handlers)
+                           (map-indexed vector))
          gather (fn [k]
                   (->> all-handlers
                        (mapcat (fn [[index handlers]]
@@ -838,9 +867,9 @@
 (defn- walk-file [{:keys [zloc ns-info]} file-path handlers]
   (binding [*file-memo* (HashMap.)]
     (loop [loc zloc
-           result (reduce (fn [acc handler] (merge-result acc (handler zloc ns-info file-path)))
-                          empty-result
-                          (:handle-file handlers))]
+           result (->> handlers
+                       :handle-file
+                       (reduce (fn [acc handler] (merge-result acc (handler zloc ns-info file-path))) empty-result))]
       (if (z/end? loc)
         {:declarations (:decls result)
          :usages (:usages result)
@@ -890,7 +919,9 @@
     (timings/record-file! recorder {:file file-path
                                     :handlers (apply merge (map :handlers walks))
                                     :parse parse-nanos
-                                    :walk (reduce + (map :walk walks))})
+                                    :walk (->> walks
+                                               (map :walk)
+                                               (reduce +))})
     (apply merge-with into (map :result walks))))
 
 (defn analyze-file
@@ -1009,8 +1040,9 @@
                       (nil? current) false
                       (identical? (z/node current) (z/node loc)) true
                       :else (recur (z/up current)))))]
-    (take-while #(and % (not (z/end? %)) (inside? %))
-                (rest (iterate #(some-> % z/next) loc)))))
+    (->> (iterate #(some-> % z/next) loc)
+         rest
+         (take-while #(and % (not (z/end? %)) (inside? %))))))
 
 (defn enclosing-definition-name
   "Return the name of the nearest enclosing `def`-like form, or nil.

@@ -33,7 +33,9 @@
                                 :row row
                                 :col col
                                 :text class})))
-        located (set (keep #(when (:row %) [(:filename %) (:text %)]) class-hits))]
+        located (->> class-hits
+                     (keep #(when (:row %) [(:filename %) (:text %)]))
+                     set)]
     (->> (concat
           (remove #(and (nil? (:row %)) (located [(:filename %) (:text %)])) class-hits)
           (for [{:keys [method-name filename name-row name-col]} (:instance-invocations analysis)

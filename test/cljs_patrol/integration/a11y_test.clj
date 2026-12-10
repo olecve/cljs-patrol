@@ -10,7 +10,9 @@
 (def ^:private fixture-dir "test-projects/a11y-app/src/blogapp")
 
 (defn- rows [items]
-  (frequencies (map :row items)))
+  (->> items
+       (map :row)
+       frequencies))
 
 (deftest img-alt-missing-fixture-test
   (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) [a11y/group])
@@ -74,7 +76,9 @@
     (testing "every finding carries a :col so same-line siblings differ"
       (is (every? #(pos? (:col %)) img-alt-missing))
       (let [same-row-findings (filter #(= 43 (:row %)) img-alt-missing)
-            same-row-cols (set (map :col same-row-findings))]
+            same-row-cols (->> same-row-findings
+                               (map :col)
+                               set)]
         (is (= 2 (count same-row-cols))
             "the two [:img] on row 43 have distinct :col values")))
 
@@ -85,7 +89,9 @@
 (deftest invalid-tabindex-fixture-test
   (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) [a11y/group])
         {:keys [invalid-tabindex]} (first group-results)
-        by-row (rows (filter #(str/ends-with? (:file %) "focus.cljs") invalid-tabindex))]
+        by-row (->> invalid-tabindex
+                    (filter #(str/ends-with? (:file %) "focus.cljs"))
+                    rows)]
 
     (testing "flags positive integer tabindex"
       (is (contains? by-row 17)
@@ -126,7 +132,9 @@
           "ok-dynamic-tabindex case — {:tabIndex n} value is a symbol"))
 
     (testing "finding carries the element tag (not always :img)"
-      (let [tags (set (map :kw invalid-tabindex))]
+      (let [tags (->> invalid-tabindex
+                      (map :kw)
+                      set)]
         (is (contains? tags :div))
         (is (contains? tags :button))))
 
@@ -245,7 +253,9 @@
         {:keys [empty-interactive-element]} (first group-results)
         by-file (group-by :file empty-interactive-element)
         rows-in-file (fn [path]
-                       (set (map :row (get by-file (str fixture-dir "/" path)))))
+                       (->> (get by-file (str fixture-dir "/" path))
+                            (map :row)
+                            set))
         rows (rows-in-file "interactive_content.cljs")]
 
     (testing "flags [:button] with no children"
@@ -362,8 +372,9 @@
   (testing "without :component-aliases config: only native :textarea is checked"
     (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) [a11y/group])
           {:keys [missing-accessible-name]} (first group-results)
-          by-row (rows (filter #(str/ends-with? (:file %) "forms.cljs")
-                               missing-accessible-name))]
+          by-row (->> missing-accessible-name
+                      (filter #(str/ends-with? (:file %) "forms.cljs"))
+                      rows)]
 
       (testing "flags [:textarea {:placeholder ...}] with no aria-label / aria-labelledby"
         (is (contains? by-row 7)
@@ -432,8 +443,9 @@
                                            'blogapp.ui/dialog-root :dialog}})
           {:keys [group-results]} (core/run (disk/typed-path fixture-dir) [configured])
           {:keys [missing-accessible-name]} (first group-results)
-          by-row (rows (filter #(str/ends-with? (:file %) "forms.cljs")
-                               missing-accessible-name))]
+          by-row (->> missing-accessible-name
+                      (filter #(str/ends-with? (:file %) "forms.cljs"))
+                      rows)]
 
       (testing "flags [ui/textarea {:placeholder ...}] once the wrapper is mapped"
         (is (contains? by-row 34)
@@ -475,7 +487,9 @@
             {:keys [group-results]} (core/run (disk/typed-path fixture-dir) [configured])
             {:keys [empty-interactive-element]} (first group-results)
             in-buttons (filter #(= buttons-file (:file %)) empty-interactive-element)
-            rows (set (map :row in-buttons))]
+            rows (->> in-buttons
+                      (map :row)
+                      set)]
 
         (testing "flags [ui/button {:icon …}] — icon-only wrapper, no accessible name"
           (is (contains? rows 6)
@@ -555,8 +569,9 @@
           "ok-computed-aria-live case — :aria-live is an (if ...) form"))
 
     (testing "flags exactly the bad- cases in the fixture"
-      (is (= 4 (count (filter #(str/ends-with? (:file %) "live_regions.cljs")
-                              aria-live-contradicts-role)))
+      (is (= 4 (->> aria-live-contradicts-role
+                    (filter #(str/ends-with? (:file %) "live_regions.cljs"))
+                    count))
           "four bad- cases, no more"))
 
     (testing "each finding carries a hint naming the value the role implies"
@@ -617,7 +632,9 @@
             "ok-icon-inside-a-named-button — the button is the control"))
 
       (testing "flags exactly the icon calls carrying a handler"
-        (is (= #{7 68 71} (set (map :row in-icons)))
+        (is (= #{7 68 71} (->> in-icons
+                               (map :row)
+                               set))
             "the literal-map case and the two built through assoc / merge"))))
 
   (testing "an exact symbol alias still wins over the namespace glob"
@@ -849,15 +866,18 @@
             "ok-hidden-from-assistive-tech, nothing is announced at all"))
 
       (testing "flags exactly the bad- cases"
-        (is (= #{8 15 22 31 56 85 114 116 124 146 180} (set (map :row in-lists)))
+        (is (= #{8 15 22 31 56 85 114 116 124 146 180} (->> in-lists
+                                                            (map :row)
+                                                            set))
             "every bad- case and nothing else"))))
 
   (testing "with :component-aliases config: wrapper calls also participate"
     (let [configured (a11y/make-group {:component-aliases {'blogapp.ui/button :button}})
           {:keys [group-results]} (core/run (disk/typed-path fixture-dir) [configured])
           {:keys [repeated-accessible-name]} (first group-results)
-          by-row (rows (filter #(str/ends-with? (:file %) "lists.cljs")
-                               repeated-accessible-name))]
+          by-row (->> repeated-accessible-name
+                      (filter #(str/ends-with? (:file %) "lists.cljs"))
+                      rows)]
 
       (testing "flags [ui/button {:aria-label \"...\"}] once the wrapper is mapped"
         (is (contains? by-row 44)
@@ -866,8 +886,9 @@
 (deftest let-bound-attrs-fixture-test
   (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) [a11y/group])
         {:keys [missing-accessible-name]} (first group-results)
-        by-row (rows (filter #(str/ends-with? (:file %) "forms.cljs")
-                             missing-accessible-name))]
+        by-row (->> missing-accessible-name
+                    (filter #(str/ends-with? (:file %) "forms.cljs"))
+                    rows)]
 
     (testing "does not flag a name reached through a let-bound map literal"
       (is (not (contains? by-row 98))
@@ -899,8 +920,9 @@
 
     (testing "an attrs symbol is the attrs slot, not a body child"
       (let [{:keys [empty-interactive-element]} (first group-results)
-            empty-rows (rows (filter #(str/ends-with? (:file %) "interactive_content.cljs")
-                                     empty-interactive-element))]
+            empty-rows (->> empty-interactive-element
+                            (filter #(str/ends-with? (:file %) "interactive_content.cljs"))
+                            rows)]
         (is (contains? empty-rows 124)
             "bad-let-bound-props-no-body, a button whose only child is its own props")
         (is (not (contains? empty-rows 129))
@@ -1272,9 +1294,11 @@
 (defn- fn-names-in
   "Name the fixture function each finding in a file sits in, by the last defn above its row."
   [file findings]
-  (let [defn-rows (keep-indexed (fn [index line]
-                                  (when-let [[_ fn-name] (re-find #"^\(defn-? (?:\^\S+ )*(\S+)" line)]
-                                    [(inc index) fn-name])) (str/split-lines (slurp file)))]
+  (let [defn-rows (->> (slurp file)
+                       str/split-lines
+                       (keep-indexed (fn [index line]
+                                       (when-let [[_ fn-name] (re-find #"^\(defn-? (?:\^\S+ )*(\S+)" line)]
+                                         [(inc index) fn-name]))))]
     (->> findings
          (filter #(= file (:file %)))
          (map (fn [{:keys [row]}]
@@ -1361,7 +1385,9 @@
             "bad-textarea-orphan-shorthand"]
            (sort (fn-names-in ids-file findings)))
         "only id no other string writes is reported, once")
-    (is (= (sort-by :row (filter #(= ids-file (:file %)) findings))
+    (is (= (->> findings
+                (filter #(= ids-file (:file %)))
+                (sort-by :row))
            (filter #(= ids-file (:file %)) findings))
         "findings keep source order")
     (is (= #{"orphan-select" "orphan-notes" "orphan-shorthand"}
@@ -1528,7 +1554,9 @@
              "bad-interop-switch-unnamed"}
            (set (fn-names-in interop-file findings)))
         "interop component mapped by alias is checked like wrapper call")
-    (is (contains? (set (map :form findings)) "[:> PanelResizeHandle {:class \"handle\"}]")
+    (is (contains? (->> findings
+                        (map :form)
+                        set) "[:> PanelResizeHandle {:class \"handle\"}]")
         "finding shows form as written")
     (is (empty? (fn-names-in interop-file (widget-findings :missing-accessible-name {})))
         "unmapped interop component stays inert")))
@@ -1550,9 +1578,13 @@
            (set (fn-names-in interop-file nested)))
         "hidden interop input is no interactive content")
     (is (= [45 "[:> Button {:aria-label \"Outer\"} [:div [:button \"Inner\"]]]"]
-           ((juxt :row :form) (first (filter #(= 45 (:row %)) nested))))
+           ((juxt :row :form) (->> nested
+                                   (filter #(= 45 (:row %)))
+                                   first)))
         "finding keeps row and form as written")
-    (is (contains? (set (map :inner-form nested)) "[:> Button {:aria-label \"More\"}]")
+    (is (contains? (->> nested
+                        (map :inner-form)
+                        set) "[:> Button {:aria-label \"More\"}]")
         "nested interop element shows as written")
     (is (re-find #"line 48" (->> nested (filter #(= 45 (:row %))) first :hint))
         "inner element keeps its own line")))
@@ -1591,8 +1623,10 @@
          (set (fn-names-in field-captions-file
                            (field-caption-findings #{'blogapp.styles/field-label 'blogapp.field-captions/caption}))))
       "flags exactly the bad- cases")
-  (let [counts (frequencies (map #(first (fn-names-in field-captions-file [%])) (field-caption-findings
-                                                                                 #{'blogapp.styles/field-label})))]
+  (let [counts (->> (field-caption-findings
+                     #{'blogapp.styles/field-label})
+                    (map #(first (fn-names-in field-captions-file [%])))
+                    frequencies)]
     (is (= 2 (get counts "bad-flat-form-label-per-field"))
         "each label in a flat form names the field after it")
     (is (= 1 (get counts "bad-field-in-row-beside-label"))
@@ -1773,7 +1807,9 @@
 
 (defn- flagged-definitions [found]
   (let [names (definitions-by-row "test-projects/a11y-app/src/blogapp/button_types.cljs")]
-    (set (map #(get names (:row %)) found))))
+    (->> found
+         (map #(get names (:row %)))
+         set)))
 
 (deftest button-missing-type-fixture-test
   (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) [a11y/group])
@@ -1865,7 +1901,9 @@
 
     (testing "leaves other rules quiet on props a symbol passes on"
       (let [result (first group-results)
-            in-fixture (fn [k] (flagged-definitions (filter #(str/ends-with? (:file %) "button_types.cljs") (get result k))))]
+            in-fixture (fn [k] (->> (get result k)
+                                    (filter #(str/ends-with? (:file %) "button_types.cljs"))
+                                    flagged-definitions))]
         (is (not (contains? (in-fixture :label-not-associated) "symbol-bound-label"))
             "label-not-associated")
         (is (not (contains? (in-fixture :aria-hidden-focusable) "symbol-bound-hidden"))

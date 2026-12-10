@@ -17,7 +17,9 @@
     loc))
 
 (defn- effective-children [loc]
-  (map unwrap-meta (parser/written-child-locs loc)))
+  (->> loc
+       parser/written-child-locs
+       (map unwrap-meta)))
 
 (defn- splice-reader [loc]
   (let [parent (z/up loc)]
@@ -45,12 +47,16 @@
       (when-let [branch (parser/reader-conditional-branch form feature)]
         (let [branches (projected-forms feature branch)]
           (if (= "?@" kind)
-            (mapcat (partial projected-forms feature) (mapcat parser/written-child-locs branches))
+            (->> branches
+                 (mapcat parser/written-child-locs)
+                 (mapcat (partial projected-forms feature)))
             branches)))
       [form])))
 
 (defn- projected-children [feature loc]
-  (mapcat (partial projected-forms feature) (parser/written-child-locs loc)))
+  (->> loc
+       parser/written-child-locs
+       (mapcat (partial projected-forms feature))))
 
 (defn- list-head [loc]
   (when (= :list (z/tag loc))
@@ -125,7 +131,9 @@
     (or (= :uneval (z/tag loc))
         (contains? #{"ns" "comment"} (list-head (unwrap-meta loc)))) []
     (string-value loc) [loc]
-    :else (mapcat strings (parser/written-child-locs loc))))
+    :else (->> loc
+               parser/written-child-locs
+               (mapcat strings))))
 
 (defn- documentation-features [loc]
   (let [custom (into #{}
@@ -140,11 +148,14 @@
                                                             (parser/reader-conditional-kind node)))
                                              (fn [node]
                                                (if (parser/reader-conditional-kind node)
-                                                 (map second (parser/reader-conditional-branches node))
+                                                 (->> node
+                                                      parser/reader-conditional-branches
+                                                      (map second))
                                                  (parser/written-child-locs node)))
                                              %))))
-        combinations (reduce (fn [sets feature] (concat sets (map #(conj % feature) sets)))
-                             [#{}] (sort custom))]
+        combinations (->> custom
+                          sort
+                          (reduce (fn [sets feature] (concat sets (map #(conj % feature) sets))) [#{}]))]
     (for [language [":cljs" ":clj"]
           features combinations]
       (conj features language))))
@@ -225,19 +236,22 @@
       {:usages (concat tokens literals)})))
 
 (defn- analyze* [allowed {:keys [usages usages-in-run]}]
-  (let [tokens (group-by :value (filter #(= :color-token (:type %)) (or usages-in-run usages)))
+  (let [tokens (->> (or usages-in-run usages)
+                    (filter #(= :color-token (:type %)))
+                    (group-by :value))
         fallback (if (seq allowed)
                    (str "Use a token from " (str/join ", " (sort allowed)) ".")
                    "Use a token from an allowed namespace.")]
     {:color-literal
-     (mapv (fn [{:keys [literal]
-                 :as finding}]
-             (let [matches (when (re-matches exact-hex literal)
-                             (->> (get tokens (normalize-hex literal)) (map :token) distinct (sort-by str)))]
-               (assoc finding :hint (if (seq matches)
-                                      (str "Use " (str/join ", " matches) ".")
-                                      fallback))))
-           (filter #(= :color-literal (:type %)) usages))}))
+     (->> usages
+          (filter #(= :color-literal (:type %)))
+          (mapv (fn [{:keys [literal]
+                      :as finding}]
+                  (let [matches (when (re-matches exact-hex literal)
+                                  (->> (get tokens (normalize-hex literal)) (map :token) distinct (sort-by str)))]
+                    (assoc finding :hint (if (seq matches)
+                                           (str "Use " (str/join ", " matches) ".")
+                                           fallback))))))}))
 
 (defrecord ColorsGroup [allowed paths]
   group/RuleGroup

@@ -35,7 +35,9 @@
             "src/a.clj:4:1: java.io.FileInputStream"
             "src/a.clj:5:1: java.io.RandomAccessFile"
             "src/a.clj:8:2: .toFile"]
-           (map java-io-check/hit-line (java-io-check/hits analysis)))
+           (->> analysis
+                java-io-check/hits
+                (map java-io-check/hit-line)))
         "File classes, RandomAccessFile and .toFile, once per place, sorted; other classes and methods left alone")))
 
 (deftest hits-gives-nothing-for-empty-analysis
@@ -87,7 +89,9 @@
         problems (java-io-check/lint-problems @fixture-result)]
     (is (some #(= :unresolved-symbol (:type %)) findings)
         "fixture has an error finding that is not about syntax")
-    (is (= (count (filter (comp #{:syntax} :type) findings)) (count problems)))
+    (is (= (->> findings
+                (filter (comp #{:syntax} :type))
+                count) (count problems)))
     (is (every? #(re-find #"^src/a\.clj:6:\d+: clj-kondo error: " %) problems))))
 
 (deftest lint-problems-names-missing-path-without-place

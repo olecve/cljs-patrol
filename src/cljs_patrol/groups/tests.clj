@@ -59,7 +59,9 @@
                (let [form (heads/unwrap-meta form)
                      head (when (= :list (z/tag form)) (some-> form z/down parser/sym-name))]
                  (cond
-                   (= "declare" head) (keep unqualified-name (parser/right-siblings (z/down form)))
+                   (= "declare" head) (->> (z/down form)
+                                           parser/right-siblings
+                                           (keep unqualified-name))
                    (some-> head (str/starts-with? "def")) [(some-> form parser/declared-name-loc heads/unwrap-meta unqualified-name)]))))
             set)))))
 
@@ -106,7 +108,9 @@
                         prefix (namespace written)
                         imports (keep #(parser/resolve-full-symbol (str written) % (into test-heads (keys lint-as)))
                                       [info (parser/macro-imports info)])
-                        namespaces (filter namespace-name? (map namespace imports))
+                        namespaces (->> imports
+                                        (map namespace)
+                                        (filter namespace-name?))
                         role (fn [full]
                                (some-> (or (get lint-as full) (test-heads full)) name))]
                     (when-let [resolved-role
@@ -204,7 +208,9 @@
                     (rest (parser/written-child-locs comparison)))]
     (when (and (some literal-value? arguments)
                (heads/resolve-head comparison ns-info comparison-heads))
-      (map z/node (remove literal-value? arguments)))))
+      (->> arguments
+           (remove literal-value?)
+           (map z/node)))))
 
 (defn- inside-any?
   "True when `loc` or one of its parents up to `stop` is one of `nodes`."
@@ -219,12 +225,15 @@
   "Return the conditional an assertion computes its expectation with, or nil."
   [lint-as loc ns-info]
   (when (= "is" (test-head lint-as loc ns-info))
-    (when-let [conditionals (seq (filter #(and (= :list (z/tag %))
-                                               (contains? conditional-heads (parser/sym-name (z/down %)))
-                                               (not (inside-function-literal? % loc)))
-                                         (parser/descendant-locs loc)))]
+    (when-let [conditionals (seq (->> loc
+                                      parser/descendant-locs
+                                      (filter #(and (= :list (z/tag %))
+                                                    (contains? conditional-heads (parser/sym-name (z/down %)))
+                                                    (not (inside-function-literal? % loc))))))]
       (let [actual-nodes (actual-sides loc ns-info)]
-        (first (remove #(inside-any? % loc actual-nodes) conditionals))))))
+        (->> conditionals
+             (remove #(inside-any? % loc actual-nodes))
+             first)))))
 
 (def ^:private branch-heads #{"if" "if-not" "cond" "condp" "case"})
 
@@ -855,11 +864,9 @@
 (defn- find-literal-constant-assertions
   "Keep the assertions of `usages` whose literal is the one string their constant is defined as in `usages-in-run`."
   [usages usages-in-run]
-  (let [var->values (reduce
-                     (fn [acc {:keys [var value]}] (update acc var (fnil conj #{}) value))
-                     {}
-                     (filter
-                      #(= ::string-constant (:type %)) usages-in-run))]
+  (let [var->values (->> usages-in-run
+                         (filter #(= ::string-constant (:type %)))
+                         (reduce (fn [acc {:keys [var value]}] (update acc var (fnil conj #{}) value)) {}))]
     (->> usages
          (filter #(= ::literal-constant-assertion (:type %)))
          (filter #(= #{(:literal %)} (var->values (:var %))))

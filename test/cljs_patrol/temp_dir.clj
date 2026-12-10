@@ -57,4 +57,6 @@
   (try
     (f)
     (finally
-      (run! delete-dir! (first (reset-vals! created []))))))
+      (->> (reset-vals! created [])
+           first
+           (run! delete-dir!)))))

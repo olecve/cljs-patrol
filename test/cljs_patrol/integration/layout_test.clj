@@ -12,7 +12,9 @@
   ([rule-group] (first (:group-results (core/run (disk/typed-path fixture-dir) [rule-group])))))
 
 (defn- rows [findings]
-  (sort (map :row findings)))
+  (->> findings
+       (map :row)
+       sort))
 
 (deftest form-after-split-map-fixture-test
   (let [found (:form-after-split-map (result))]

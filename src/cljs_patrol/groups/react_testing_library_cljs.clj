@@ -39,7 +39,9 @@
   "Return the tokens a form binds through its vector: names, parameters, or a letfn's function names."
   [form]
   (let [head (some-> form z/down parser/sym-name)
-        vectors (filter #(= :vector (z/tag %)) (take-while some? (iterate z/right (z/down form))))]
+        vectors (->> (iterate z/right (z/down form))
+                     (take-while some?)
+                     (filter #(= :vector (z/tag %))))]
     (cond
       (contains? binding-vector-heads head)
       (some->> (first vectors) z/down (iterate z/right) (take-while some?) (take-nth 2) (mapcat vector-tokens))
@@ -56,7 +58,9 @@
   vector that only uses the name, as a value, does not."
   [loc head]
   (boolean (some (fn [form] (some #(= head (parser/raw %)) (bound-name-locs form)))
-                 (take-while some? (rest (iterate z/up loc))))))
+                 (->> (iterate z/up loc)
+                      rest
+                      (take-while some?)))))
 
 (defn- library-lookup
   "Return [kind fn-name] for the library lookup `loc` calls, as in [\"get\" \"get-by-role\"], or nil."
@@ -122,7 +126,9 @@
   "Return {:name-loc :helper-name :kind :fn-name} for a `defn` whose one arity returns a single library lookup, or nil."
   [loc ns-info]
   (when (contains? #{"defn" "defn-"} (some-> loc z/down parser/sym-name))
-    (let [body (remove #(= :uneval (z/tag %)) (single-arity-body loc))
+    (let [body (->> loc
+                    single-arity-body
+                    (remove #(= :uneval (z/tag %))))
           name-loc (parser/declared-name-loc loc)
           helper-name (some-> name-loc parser/sym-name)]
       (when (and helper-name (= 1 (count body)))
@@ -228,7 +234,9 @@
   (when-let [[_ fn-name] (library-lookup loc ns-info)]
     (when (str/ends-with? fn-name "-by-test-id")
       (let [[full-ns] (resolve-head (z/down loc) ns-info)
-            arguments (remove #(= :uneval (z/tag %)) (parser/right-siblings (z/down loc)))]
+            arguments (->> (z/down loc)
+                           parser/right-siblings
+                           (remove #(= :uneval (z/tag %))))]
         (seq (drop (if (= "react-testing-library-cljs.within" full-ns) 1 0) arguments))))))
 
 (defn- string-value
@@ -443,7 +451,9 @@
 (defn- hidden-in-form?
   "True when an element written around `loc` in the same form may hide it."
   [context loc]
-  (boolean (some #(may-hide? context %) (take-while some? (rest (iterate z/up loc))))))
+  (boolean (some #(may-hide? context %) (->> (iterate z/up loc)
+                                             rest
+                                             (take-while some?)))))
 
 (defn- element-children
   "Return the locs of the children an element vector renders, its tag and attrs left out."
@@ -459,15 +469,16 @@
   An element child is HTML or configured; a configured one with a prop that changes what it shows,
   a component, a call, a conditional or a name may render anything, so any of them makes it nil."
   [context loc]
-  (let [parts (map (fn [child]
-                     (if (= :vector (z/tag child))
-                       (when-let [{:keys [attrs role-unknown?]} (element-attrs context child)]
-                         (cond
-                           role-unknown? nil
-                           (hidden-element? attrs) ""
-                           :else (rendered-text context child)))
-                       (string-value child)))
-                   (element-children loc))]
+  (let [parts (->> loc
+                   element-children
+                   (map (fn [child]
+                          (if (= :vector (z/tag child))
+                            (when-let [{:keys [attrs role-unknown?]} (element-attrs context child)]
+                              (cond
+                                role-unknown? nil
+                                (hidden-element? attrs) ""
+                                :else (rendered-text context child)))
+                            (string-value child)))))]
     (when (every? some? parts)
       (normalize-test-id (str/join " " parts)))))
 
@@ -490,7 +501,9 @@
   "True when a `(comment …)` form encloses `loc`, which only a REPL evaluates."
   [loc]
   (boolean (some #(and (= :list (z/tag %)) (= "comment" (some-> % z/down parser/sym-name)))
-                 (take-while some? (rest (iterate z/up loc))))))
+                 (->> (iterate z/up loc)
+                      rest
+                      (take-while some?)))))
 
 (defn- role-and-name
   "Return the role and literal name of the element vector `loc`, or nil when it has no role or name the scan can read."
@@ -584,7 +597,9 @@
   literal written in it, and one with none may build any id."
   [value-loc ns-info file]
   (let [arguments (when (= "str" (some-> value-loc z/down parser/sym-name))
-                    (remove #(= :uneval (z/tag %)) (parser/right-siblings (z/down value-loc))))]
+                    (->> (z/down value-loc)
+                         parser/right-siblings
+                         (remove #(= :uneval (z/tag %)))))]
     (assoc (if (seq arguments)
              {:prefix (or (string-value (first arguments)) "")
               :suffix (if (next arguments) (or (string-value (last arguments)) "") "")
@@ -706,7 +721,9 @@
 
   With more elements, they may sit in other schemas or none, and the finding stays once one part moves out."
   [elements]
-  (when-let [{:keys [file row schema-part]} (when-not (next elements) (first (filter :schema-part elements)))]
+  (when-let [{:keys [file row schema-part]} (when-not (next elements) (->> elements
+                                                                           (filter :schema-part)
+                                                                           first))]
     (str "Its element sits in a Malli schema at " file ":" row ", which reads as markup because of " schema-part
          ". Move that part into its own def or function, so the schema reads as data.")))
 
@@ -722,13 +739,18 @@
   [usages]
   (let [by-type (group-by :type usages)
         role-elements (by-type ::role-element)]
-    {:id->mention-count (frequencies (map :id (by-type ::test-id-mention)))
-     :id->elements (group-by :test-id (remove :hidden? role-elements))
-     :role+name->test-ids (into
-                           {}
-                           (map (fn [[k elements]] [k (set (map :test-id elements))]))
-                           (group-by (juxt
-                                      :role :name) role-elements))
+    {:id->mention-count (->> (by-type ::test-id-mention)
+                             (map :id)
+                             frequencies)
+     :id->elements (->> role-elements
+                        (remove :hidden?)
+                        (group-by :test-id))
+     :role+name->test-ids (->> role-elements
+                               (group-by (juxt
+                                          :role :name))
+                               (into {} (map (fn [[k elements]] [k (->> elements
+                                                                        (map :test-id)
+                                                                        set)]))))
      :built (vec (by-type ::built-test-id))}))
 
 (defn- merge-evidence
@@ -752,10 +774,15 @@
                              (map-indexed #(assoc %2 ::order %1))
                              (group-by (juxt :file :deftest)))
         test-keys (->> lookups-by-test keys (filter second) set)
-        shared (delay (test-id-evidence (remove :deftest usages-in-run)))
-        test-usages (delay (group-by (juxt :file :deftest)
-                                     (filter #(contains? test-keys [(:file %) (:deftest %)]) usages-in-run)))
-        whole-run (delay (merge-evidence @shared (test-id-evidence (filter :deftest usages-in-run))))]
+        shared (delay (->> usages-in-run
+                           (remove :deftest)
+                           test-id-evidence))
+        test-usages (delay (->> usages-in-run
+                                (filter #(contains? test-keys [(:file %) (:deftest %)]))
+                                (group-by (juxt :file :deftest))))
+        whole-run (delay (merge-evidence @shared (->> usages-in-run
+                                                      (filter :deftest)
+                                                      test-id-evidence)))]
     (->> lookups-by-test
          (mapcat (fn [[[_ deftest :as test-key] lookups]]
                    (let [{:keys [id->mention-count id->elements role+name->test-ids built]}
@@ -765,7 +792,9 @@
                      (keep (fn [{:keys [id]
                                  :as lookup}]
                              (let [elements (get id->elements id)
-                                   role+names (set (map (juxt :role :name) elements))
+                                   role+names (->> elements
+                                                   (map (juxt :role :name))
+                                                   set)
                                    [role] (first role+names)]
                                (when (and (= (count elements) (get id->mention-count id))
                                           (= 1 (count role+names))

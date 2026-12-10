@@ -13,7 +13,9 @@
 (defn- fn-names-of
   "Name the deftest each finding sits in, as the fixture's `:test` records it."
   [findings]
-  (set (map :test findings)))
+  (->> findings
+       (map :test)
+       set))
 
 (deftest get-by-presence-check-fixture-test
   (let [findings (:get-by-presence-check (result))]
@@ -42,7 +44,9 @@
                 set))
         "hint names query-by twin under same alias")
     (is (= ["s/get-all-by-role throws on a miss, so this check never fails. Use (seq (s/query-all-by-role …))."]
-           (map :hint (filter #(= "bad-seq-get-all-by-role" (:test %)) findings)))
+           (->> findings
+                (filter #(= "bad-seq-get-all-by-role" (:test %)))
+                (map :hint)))
         "query-all-by returns empty vector, so hint wraps it in seq")
     (is (= {"bad-some-get-by-helper" (str "get-item-1 returns get-by-role, which throws on a miss, so this check never"
                                           " fails. Use query-item-1, with query-item-1 returning query-by-role.")
@@ -54,7 +58,9 @@
                 (map (juxt :test :hint))
                 (into {})))
         "hint names helper and query-by lookup it should return")
-    (is (= '[get-item-1] (map :kw (filter #(= "bad-some-get-by-helper" (:test %)) findings)))
+    (is (= '[get-item-1] (->> findings
+                              (filter #(= "bad-some-get-by-helper" (:test %)))
+                              (map :kw)))
         "helper finding is keyed by helper name")))
 
 (deftest lookup-helper-name-fixture-test
@@ -189,9 +195,15 @@
                       :group-results
                       first
                       :test-id-query-on-role)]
-    (is (= (distinct (map :file findings)) (dedupe (map :file findings)))
+    (is (= (->> findings
+                (map :file)
+                distinct) (->> findings
+                               (map :file)
+                               dedupe))
         "findings of one file come together")
-    (is (every? #(apply <= (map :row %)) (vals (group-by :file findings)))
+    (is (every? #(apply <= (map :row %)) (->> findings
+                                              (group-by :file)
+                                              vals))
         "findings of one file follow its rows")))
 
 (defn- configured-findings [config]

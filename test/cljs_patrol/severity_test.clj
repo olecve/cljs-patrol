@@ -259,8 +259,9 @@
             (str "entry under " tier " missing keys"))))))
 
 (deftest list-rules-preserves-disabled-state
-  (let [entries (into {} (map (juxt :rule identity))
-                      (mapcat val (severity/list-rules [spade/group] #{:unused-styles})))]
+  (let [entries (->> (severity/list-rules [spade/group] #{:unused-styles})
+                     (mapcat val)
+                     (into {} (map (juxt :rule identity))))]
     (is (true? (:disabled? (get entries :unused-styles)))
         "disabled rule has explicit disabled state")
     (is (false? (:disabled? (get entries :pseudo-in-main-map)))

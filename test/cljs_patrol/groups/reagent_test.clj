@@ -277,7 +277,9 @@
                          found
                          (recur (z/next loc)
                                 (if (#{:list :fn} (z/tag loc))
-                                  (into found (mapcat #(:decls (% loc ns-info "views.cljs")) handle-lists))
+                                  (->> handle-lists
+                                       (mapcat #(:decls (% loc ns-info "views.cljs")))
+                                       (into found))
                                   found))))]
     (->> (group/analyze reagent/group {:declarations declarations
                                        :usages []})
@@ -999,7 +1001,9 @@
                                                    "   :cljs [:button {:on-blur #(let [id selected] (save id))}])")})]
     (is (not (re-find #"(?i)warn|error" errors))
         "reader conditional parses without warnings")
-    (is (= [:on-blur] (mapv :kw (:inline-handler-logic results)))
+    (is (= [:on-blur] (->> results
+                           :inline-handler-logic
+                           (mapv :kw)))
         "only cljs event is reported")))
 
 (deftest inline-handler-finding-and-hint-identify-event

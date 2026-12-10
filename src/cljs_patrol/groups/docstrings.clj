@@ -206,7 +206,9 @@
             sym (some-> name-loc name-sym)]
         (when sym
           (let [pairs (collect-doc-pairs loc operator ns-name sym)
-                usages (vec (mapcat (fn [[kw doc-loc]] (issues-for-doc kw doc-loc file)) pairs))]
+                usages (->> pairs
+                            (mapcat (fn [[kw doc-loc]] (issues-for-doc kw doc-loc file)))
+                            vec)]
             (when (seq usages)
               {:decls []
                :usages usages

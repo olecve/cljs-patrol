@@ -8,7 +8,9 @@
 (def ^:private fixture-dir "test-projects/event-db-effects-app/src/webapp")
 
 (defn- kws [items]
-  (set (map :kw items)))
+  (->> items
+       (map :kw)
+       set))
 
 (deftest reg-event-db-returning-effects-fixture-test
   (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) [re-frame/group])

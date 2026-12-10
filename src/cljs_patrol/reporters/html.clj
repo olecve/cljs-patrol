@@ -127,7 +127,9 @@
         first-result (-> run-results first :group-results (nth g-idx))
         display-keys (keep (fn [[k v]] (when (sequential? v) k)) first-result)]
     (mapv (fn [k]
-            (let [all-items (vec (mapcat #(-> % :group-results (nth g-idx) (get k)) run-results))]
+            (let [all-items (->> run-results
+                                 (mapcat #(-> % :group-results (nth g-idx) (get k)))
+                                 vec)]
               {:title (key->title k)
                :description (let [{:keys [text docs]} (get guides k)]
                               (str text (when docs (str " Docs: " docs))))
@@ -142,11 +144,14 @@
                             run-results)
         first-lines (first per-dir-lines)
         n (count first-lines)]
-    (mapv (fn [i]
-            (let [label (first (nth first-lines i))
-                  total (reduce + (map #(second (nth % i)) per-dir-lines))]
-              [label total]))
-          (range n))))
+    (->> n
+         range
+         (mapv (fn [i]
+                 (let [label (first (nth first-lines i))
+                       total (->> per-dir-lines
+                                  (map #(second (nth % i)))
+                                  (reduce +))]
+                   [label total]))))))
 
 (defn- render-summary-table [enabled-groups run-results]
   (let [all-rows (mapcat (fn [g g-idx]
@@ -176,7 +181,9 @@
         (aggregate-sections g g-idx run-results))])
 
 (defn- render-html [file-system enabled-groups run-results fail-on-rules]
-  (let [dirs (str/join ", " (map :source-text run-results))
+  (let [dirs (->> run-results
+                  (map :source-text)
+                  (str/join ", "))
         timestamp (str (java.time.LocalDateTime/now))]
     (html5 {:lang "en"}
            [:head
@@ -227,7 +234,9 @@
 (defn- render-baseline-html
   [file-system enabled-groups run-results new-identities fixed-count fail-on-rules
    blocking-count warning-count]
-  (let [dirs (str/join ", " (map :source-text run-results))
+  (let [dirs (->> run-results
+                  (map :source-text)
+                  (str/join ", "))
         timestamp (str (java.time.LocalDateTime/now))
         source-dir (when (seq run-results)
                      (-> run-results first :source-dir fs/absolute))]

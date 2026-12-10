@@ -23,11 +23,13 @@
 (defn- def-names-in
   "Name the fixture definition each finding in a file sits in, by the last def above its row."
   [file findings]
-  (let [def-rows (keep-indexed (fn [index line]
-                                 (when-let [[_ def-name]
-                                            (re-find #"^(?:#\?\(:cljs )?\((?:defn-?|defonce|def) (?:\^\S+ )*(\S+)"
-                                                     line)]
-                                   [(inc index) def-name])) (str/split-lines (slurp file)))]
+  (let [def-rows (->> (slurp file)
+                      str/split-lines
+                      (keep-indexed (fn [index line]
+                                      (when-let [[_ def-name]
+                                                 (re-find #"^(?:#\?\(:cljs )?\((?:defn-?|defonce|def) (?:\^\S+ )*(\S+)"
+                                                          line)]
+                                        [(inc index) def-name]))))]
     (->> findings
          (filter #(= file (:file %)))
          (map (fn [{:keys [row]}]
@@ -75,7 +77,9 @@
     (is (= #{"bad-cljc-as-element-in-schema" "bad-reader-conditional-thread-step-in-schema"}
            (def-names-in schema-file img-alt-missing))
         "as-element required inside reader conditional ends data def")
-    (is (= 2 (count (filter #(= #{"bad-cells"} (def-names-in defs-file [%])) img-alt-missing)))
+    (is (= 2 (->> img-alt-missing
+                  (filter #(= #{"bad-cells"} (def-names-in defs-file [%])))
+                  count))
         "both cells of keyword-only list stay Hiccup")
     (is (empty? label-not-associated)
         "Malli label entries in data defs are no labels")))

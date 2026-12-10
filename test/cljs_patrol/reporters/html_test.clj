@@ -69,19 +69,25 @@
       (is (= 2 (count sections))))
 
     (testing "kw section has correct structure"
-      (let [s (first (filter #(= "Unused subs" (:title %)) sections))]
+      (let [s (->> sections
+                   (filter #(= "Unused subs" (:title %)))
+                   first)]
         (is (some? s))
         (is (= [:keyword :file :line] (:columns s)))
         (is (= [kw-item] (:items s)))))
 
     (testing "form section has correct structure"
-      (let [s (first (filter #(= "Dynamic sites" (:title %)) sections))]
+      (let [s (->> sections
+                   (filter #(= "Dynamic sites" (:title %)))
+                   first)]
         (is (some? s))
         (is (= [:form :file :line] (:columns s)))
         (is (= [form-item] (:items s)))))
 
     (testing "sections include suggestion descriptions"
-      (let [s (first (filter #(= "Unused subs" (:title %)) sections))]
+      (let [s (->> sections
+                   (filter #(= "Unused subs" (:title %)))
+                   first)]
         (is (str/includes? (:description s) "reg-sub"))
         (is (str/includes? (:description s) "Docs: https://github.com/olecve/cljs-patrol/blob/")
             "description carries docs link")))))

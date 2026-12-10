@@ -829,7 +829,9 @@
         (spit (io/file dir (str "views" index ".cljs")) (file-source index)))
       (let [sequential (usages 1)
             parallel (usages 4)]
-        (is (= 64 (count (filter #(= :cljs-patrol.groups.a11y/file-literals (:type %)) parallel)))
+        (is (= 64 (->> parallel
+                       (filter #(= :cljs-patrol.groups.a11y/file-literals (:type %)))
+                       count))
             "literals collected once per file")
         (is (= sequential parallel)
             "four jobs find what one job finds"))

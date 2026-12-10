@@ -59,7 +59,9 @@
                        "(render-element! {:children [1]"
                        "                  :type \"list\"} {})"])]
     (is (= [2 5] (rows result :form-after-split-map)))
-    (is (= ['merge 'render-element!] (mapv :kw (:form-after-split-map result)))
+    (is (= ['merge 'render-element!] (->> result
+                                          :form-after-split-map
+                                          (mapv :kw)))
         "the call the arguments belong to")))
 
 (deftest arguments-on-their-own-lines-are-left-alone
@@ -73,7 +75,9 @@
                        "         :on-click on-click} [icon {:name :plus"
                        "                                    :size :s}]]"])]
     (is (= [2] (rows result :form-after-split-map)))
-    (is (= [30] (mapv :col (:form-after-split-map result)))
+    (is (= [30] (->> result
+                     :form-after-split-map
+                     (mapv :col)))
         "the column of the child, where the fix starts")))
 
 (deftest short-string-hiccup-child-is-left-alone
