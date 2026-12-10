@@ -106,8 +106,13 @@
     "Comma-separated list of tiers (bugs/deprecations/cleanup), rule keys, or 'all'"]
    [nil "--css-order ORDER"
     (str "Property-order table for the css-order group: "
-         (str/join ", " (map name orders/names)) " (default " (name orders/default-order) ")")
+         (->> orders/names
+              (map name)
+              (str/join ", ")) " (default " (name orders/default-order) ")")
     :parse-fn keyword]
+   [nil "--higher-order-weight N" "Weight of higher-order core calls; overrides :idioms :higher-order-weight"
+    :parse-fn parse-long
+    :validate [pos-int? "Must be a positive integer"]]
    [nil "--[no-]experimental-clj" "Experimental: also read .clj files (docstrings, tests, layout, idioms and comments groups only)"]
    [nil "--jobs N" "Files to analyze at once, at most 256 (default: the number of processors; 1 reads them one at a time)"
     :parse-fn parse-long
@@ -436,6 +441,10 @@
                 (println (str "Error: " (baseline/not-found-message text)))
                 (exit! opts 1))))))
 
+(defn- override-higher-order-weight [config options]
+  (cond-> config
+    (:higher-order-weight options) (assoc-in [:idioms :higher-order-weight] (:higher-order-weight options))))
+
 (defn -main [& args]
   (let [{:keys [options arguments errors summary]} (cli/parse-opts args cli-options)
         recorder (when (:timings options) (timings/recorder))]
@@ -462,8 +471,10 @@
       (println "Error: --baseline-write cannot be used with --files (would write a partial baseline).")
       (exit! nil 1))
     (let [file-system (FileSystems/getDefault)
-          config (cond-> (baseline/read-config (fs/path file-system baseline/default-config-path))
-                   (:css-order options) (assoc-in [:css-order :order] (:css-order options)))
+          config (override-higher-order-weight
+                  (cond-> (baseline/read-config (fs/path file-system baseline/default-config-path))
+                    (:css-order options) (assoc-in [:css-order :order] (:css-order options)))
+                  options)
           base-opts (baseline/merge-config
                      config
                      (select-keys options [:only :disable :disabled-rules :output :files

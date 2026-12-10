@@ -113,6 +113,49 @@
 (defn- run-main [& args]
   (capture-exit #(apply core/-main args)))
 
+(deftest higher-order-weight-option-parsed
+  (doseq [weight [1 2 Long/MAX_VALUE]]
+    (let [{:keys [options errors]} (cli/parse-opts ["--higher-order-weight" (str weight)] core/cli-options)]
+      (is (nil? errors)
+          "positive integer parses without errors")
+      (is (= weight (:higher-order-weight options))
+          "option stores parsed integer"))))
+
+(defn- run-weight-project [config args]
+  (temp-dir/with-dir "cljs-patrol-higher-order-weight"
+    (fn [dir]
+      (disk/write! (disk/path dir "calls.cljs") "(ns app.calls) (distinct (map :country rows))")
+      (with-redefs [baseline/read-config (constantly config)]
+        (apply run-main (concat ["--only" "idioms" "--output" "edn"] args [(str dir)]))))))
+
+(deftest higher-order-weight-option-overrides-config
+  (doseq [[configured supplied min-calls expected] [[1 "2" 3 1] [2 "1" 3 0] [1 "2" 4 0]]]
+    (let [{:keys [exit out]} (run-weight-project {:idioms {:higher-order-weight configured
+                                                           :min-calls min-calls}}
+                                                 ["--higher-order-weight" supplied])
+          findings (get-in (edn/read-string out) [:results :idioms :nested-call-chain])]
+      (is (= 0 exit)
+          "valid override completes analysis")
+      (is (= expected (count findings))
+          "cli weight replaces configured weight and preserves other idioms settings"))))
+
+(deftest higher-order-weight-option-rejects-invalid-value
+  (doseq [value ["0" "-2" "abc" "1.5" "" "99999999999999999999"]]
+    (let [{:keys [exit out err]} (run-main "--higher-order-weight" value "missing-source")]
+      (is (= 1 exit)
+          "invalid weight exits with usage error")
+      (is (= (str "Failed to validate \"--higher-order-weight " value "\": Must be a positive integer\n") out)
+          "usage error names option and required value")
+      (is (empty? err)
+          "invalid weight is rejected before analysis"))))
+
+(deftest absent-higher-order-weight-option-keeps-config
+  (let [{:keys [exit out]} (run-weight-project {:idioms {:higher-order-weight 2}} [])]
+    (is (= 0 exit)
+        "analysis completes without cli weight")
+    (is (= 1 (-> out edn/read-string (get-in [:results :idioms :nested-call-chain]) count))
+        "absent option preserves configured weight")))
+
 (def ^:private styles-source
   "(ns styles (:require [spade.core :refer [defclass]]))
 (defclass unused [] {:color :red})
