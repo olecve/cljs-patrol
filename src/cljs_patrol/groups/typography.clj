@@ -71,7 +71,9 @@
         mixed-groups
         (vec (for [[decl-kw refs] by-decl
                    :let [typo-refs (filter #(typography-token? (:token-name %)) refs)
-                         prefixes (set (keep #(token-group-prefix (:token-name %)) typo-refs))]
+                         prefixes (->> typo-refs
+                                       (keep #(token-group-prefix (:token-name %)))
+                                       set)]
                    :when (> (count prefixes) 1)]
                {:decl-kw decl-kw
                 :prefixes prefixes

@@ -37,7 +37,9 @@
      :row (parser/position-row head-loc)}))
 
 (defn- combinator-finding [block style-kw file]
-  (let [selectors (mapv parser/raw (blocks/selector-head block))]
+  (let [selectors (->> block
+                       blocks/selector-head
+                       (mapv parser/raw))]
     (when (and (> (count selectors) 1)
                (some combinator-keywords selectors))
       {:kw style-kw

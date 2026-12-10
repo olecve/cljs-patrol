@@ -420,7 +420,9 @@
 (defn- analyze* [{:keys [declarations declarations-in-run dynamic-sites file-key usages usages-in-run reportable-file?]}]
   (let [representatives (fn [items]
                           (parser/distinct-by :kw (filter (comp (or reportable-file? (constantly true)) :file) items)))
-        local-files (set (map :file (concat declarations usages dynamic-sites)))
+        local-files (->> (concat declarations usages dynamic-sites)
+                         (map :file)
+                         set)
         site (juxt (comp (or file-key identity) :file) :row)
         declarations (sort-by site (or declarations-in-run declarations))
         usages (sort-by site (or usages-in-run usages))
@@ -433,13 +435,19 @@
         unused-subs (remove #(contains? sub-usage-kws (:kw %)) sub-decls)
         unused-events (remove #(contains? event-usage-kws (:kw %)) event-decls)
 
-        declared-sub-kws (set (map :kw sub-decls))
-        declared-event-kws (set (map :kw event-decls))
+        declared-sub-kws (->> sub-decls
+                              (map :kw)
+                              set)
+        declared-event-kws (->> event-decls
+                                (map :kw)
+                                set)
 
-        phantom-subs (remove #(contains? declared-sub-kws (:kw %))
-                             (filter #(= :sub (:type %)) usages))
-        phantom-events (remove #(contains? declared-event-kws (:kw %))
-                               (filter #(= :event (:type %)) usages))
+        phantom-subs (->> usages
+                          (filter #(= :sub (:type %)))
+                          (remove #(contains? declared-sub-kws (:kw %))))
+        phantom-events (->> usages
+                            (filter #(= :event (:type %)))
+                            (remove #(contains? declared-event-kws (:kw %))))
 
         deprecated-effects (filter #(= :deprecated (:type %)) dynamic-sites)
         dynamic-dispatch (remove #(= :deprecated (:type %)) dynamic-sites)

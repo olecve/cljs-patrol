@@ -14,7 +14,9 @@
 (def ^:private results
   (delay (map #(-> % :group-results first :literal-constant-assertion) (core/run-all (source-dirs) [tests/group]))))
 
-(defn- forms [] (map :form (second @results)))
+(defn- forms [] (->> @results
+                     second
+                     (map :form)))
 
 (deftest literal-constant-assertion-flags-repeated-definition-test
   (is (some #(str/includes? % "messages/file-failed-message") (forms))

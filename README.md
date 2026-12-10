@@ -108,6 +108,9 @@ clojure -M:run --disable-rules unused-styles,defattrs-as-data src
 `--only` and `--disable`. Disabled findings are omitted from reports, counts, baselines and the exit status. Unknown ids
 are errors, even when their group is excluded. `--list-rules` marks disabled rules with `[disabled]`.
 
+`--higher-order-weight N` overrides `:idioms :higher-order-weight` for one run. It requires a positive integer; see
+[Idioms options](docs/rules/idioms.md#idioms-options).
+
 The `docstrings`, `tests`, `layout`, `idioms` and `comments` groups are about Clojure rather than ClojureScript, and
 `--experimental-clj` lets them read `.clj` files too — see
 [Reading .clj files](docs/rules.md#experimental-reading-clj-files).

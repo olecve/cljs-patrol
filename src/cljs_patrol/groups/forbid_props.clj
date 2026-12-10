@@ -137,7 +137,9 @@
 
     (map? entry)
     (let [{:keys [prop message]} entry
-          unknown (remove #{:prop :allowed-for :disallowed-for :message} (keys entry))]
+          unknown (->> entry
+                       keys
+                       (remove #{:prop :allowed-for :disallowed-for :message}))]
       (when-not (keyword? prop)
         (invalid-config "entry must name its :prop as a keyword" entry))
       (when (seq unknown)
@@ -167,7 +169,9 @@
    (when-not (or (nil? entries) (sequential? entries))
      (invalid-config "must be a vector of entries" entries))
    (let [read (mapv read-entry entries)]
-     (when-let [repeated (seq (for [[prop n] (frequencies (map :prop read)) :when (< 1 n)] prop))]
+     (when-let [repeated (seq (for [[prop n] (->> read
+                                                  (map :prop)
+                                                  frequencies) :when (< 1 n)] prop))]
        (invalid-config (str "names " (str/join ", " repeated) " in more than one entry") entries))
      (->ForbidPropsGroup read))))
 

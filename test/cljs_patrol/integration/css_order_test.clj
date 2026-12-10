@@ -97,10 +97,12 @@
 (deftest order-choice-test
   (testing "the chosen table decides what reads as out of order"
     (let [flagged (fn [order]
-                    (set (map :kw (-> (core/run (disk/typed-path fixture-dir) [(css-order/make-group {:order order})])
-                                      :group-results
-                                      first
-                                      :css-property-order-outside-in))))
+                    (->> (-> (core/run (disk/typed-path fixture-dir) [(css-order/make-group {:order order})])
+                             :group-results
+                             first
+                             :css-property-order-outside-in)
+                         (map :kw)
+                         set))
           recess (flagged :recess)
           concentric (flagged :concentric)]
       (is (not (contains? recess :webapp.order-styles/card-style))

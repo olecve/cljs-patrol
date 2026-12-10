@@ -495,7 +495,9 @@
       (fn [path]
         (baseline/write-baseline path test-issues)
         (let [data (edn/read-string (memory-fs/read-text path))
-              rules (mapv :rule (:issues data))]
+              rules (->> data
+                         :issues
+                         (mapv :rule))]
           (is (= rules (sort-by str rules)))))))
 
   (testing "includes metadata"
@@ -1066,7 +1068,9 @@
                  :form "[:div {:aria-label \"x\"}]"
                  :row 12
                  :col 3}]
-      (doseq [rule (sort (mapcat (comp keys group/rule->tier) every-group))]
+      (doseq [rule (->> every-group
+                        (mapcat (comp keys group/rule->tier))
+                        sort)]
         (is (some? (baseline/issue->identity rule issue))
             (str "issue->identity throws on an unregistered rule, so one finding of "
                  rule " breaks --baseline and --baseline-write for the whole project"))))))

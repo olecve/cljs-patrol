@@ -8,17 +8,21 @@
 (def tiers #{:bugs :deprecations :cleanup})
 
 (defn collect-rule->tier [groups]
-  (into {} (mapcat group/rule->tier groups)))
+  (->> groups
+       (mapcat group/rule->tier)
+       (into {})))
 
 (defn annotate-tiers
   "Attach :tier to each issue in a group result map, based on the group's rule->tier.
   Issues for info-only rules (absent from the map) get :tier nil."
   [group result]
   (let [tier-map (group/rule->tier group)]
-    (into {} (map (fn [[rule-key v]]
-                    [rule-key (if (sequential? v)
-                                (mapv #(assoc % :tier (get tier-map rule-key)) v)
-                                v)]) result))))
+    (->> result
+         (map (fn [[rule-key v]]
+                [rule-key (if (sequential? v)
+                            (mapv #(assoc % :tier (get tier-map rule-key)) v)
+                            v)]))
+         (into {}))))
 
 (defn tier->rules [rule->tier tier]
   (->> rule->tier
@@ -32,8 +36,12 @@
   [input]
   (cond
     (nil? input) []
-    (sequential? input) (remove str/blank? (map name input))
-    (string? input) (remove str/blank? (map str/trim (str/split input #",")))
+    (sequential? input) (->> input
+                             (map name)
+                             (remove str/blank?))
+    (string? input) (->> (str/split input #",")
+                         (map str/trim)
+                         (remove str/blank?))
     :else
     (throw (ex-info "Unsupported --fail-on input"
                     {:input input}))))

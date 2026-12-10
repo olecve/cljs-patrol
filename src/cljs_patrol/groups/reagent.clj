@@ -405,7 +405,9 @@
 (defn- discarded-hiccup-locs
   "Return the Hiccup elements written in a body before its last form, whose values are dropped."
   [loc ns-info]
-  (filter #(hiccup-element? (heads/unwrap-meta %)) (mapcat butlast (returning-bodies loc ns-info))))
+  (->> (returning-bodies loc ns-info)
+       (mapcat butlast)
+       (filter #(hiccup-element? (heads/unwrap-meta %)))))
 
 (defn- discarded-hiccup-finding [loc file]
   (let [[row col] (parser/position loc)]
@@ -429,7 +431,9 @@
   "True when a `(comment …)` encloses loc: code kept for the REPL, which no page renders."
   [loc]
   (boolean (some #(and (= :list (z/tag %)) (= "comment" (some-> % z/down parser/sym-name)))
-                 (take-while some? (rest (iterate z/up loc))))))
+                 (->> (iterate z/up loc)
+                      rest
+                      (take-while some?)))))
 
 (defn- handle-discarded-hiccup
   "Emit a :discarded-hiccup finding for each Hiccup element a body drops before its last form."
@@ -542,7 +546,9 @@
   [wrapped {:keys [head children]
             :as parts} bare ns-info]
   (when-not (fragment? parts)
-    (when-let [match (first (filter #(same-form? % bare) children))]
+    (when-let [match (->> children
+                          (filter #(same-form? % bare))
+                          first)]
       (when (focus-holding-child? bare ns-info)
         {:hint (str (form-text bare) " renders inside " (parser/raw head) " in one branch and bare in the other, so"
                     " React mounts it again when the condition flips, and keyboard focus inside it falls to the page. "
@@ -565,7 +571,9 @@
                          :map (not (contains? #{":reagent-render" ":render"} (some-> ancestor z/left parser/raw)))
                          :list (not (heads/resolve-head parent ns-info mapping-heads))
                          false))))
-                 (take-while some? (rest (iterate z/up loc))))))
+                 (->> (iterate z/up loc)
+                      rest
+                      (take-while some?)))))
 
 (defn- remounting-branch-finding
   "Return the finding for an `if` whose branches render the same focusable child, wrapped in one and bare in the other.
@@ -722,7 +730,9 @@
   (let [body (remove #(or (= :uneval (z/tag %))
                           (heads/resolve-head % ns-info #{'cljs.core/comment}))
                      body)]
-    (or (> (count (drop-while event-method? body)) handler-max-body-forms)
+    (or (> (->> body
+                (drop-while event-method?)
+                count) handler-max-body-forms)
         (some #(handler-expression-logic? % ns-info depth) body))))
 
 (defn- inline-handler-logic? [loc ns-info]
@@ -764,7 +774,9 @@
   "True when a comment or explicit quote encloses loc, including forms inside their data."
   [loc ns-info]
   (some #(heads/resolve-head % ns-info #{'cljs.core/comment 'cljs.core/quote})
-        (take-while some? (rest (iterate z/up loc)))))
+        (->> (iterate z/up loc)
+             rest
+             (take-while some?))))
 
 (defn- inline-handler-findings [loc ns-info file]
   (when (and (hiccup-element? loc)
@@ -827,8 +839,10 @@
      :discarded-hiccup (vec discarded-hiccup)
      :remounting-branch (vec remounting-branch)
      :controlled-input-dispatch (vec controlled-input-dispatch)
-     :inline-handler-logic (vec (sort-by (juxt :file :row :col) (parser/distinct-by (juxt :file :row :col :kw)
-                                                                                    inline-handler-logic)))}))
+     :inline-handler-logic (->> (parser/distinct-by (juxt :file :row :col :kw)
+                                                    inline-handler-logic)
+                                (sort-by (juxt :file :row :col))
+                                vec)}))
 
 (defn- summary-lines* [{:keys [defclass-as-sole-attr
                                redundant-into-hiccup

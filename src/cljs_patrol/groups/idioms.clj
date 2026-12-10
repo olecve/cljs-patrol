@@ -279,7 +279,9 @@
     (cond
       (apply = descriptions) (first descriptions)
       (apply = (map target descriptions infos))
-      (assoc (first (filter #(= :local (:kind %)) descriptions)) :alternatives descriptions)
+      (assoc (->> descriptions
+                  (filter #(= :local (:kind %)))
+                  first) :alternatives descriptions)
       :else {:kind :other})))
 
 (defn- call-arguments
@@ -377,7 +379,9 @@
         namespaces (volatile! 0)
         switches (volatile! false)]
     (letfn [(visit [node parent index quoted? parent-arrow?]
-              (let [children (when (n/inner? node) (vec (remove n/whitespace? (n/children node))))
+              (let [children (when (n/inner? node) (->> (n/children node)
+                                                        (remove n/whitespace?)
+                                                        vec))
                     head (when (contains? #{:list :fn} (n/tag node))
                            (some-> children first heads/token-value))
                     quoted? (or quoted? (contains? #{:quote :syntax-quote :uneval} (n/tag node))
@@ -394,7 +398,9 @@
                   (when-not (or head? step?) (vswap! non-call conj (name value))))
                 (let [summary {:index index
                                :children children
-                               :params-index (first (keep-indexed #(when (= :vector (n/tag %2)) %1) children))
+                               :params-index (->> children
+                                                  (keep-indexed #(when (= :vector (n/tag %2)) %1))
+                                                  first)
                                :unsafe? (boolean (or (contains? unsafe-thread-tags (n/tag node))
                                                      (some :unsafe? descendants)))
                                :reader? (boolean (or (= :reader-macro (n/tag node))
@@ -470,7 +476,9 @@
      :literal-argument? (literal? argument)
      :head-text (parser/raw (z/down loc))
      :head-name (parser/sym-name (z/down loc))
-     :other-arguments (mapv z/string (remove #(identical? (z/node %) (z/node argument)) arguments))
+     :other-arguments (->> arguments
+                           (remove #(identical? (z/node %) (z/node argument)))
+                           (mapv z/string))
      :argument-text (z/string argument)
      :form-text (z/string loc)
      :position (parser/position loc)}))
@@ -514,13 +522,16 @@
       (when (and (>= (*' higher-order-weight (count levels)) min-calls) (not (unevaluated? loc)))
         {:type ::chain
          :output-arrows-safe? (when (> higher-order-weight 1)
-                                (into {} (map (fn [arrow]
-                                                [arrow (and (not (locally-bound? loc arrow))
-                                                            (every? #(not (heads/core-name-shadowed? % arrow))
-                                                                    (parser/ns-infos-at loc ns-info)))])
-                                              arrow-names)))
+                                (->> arrow-names
+                                     (map (fn [arrow]
+                                            [arrow (and (not (locally-bound? loc arrow))
+                                                        (every? #(not (heads/core-name-shadowed? % arrow))
+                                                                (parser/ns-infos-at loc ns-info)))]))
+                                     (into {})))
          :output-arrow-vars (when (> higher-order-weight 1)
-                              (into {} (map (fn [arrow] [arrow (namespace-vars loc ns-info arrow)]) arrow-names)))
+                              (->> arrow-names
+                                   (map (fn [arrow] [arrow (namespace-vars loc ns-info arrow)]))
+                                   (into {})))
          :levels levels
          :file file
          :test (parser/top-level-name loc)}))))
@@ -630,7 +641,9 @@
          :head head
          :head-text (z/string (z/down loc))
          :fn-literal? (= :fn (z/tag loc))
-         :first-clause (map n/string (take 2 arguments))
+         :first-clause (->> arguments
+                            (take 2)
+                            (map n/string))
          :clauses-between (- (quot (count arguments) 2) 2)
          :else-text (n/string test-node)
          :position (parser/position loc)
@@ -848,7 +861,9 @@
       (let [[expression & clauses] (rest (heads/code-forms (z/node loc)))
             pairs (partition 2 clauses)
             [before-true true-pairs] (split-with (comp (complement written-true?) first) pairs)
-            steps (mapv (comp n/string second) (filter (comp written-true? first) true-pairs))]
+            steps (->> true-pairs
+                       (filter (comp written-true? first))
+                       (mapv (comp n/string second)))]
         (when (and (even? (count clauses))
                    (seq steps)
                    (not-any? written-reader-conditional? (cons expression clauses))
@@ -980,7 +995,9 @@
   (let [loc (heads/unwrap-meta loc)]
     (case (some-> loc z/tag)
       :token (when (symbol? (heads/token-value (z/node loc))) [loc])
-      :vector (mapcat binding-sites (binding-children loc))
+      :vector (->> loc
+                   binding-children
+                   (mapcat binding-sites))
       :namespaced-map (-> loc binding-children last binding-sites)
       :map (->> (partition-all 2 (binding-children loc))
                 (mapcat (fn [[k v]]
@@ -1000,7 +1017,9 @@
        (mapcat (fn [[binding init]]
                  (if (= :let (heads/token-value (z/node binding)))
                    (paired-binding-sites init)
-                   (map #(vector % init binding) (binding-sites binding)))))))
+                   (->> binding
+                        binding-sites
+                        (map #(vector % init binding))))))))
 
 (defn- binding-parameter-vectors
   "Return parameter vectors, stopping before any body vectors."
@@ -1017,10 +1036,12 @@
         (recur (rest forms))))))
 
 (def ^:private binding-form-heads
-  (into #{'reagent.core/with-let} (map #(symbol "cljs.core" %) ["let" "loop" "binding" "when-let" "if-let"
-                                                                "when-some" "if-some" "when-first"
-                                                                "doseq" "for" "dotimes" "letfn" "fn" "defn"
-                                                                "defn-" "def" "defonce"])))
+  (->> ["let" "loop" "binding" "when-let" "if-let"
+        "when-some" "if-some" "when-first"
+        "doseq" "for" "dotimes" "letfn" "fn" "defn"
+        "defn-" "def" "defonce"]
+       (map #(symbol "cljs.core" %))
+       (into #{'reagent.core/with-let})))
 
 (defn- conditional-binding-form?
   "True when a reader conditional occurs in the form's binding containers or function preamble."
@@ -1101,7 +1122,9 @@
                                (mapcat (fn [[k v]]
                                          (concat (scan k ref?)
                                                  (scan v (or ref? (= :ref (heads/token-value (z/node k)))))))))
-                          :else (mapcat #(scan % ref?) (parser/written-child-locs loc)))))))]
+                          :else (->> loc
+                                     parser/written-child-locs
+                                     (mapcat #(scan % ref?))))))))]
     (let [uses (group-by first (scan form false))
           counts (->> uses :binding (map second) frequencies)]
       (->> (:ref uses)
@@ -1232,7 +1255,9 @@
     (let [forms (binding-form-views loc head)
           findings (mapcat (fn [form]
                              (let [sites (vec (form-binding-sites form head))
-                                   names (set (map (comp binding-site-name first) sites))
+                                   names (->> sites
+                                              (map (comp binding-site-name first))
+                                              set)
                                    refs (delay (ref-binding-names form ns-info))
                                    symbols (delay (form-symbol-names loc))]
                                (keep #(bang-binding-finding loc file names symbols refs %) sites)))
@@ -1254,7 +1279,9 @@
 
 (defn- written-step-parts [step]
   (if (= :list (z/tag step))
-    (mapv z/string (parser/written-child-locs step))
+    (->> step
+         parser/written-child-locs
+         (mapv z/string))
     [(z/string step)]))
 
 (defn- unsafe-thread-context? [loc]
@@ -1506,7 +1533,9 @@
   `(contains? (set (map :id xs)) id)` keeps `(->> xs (map :id) set)` whole either way."
   [run]
   (let [parts (fn [toward-last?]
-                (reverse (map (comp vec reverse) (split-steps (reverse run) toward-last?))))]
+                (->> (split-steps (reverse run) toward-last?)
+                     (map (comp vec reverse))
+                     reverse))]
     (concat (map #(with-meta % {:preferred true}) (parts true))
             (parts false))))
 
@@ -1577,7 +1606,9 @@
   [run limit]
   (let [step (fn [{:keys [head-text other-arguments]}]
                (if (seq other-arguments)
-                 (str "(" head-text " " (str/join " " (map #(shown % limit) other-arguments)) ")")
+                 (str "(" head-text " " (->> other-arguments
+                                             (map #(shown % limit))
+                                             (str/join " ")) ")")
                  head-text))
         steps (->> run reverse (map step) (str/join " "))
         thread (str (operator run) " " (shown (:argument-text (last run)) limit) " " steps)]
@@ -1611,13 +1642,14 @@
        (into {})))
 
 (defn- call-count [run definitions higher-order-weight]
-  (reduce +' 0 (map (fn [{:keys [bonus-head]}]
-                      (let [{:keys [kind library name]} (settle-head bonus-head definitions)]
-                        (if (and (= :core kind) (= :core library) (contains? higher-order-fns name)
-                                 (not-any? definitions (:namespace-vars bonus-head)))
-                          higher-order-weight
-                          1)))
-                    run)))
+  (->> run
+       (map (fn [{:keys [bonus-head]}]
+              (let [{:keys [kind library name]} (settle-head bonus-head definitions)]
+                (if (and (= :core kind) (= :core library) (contains? higher-order-fns name)
+                         (not-any? definitions (:namespace-vars bonus-head)))
+                  higher-order-weight
+                  1))))
+       (reduce +' 0)))
 
 (defn- longest-run
   "Return the longest run of a chain that is long enough to report, or nil.
@@ -1670,7 +1702,9 @@
 
   This is the finding's identity in a baseline, so a branch too long to show is left out."
   [{:keys [head-text fn-literal? test-text body]}]
-  (let [shown-body (map shown-on-one-line (take 2 body))
+  (let [shown-body (->> body
+                        (take 2)
+                        (map shown-on-one-line))
         more (- (count body) 2)]
     (str (if fn-literal? "#(" "(") head-text " " test-text
          (apply str (map #(str " " %) shown-body))
@@ -1780,7 +1814,9 @@
 
 (defn- negated-equality-finding [{:keys [fn-literal? head-text equality-text arguments position file test]}]
   (let [[row col] position
-        call (str "not= " (str/join " " (map #(shown % text-max) arguments)))]
+        call (str "not= " (->> arguments
+                               (map #(shown % text-max))
+                               (str/join " ")))]
     (cond-> {:kw 'not
              :type :negated-equality
              :form (parser/normalize-form (str (if fn-literal? "#(" "(") head-text " " equality-text ")"))
@@ -1896,27 +1932,37 @@
           (keep #(short-thread-finding min-calls higher-order-weight definitions @namespace-definitions %))
           vec)
      :cond-else-nil
-     (mapv else-nil-finding (filter #(and (= ::else-nil (:type %)) (core-named? (:head %) definitions "cond")) declarations))
+     (->> declarations
+          (filter #(and (= ::else-nil (:type %)) (core-named? (:head %) definitions "cond")))
+          (mapv else-nil-finding))
      :negated-test
-     (mapv negated-test-finding (filter #(and (= ::negated-test (:type %)) (negated-test? % definitions)) declarations))
+     (->> declarations
+          (filter #(and (= ::negated-test (:type %)) (negated-test? % definitions)))
+          (mapv negated-test-finding))
      :into-empty
-     (mapv #(into-empty-finding definitions %) (filter #(and (= ::into-empty (:type %)) (into-empty? %
-                                                                                                     definitions)) declarations))
+     (->> declarations
+          (filter #(and (= ::into-empty (:type %)) (into-empty? %
+                                                                definitions)))
+          (mapv #(into-empty-finding definitions %)))
      :plus-minus-one
-     (mapv plus-minus-one-finding (filter #(and (= ::plus-minus-one (:type %)) (plus-minus-one? % definitions)) declarations))
+     (->> declarations
+          (filter #(and (= ::plus-minus-one (:type %)) (plus-minus-one? % definitions)))
+          (mapv plus-minus-one-finding))
      :negated-equality
-     (mapv negated-equality-finding (filter
-                                     #(and (= ::negated-equality (:type %)) (negated-equality? %
-                                                                                               definitions))
-                                     declarations))
+     (->> declarations
+          (filter #(and (= ::negated-equality (:type %)) (negated-equality? %
+                                                                            definitions)))
+          (mapv negated-equality-finding))
      :unconditional-cond-threading
-     (mapv true-clause-finding (filter #(and (= ::true-clause (:type %)) (true-clause? % definitions)) declarations))
+     (->> declarations
+          (filter #(and (= ::true-clause (:type %)) (true-clause? % definitions)))
+          (mapv true-clause-finding))
      :bang-prefixed-binding (filterv #(= :bang-prefixed-binding (:type %)) declarations)
      :vec-of-map-filter
-     (mapv vec-of-map-filter-finding (filter
-                                      #(and (= ::vec-of-map-filter (:type %)) (vec-of-map-filter? %
-                                                                                                  definitions))
-                                      declarations))}))
+     (->> declarations
+          (filter #(and (= ::vec-of-map-filter (:type %)) (vec-of-map-filter? %
+                                                                              definitions)))
+          (mapv vec-of-map-filter-finding))}))
 
 (defn- suggestion [min-calls]
   (str min-calls " or more calls nested one inside another, each passing its result to the "

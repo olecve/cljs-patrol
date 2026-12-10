@@ -976,6 +976,12 @@ reader conditionals or splices anywhere in their arguments receive no bonus. The
 restrictions under [Short thread](#short-thread) disable bonuses too; weight then acts as 1. Default counting stays
 unchanged. `into` with a transducer receives weight 1 too.
 
+`--higher-order-weight N` overrides this config value for one run. Invalid CLI values are usage errors.
+
+```bash
+clojure -M:run --higher-order-weight 2 src
+```
+
 ```clojure
 ;; config {:idioms {:higher-order-weight 2}}
 ;; flagged

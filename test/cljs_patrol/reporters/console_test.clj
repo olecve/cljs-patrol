@@ -38,7 +38,9 @@
     (is (= ["src/subs.cljs"
             "   5  error  :my-ns/my-sub  unused-subs"
             "  40  error  :my-ns/my-sub  unused-subs"]
-           (take 3 (drop-while #(not= "src/subs.cljs" %) lines)))
+           (->> lines
+                (drop-while #(not= "src/subs.cljs" %))
+                (take 3)))
         "file header, then rows by line with aligned columns and rule id last")
     (is (= ["src/subs.cljs" "src/views.cljs"] (filter #{"src/subs.cljs" "src/views.cljs"} lines))
         "files in path order")))

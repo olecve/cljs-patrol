@@ -21,7 +21,9 @@
   "Return [prop hint] for each finding."
   ([source] (flagged [aria-disabled] source))
   ([entries source]
-   (mapv (juxt :kw :hint) (:forbidden-prop (results entries source)))))
+   (->> (results entries source)
+        :forbidden-prop
+        (mapv (juxt :kw :hint)))))
 
 (def ^:private finding [[:aria-disabled "Use :disabled."]])
 
@@ -132,7 +134,9 @@
 
 (deftest every-forbidden-prop-is-reported
   (is (= #{:aria-disabled :data-test}
-         (set (map first (flagged [aria-disabled :data-test] "(defn v [] [:button {:aria-disabled true :data-test \"x\"}])"))))
+         (->> (flagged [aria-disabled :data-test] "(defn v [] [:button {:aria-disabled true :data-test \"x\"}])")
+              (map first)
+              set))
       "two entries on one element"))
 
 (deftest malformed-config-is-refused

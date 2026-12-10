@@ -244,7 +244,9 @@
     []
     (lazy-seq
      (if (directory? root)
-       (mapcat walk-files (children root))
+       (->> root
+            children
+            (mapcat walk-files))
        [root]))))
 
 (defn source-paths

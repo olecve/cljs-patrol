@@ -172,7 +172,9 @@
           "@^:tag #'ns/x, metadata between the two"))
 
     (testing "reports one finding per deref, not one per token"
-      (is (= 1 (count (filter #(= 77 (:row %)) found)))
+      (is (= 1 (->> found
+                    (filter #(= 77 (:row %)))
+                    count))
           "a metadata node holds two tokens that climb to the same var"))
 
     (testing "reads a helper beside the tests, where most real reads sit"
@@ -221,7 +223,9 @@
 (deftest js-hint-in-test-fixture-test
   (let [all-found (:js-hint-in-test (result))
         found (filter #(str/ends-with? (:file %) "naming_test.cljs") all-found)
-        by-row (frequencies (map :row found))]
+        by-row (->> found
+                    (map :row)
+                    frequencies)]
 
     (testing "flags a hint that no interop call reads, wherever it is written"
       (is (= 1 (by-row 93))
@@ -303,8 +307,12 @@
       (is (= 8 (count found))))))
 
 (deftest js-hint-in-test-reading-shapes-test
-  (let [found (filter #(str/ends-with? (:file %) "js_hints_test.cljs") (:js-hint-in-test (result)))
-        flagged (set (map (comp str :test) found))]
+  (let [found (->> (result)
+                   :js-hint-in-test
+                   (filter #(str/ends-with? (:file %) "js_hints_test.cljs")))
+        flagged (->> found
+                     (map (comp str :test))
+                     set)]
 
     (testing "leaves a hint that shadow-cljs reads"
       (doseq [[definition shape] [["stacked-def" "a return hint under ^:private"]

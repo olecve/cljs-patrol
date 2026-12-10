@@ -120,7 +120,9 @@
   lines of the code, the config every example of the block runs under."
   [code]
   (let [lines (vec (str/split-lines code))
-        {:keys [config groups]} (reduce add-example-item {:groups []} (example-items code))]
+        {:keys [config groups]} (->> code
+                                     example-items
+                                     (reduce add-example-item {:groups []}))]
     {:config config
      :examples (for [{:keys [end-row label row]} groups]
                  {:code (->> (subvec lines (dec row) end-row)
@@ -176,7 +178,9 @@
     (->> (map vector parts (reductions into #{} (map #(keep defined-name %) parts)))
          rest
          (remove (fn [[part defined]] (some defined (mapcat symbol-names part))))
-         (map (fn [[part _]] (str/join "\n" (map n/string part)))))))
+         (map (fn [[part _]] (->> part
+                                  (map n/string)
+                                  (str/join "\n")))))))
 
 (defn- fenced-blocks
   "Return the fenced `clojure` and `edn` blocks, with an optional file type that defaults to cljs."
@@ -187,10 +191,14 @@
      :lang lang}))
 
 (defn- code-blocks [text]
-  (filter #(= "clojure" (:lang %)) (fenced-blocks text)))
+  (->> text
+       fenced-blocks
+       (filter #(= "clojure" (:lang %)))))
 
 (defn- block-examples [block code]
-  (map #(assoc block :code %) (chunks code)))
+  (->> code
+       chunks
+       (map #(assoc block :code %))))
 
 (defn- heading-anchor
   "Return the anchor GitHub gives a heading."
@@ -246,9 +254,13 @@
                            {:keys [results errors]} (temp-project/run-group
                                                      rule-group
                                                      {(str (if test-ns? "core_test" "core") extension) source})]]
-                 {:count (reduce + (map #(count (get results %)) rules))
+                 {:count (->> rules
+                              (map #(count (get results %)))
+                              (reduce +))
                   :warnings (str/replace errors #"(?m)^Analyzing .*\n?" "")})]
-      {:count (reduce + (map :count runs))
+      {:count (->> runs
+                   (map :count)
+                   (reduce +))
        :warnings (str/join (map :warnings runs))})))
 
 (def ^:private top-level-config-keys
@@ -299,9 +311,13 @@
   The checks cannot see an option a group ignores, such as a misspelled key inside a group's map."
   [config]
   (let [default-groups (assemble-groups {} false)
-        config-keys (into top-level-config-keys (map group/group-id default-groups))
+        config-keys (->> default-groups
+                         (map group/group-id)
+                         (into top-level-config-keys))
         rule->tier (severity/collect-rule->tier default-groups)
-        unknown-keys (remove config-keys (keys config))
+        unknown-keys (->> config
+                          keys
+                          (remove config-keys))
         fail-on-error (when (contains? config :fail-on)
                         (:error (severity/parse-fail-on (:fail-on config) rule->tier)))
         group-error (try
@@ -391,7 +407,9 @@
                                     ";; fix\n(inc n)\n;; left alone\n(+ 30 1)\n```"))
         {:keys [config examples]} (labeled-examples (:code block))]
     (is (= {:idioms {:min-calls 4}} config))
-    (is (= [:flagged :flagged :left-alone :left-alone] (map second (expectations examples))))))
+    (is (= [:flagged :flagged :left-alone :left-alone] (->> examples
+                                                            expectations
+                                                            (map second))))))
 
 (deftest clj-example-in-ui-group-is-docs-error
   (doseq [rule-group (assemble-groups docs-config true)
@@ -532,7 +550,9 @@
       (testing (.getName page)
         (is (some? rule-group)
             "every page is named after a group")
-        (is (= (declared-rules rule-group) (set (map :rule sections)))
+        (is (= (declared-rules rule-group) (->> sections
+                                                (map :rule)
+                                                set))
             "every rule the group declares has a section with its key line, and no section names another")
         (doseq [{:keys [config rule flagged fix left-alone links]} sections
                 :let [problems (config-problems config)

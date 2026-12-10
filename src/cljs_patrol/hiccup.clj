@@ -185,7 +185,9 @@
   (and a b (same-node? (heads/site a) (heads/site b))))
 
 (defn- skip-right [loc n]
-  (reduce (fn [current _] (some-> current z/right)) loc (range n)))
+  (->> n
+       range
+       (reduce (fn [current _] (some-> current z/right)) loc)))
 
 (defn- parameter-vectors
   "Return the vectors binding parameters in a fn-like form, one per arity, read by [[heads/arities]]."
@@ -193,7 +195,9 @@
   (let [head (z/down list-loc)
         start (skip-right (some-> head z/right)
                           (get parameter-list-offsets (some-> head parser/sym-name) 0))]
-    (keep :params (heads/arities start))))
+    (->> start
+         heads/arities
+         (keep :params))))
 
 (defn- cljs-binding-splice [loc]
   (when (= "?@" (parser/reader-conditional-kind loc))
@@ -334,15 +338,16 @@
   (let [loc (heads/unwrap-meta loc)
         children (parser/cljs-child-locs loc)]
     (case (z/tag loc)
-      :map (mapcat (fn [[key value]]
-                     (let [kw (when (parser/kw-node? key) (z/sexpr key))]
-                       (cond
-                         (= :or kw) nil
-                         (= :as kw) (ordered-binding-names value)
-                         (and kw (contains? #{"keys" "syms" "strs"} (name kw)))
-                         (map #(name (z/sexpr %)) (parser/cljs-child-locs value))
-                         :else (ordered-binding-names key))))
-                   (partition 2 children))
+      :map (->> children
+                (partition 2)
+                (mapcat (fn [[key value]]
+                          (let [kw (when (parser/kw-node? key) (z/sexpr key))]
+                            (cond
+                              (= :or kw) nil
+                              (= :as kw) (ordered-binding-names value)
+                              (and kw (contains? #{"keys" "syms" "strs"} (name kw)))
+                              (map #(name (z/sexpr %)) (parser/cljs-child-locs value))
+                              :else (ordered-binding-names key))))))
       :vector (mapcat ordered-binding-names children)
       (when-let [name (unqualified-symbol-name loc)] [name]))))
 
@@ -356,13 +361,16 @@
                                  (unqualified-symbol-name key)))
                              (when defaults (binding-pairs defaults)))]
       (and default-name
-           (some #{symbol-name} (take-while #(not= default-name %) (ordered-binding-names form)))))))
+           (some #{symbol-name} (->> form
+                                     ordered-binding-names
+                                     (take-while #(not= default-name %))))))))
 
 (defn- parameters-bind? [params usage symbol-name]
   (let [cut (binding-cut params usage)]
     (or (default-binds? cut usage symbol-name)
-        (some #(contains? (cljs-binding-names %) symbol-name) (take-while #(not (same-site? % cut))
-                                                                          (parser/cljs-child-locs params))))))
+        (some #(contains? (cljs-binding-names %) symbol-name) (->> params
+                                                                   parser/cljs-child-locs
+                                                                   (take-while #(not (same-site? % cut))))))))
 
 (defn- binder-lookup
   "Look up symbol-name in the bindings one enclosing form makes.
@@ -852,7 +860,9 @@
     (update function :arities
             (partial map (fn [{:keys [params body]}]
                            {:params params
-                            :results (some-> (last (remove #(= :uneval (z/tag %)) body))
+                            :results (some-> (->> body
+                                                  (remove #(= :uneval (z/tag %)))
+                                                  last)
                                              (result-locs ns-info))})))))
 
 (defn- yields-hiccup?
@@ -1136,15 +1146,17 @@
                   ;; Look-alike calls can render their arguments.
                   (and (= :vector (some-> binding-vector z/tag))
                        (resolved-binding-head form ns-info pair-declaration-heads))
-                  (concat (mapcat (fn [[bound init]]
-                                    (if (unqualified-symbol-name bound) (when init [init]) [bound init]))
-                                  (binding-pairs binding-vector))
+                  (concat (->> binding-vector
+                               binding-pairs
+                               (mapcat (fn [[bound init]]
+                                         (if (unqualified-symbol-name bound) (when init [init]) [bound init]))))
                           body)
 
                   (resolved-binding-head form ns-info parameter-declaration-heads)
                   ;; Destructuring defaults can still use an outer local.
-                  (let [params (filter #(every? unqualified-symbol-name (parser/cljs-child-locs %))
-                                       (parameter-vectors form))]
+                  (let [params (->> form
+                                    parameter-vectors
+                                    (filter #(every? unqualified-symbol-name (parser/cljs-child-locs %))))]
                     (remove #(some (partial same-site? %) params) forms))
 
                   :else forms)))
@@ -1194,7 +1206,9 @@
              (every? (fn [usage]
                        (and (not (inside-non-hiccup-form? usage))
                             (not (some #(heads/resolve-head % ns-info #{'cljs.core/quote 'cljs.core/comment})
-                                       (take-while some? (rest (iterate z/up usage)))))
+                                       (->> (iterate z/up usage)
+                                            rest
+                                            (take-while some?))))
                             (re-frame-position? usage ns-info)))
                      uses))))))
 
@@ -1376,7 +1390,9 @@
 
 (defn- properties-parts [properties]
   (when properties
-    (remove #(clear-value? false %) (parser/written-child-locs properties))))
+    (->> properties
+         parser/written-child-locs
+         (remove #(clear-value? false %)))))
 
 (defn- entry-parts [loc]
   (let [[entry-key & more] (vector-elements loc)
@@ -1429,7 +1445,9 @@
 
   The value must be clearly data and hold no `#(…)` and no `as-element`, since either ends the data `def` rule."
   [value-loc part]
-  (let [depth (count (take-while #(not (identical? (z/node %) (z/node value-loc))) (iterate z/up part)))
+  (let [depth (->> (iterate z/up part)
+                   (take-while #(not (identical? (z/node %) (z/node value-loc))))
+                   count)
         value (nth (iterate z/up (z/replace part (n/token-node 'extracted))) depth)]
     (and (clear-data? value)
          (not-any? cut-node? (tree-seq written-inner? n/children (z/node value))))))

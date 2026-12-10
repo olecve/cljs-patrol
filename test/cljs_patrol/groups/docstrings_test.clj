@@ -11,7 +11,9 @@
 (def ^:private fixture-dir "test-projects/docstrings-app/src/myapp")
 
 (defn- kws [items]
-  (set (map :kw items)))
+  (->> items
+       (map :kw)
+       set))
 
 (deftest analyze-fixture-test
   (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) [docstrings/group])
@@ -128,9 +130,15 @@
                    :file "f"
                    :row 3}]
           result (group/analyze docstrings/group {:usages usages})]
-      (is (= [:a/x] (map :kw (:docstring-summary result))))
-      (is (= [:a/y] (map :kw (:docstring-indentation result))))
-      (is (= [:a/z] (map :kw (:docstring-leading-trailing-whitespace result)))))))
+      (is (= [:a/x] (->> result
+                         :docstring-summary
+                         (map :kw))))
+      (is (= [:a/y] (->> result
+                         :docstring-indentation
+                         (map :kw))))
+      (is (= [:a/z] (->> result
+                         :docstring-leading-trailing-whitespace
+                         (map :kw)))))))
 
 (deftest failed?-test
   (testing "docstring rules never block CI by themselves"

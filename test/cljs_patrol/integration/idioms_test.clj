@@ -19,7 +19,9 @@
     (is (every? #(= :cleanup (:tier %)) (found)))))
 
 (deftest cond-else-nil-fixture-test
-  (is (= #{"plain" "reader-def-other" "aliased-cond" "as-alias-cond"} (set (map :test (found :cond-else-nil))))
+  (is (= #{"plain" "reader-def-other" "aliased-cond" "as-alias-cond"} (->> (found :cond-else-nil)
+                                                                           (map :test)
+                                                                           set))
       "a cond the ns form may take from elsewhere is left alone, a reader conditional included"))
 
 (deftest negated-test-fixture-test
@@ -44,7 +46,9 @@
 
 (deftest bang-prefixed-binding-cljs-file
   (let [findings (found :bang-prefixed-binding)]
-    (is (= #{'!server '!client '!value} (set (map :kw findings)))
+    (is (= #{'!server '!client '!value} (->> findings
+                                             (map :kw)
+                                             set))
         "cljs and both written cljc branches are read by default")
     (is (every? #(= :cleanup (:tier %)) findings)
         "binding names carry the cleanup tier")))
@@ -52,5 +56,7 @@
 (deftest bang-prefixed-binding-clj-file
   (let [findings (-> (core/run (disk/typed-path fixture-dir) [(idioms/make-group nil true)])
                      :group-results first :bang-prefixed-binding)]
-    (is (= #{'!value '!server '!client '!ready} (set (map :kw findings)))
+    (is (= #{'!value '!server '!client '!ready} (->> findings
+                                                     (map :kw)
+                                                     set))
         "experimental clj mode includes clj bindings alongside cljs and cljc")))

@@ -13,10 +13,10 @@
     (spit f text)))
 
 (defn- absolute-class-path []
-  (str/join java.io.File/pathSeparator (map
-                                        #(.getAbsolutePath (io/file %))
-                                        (str/split (System/getProperty
-                                                    "java.class.path") (re-pattern java.io.File/pathSeparator)))))
+  (->> (str/split (System/getProperty
+                   "java.class.path") (re-pattern java.io.File/pathSeparator))
+       (map #(.getAbsolutePath (io/file %)))
+       (str/join java.io.File/pathSeparator)))
 
 (deftest files-mode-keeps-finding-with-dot-root
   (temp-dir/with-dir

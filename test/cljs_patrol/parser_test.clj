@@ -171,14 +171,18 @@
 
 (deftest cljc-discarded-conditional-does-not-stop-analysis
   (let [parsed (analyze-source "views.cljc" "(ns app)\n#_#?(:clj [:img])\n[:img]" [a11y/group])]
-    (is (= [3] (map :row (:img-alt-missing (group/analyze a11y/group parsed)))))))
+    (is (= [3] (->> (group/analyze a11y/group parsed)
+                    :img-alt-missing
+                    (map :row))))))
 
 (deftest cljc-view-failure-falls-back-to-written-source
   (let [err (java.io.StringWriter.)
         parsed (binding [*err* err]
                  (with-redefs [parser/cljs-view (fn [_] (throw (ex-info "boom" {})))]
                    (analyze-source "views.cljc" "#?(:clj [:img]\n   :cljs [:img])" [a11y/group])))]
-    (is (= [1 2] (map :row (:img-alt-missing (group/analyze a11y/group parsed))))
+    (is (= [1 2] (->> (group/analyze a11y/group parsed)
+                      :img-alt-missing
+                      (map :row)))
         "both branches read, as before the view")
     (is (str/includes? (str err) "could not read the ClojureScript branches of"))))
 
@@ -193,7 +197,9 @@
                                "(ns app.subs (:require [re-frame.core :refer [reg-sub]]))
 #?(:clj (reg-sub :same (fn [_] 1)) :cljs (reg-sub :same (fn [_] 2)))"
                                [re-frame/group])]
-    (is (= [:same] (map :kw (:declarations parsed)))
+    (is (= [:same] (->> parsed
+                        :declarations
+                        (map :kw)))
         "only one registration reaches cross-file analysis")
     (is (empty? (:duplicate-subs (group/analyze re-frame/group parsed))))))
 
@@ -208,7 +214,9 @@
              :type :event
              :file "/work/views.cljc"
              :row 4}]
-           (filter #(= :event (:type %)) (:usages parsed)))
+           (->> parsed
+                :usages
+                (filter #(= :event (:type %)))))
         "generic namespace reader gets aliases from both conditional require shapes")))
 
 (deftest cljc-language-group-reads-written-branches
@@ -239,7 +247,9 @@
              :type :event
              :file "/work/shared.cljc"
              :row 3}]
-           (filter #(= :event (:type %)) (:usages parsed)))
+           (->> parsed
+                :usages
+                (filter #(= :event (:type %)))))
         "projected imports and source positions agree across groups")))
 
 (deftest cljc-timed-walks-keep-both-views
@@ -303,7 +313,9 @@
                                           {:id 1
                                            :v :c}])]
       (is (= 2 (count result)))
-      (is (= #{1 2} (set (map :id result))))))
+      (is (= #{1 2} (->> result
+                         (map :id)
+                         set)))))
 
   (testing "empty collection returns empty"
     (is (empty? (parser/distinct-by :id []))))
@@ -582,7 +594,9 @@
             "first failing file in file order")))))
 
 (defn- live-workers []
-  (filter #(= "cljs-patrol-worker" (.getName ^Thread %)) (keys (Thread/getAllStackTraces))))
+  (->> (Thread/getAllStackTraces)
+       keys
+       (filter #(= "cljs-patrol-worker" (.getName ^Thread %)))))
 
 (defn- await-no-workers []
   (loop [attempts 50]
@@ -636,7 +650,9 @@
             parallel (analyze-quietly dir [(file-probe (constantly nil))] 4)]
         (is (= files (map :file sequential))
             "results in file order")
-        (is (= ["cljs-patrol-worker"] (distinct (map #(.getName ^Thread (:thread %)) sequential)))
+        (is (= ["cljs-patrol-worker"] (->> sequential
+                                           (map #(.getName ^Thread (:thread %)))
+                                           distinct))
             "one job reads on worker")
         (is (= 1 (->> sequential (map :thread) distinct count))
             "one job reads on single thread")

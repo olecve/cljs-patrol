@@ -50,5 +50,7 @@
                          [:results :nested-call-chain])]
     (is (= 2 (count findings))
         "both platform calls find shared function definition")
-    (is (= #{"(-> xs clean sort first)" "(-> xs clean sort last)"} (set (map :rewrite findings)))
+    (is (= #{"(-> xs clean sort first)" "(-> xs clean sort last)"} (->> findings
+                                                                        (map :rewrite)
+                                                                        set))
         "each platform retains project function in threaded chain")))

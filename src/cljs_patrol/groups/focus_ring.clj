@@ -67,7 +67,9 @@
   "Return the configured focus pseudo-classes `selector` selects, outside any `:not(…)`."
   [selector patterns]
   (let [text (without-negations selector)]
-    (set (keep (fn [[state pattern]] (when (re-find pattern text) state)) patterns))))
+    (->> patterns
+         (keep (fn [[state pattern]] (when (re-find pattern text) state)))
+         set)))
 
 (defn- selector-text
   "Return a selector token's text as Garden reads it, or nil for a selector that is not a literal."
@@ -158,7 +160,9 @@
   [loc]
   (if (= :token (z/tag loc))
     [loc]
-    (mapcat value-tokens (parser/child-locs loc))))
+    (->> loc
+         parser/child-locs
+         (mapcat value-tokens))))
 
 (defn- str-call? [loc]
   (and (= :list (z/tag loc))
@@ -257,7 +261,9 @@
   With no `expected` value, any outline that draws holds."
   [maps expected]
   (let [entries (mapcat map-entries maps)
-        [_ _ value-loc] (last (filter #(= "outline" (first %)) entries))
+        [_ _ value-loc] (->> entries
+                             (filter #(= "outline" (first %)))
+                             last)
         text (some-> value-loc literal css-text)]
     (cond
       (some #(contains? outline-longhands (first %)) entries) true
@@ -313,9 +319,13 @@
   hold anything and is accepted."
   [shadow {:keys [approved-shadows]
            :as config} ns-info]
-  (let [token-values (map literal (:tokens shadow))
+  (let [token-values (->> shadow
+                          :tokens
+                          (map literal))
         symbols (keep #(resolve-symbol % ns-info) token-values)
-        strings (map compact-color-text (filter string? token-values))
+        strings (->> token-values
+                     (filter string?)
+                     (map compact-color-text))
         shadows (candidates symbols strings config)]
     {:accepted? (and (nil? shadows)
                      (case (:kind shadow)
@@ -353,14 +363,18 @@
   "Return the forms a top-level form stands for: the ClojureScript branch of a reader conditional, or the form under metadata."
   [loc]
   (case (z/tag loc)
-    :reader-macro (mapcat unwrapped-forms (clojurescript-branch loc))
+    :reader-macro (->> loc
+                       clojurescript-branch
+                       (mapcat unwrapped-forms))
     :meta (some-> (last (parser/written-child-locs loc)) unwrapped-forms)
     [loc]))
 
 (defn- top-level-forms
   "Return the file's top-level forms, unwrapped from reader conditionals and metadata."
   [root]
-  (mapcat unwrapped-forms (parser/written-child-locs root)))
+  (->> root
+       parser/written-child-locs
+       (mapcat unwrapped-forms)))
 
 (defn- scan-custom-properties
   "Return {name [{:value-loc … :declaration …}]} for every custom property, such as `\"--ring\"`, a style sets.
@@ -408,7 +422,9 @@
        :cycles cycles
        :off-preset (into #{} (mapcat :off-preset) verdicts)
        :set? set?
-       :shadows (sorted-shadows (mapcat :shadows verdicts))
+       :shadows (->> verdicts
+                     (mapcat :shadows)
+                     sorted-shadows)
        :unset unset})))
 
 (defn- custom-property-verdict
@@ -459,7 +475,9 @@
   Reads as \"--base is not set in a style map of this file. --ring is not set from the preset in a, b.\", one
   sentence per property."
   [{:keys [unset off-preset]}]
-  (->> (concat (map #(str % " is not set in a style map of this file.") (sort unset))
+  (->> (concat (->> unset
+                    sort
+                    (map #(str % " is not set in a style map of this file.")))
                (->> (group-by first off-preset)
                     (sort-by key)
                     (map (fn [[property-name pairs]]
@@ -481,8 +499,9 @@
        key-loc
        decl-kw
        file
-       (not-empty (str/join " " (remove str/blank?
-                                        [(custom-property-hint verdict) (some-> shadows use-hint)])))))))
+       (not-empty (->> [(custom-property-hint verdict) (some-> shadows use-hint)]
+                       (remove str/blank?)
+                       (str/join " ")))))))
 
 (defn- block-findings [block config ns-info decl-kw file preset?]
   (when (seq (:states block))
@@ -517,7 +536,9 @@
             (case (z/tag loc)
               :map [loc]
               :vector (let [{:keys [head maps]} (block-parts loc)
-                            selectors (selector-list (map selector-text head))]
+                            selectors (->> head
+                                           (map selector-text)
+                                           selector-list)]
                         (when (some #{"&"} selectors)
                           maps))
               nil))

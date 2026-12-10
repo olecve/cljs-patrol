@@ -615,12 +615,12 @@
 
 (deftest local-equality-precedes-explicit-core-refer-in-conditional-assertion
   (is (= ["(if flag expected-a expected-b)"]
-         (mapv :form
-               (:conditional-assertion
-                (findings "(ns app.core-test
+         (->> (findings "(ns app.core-test
                              (:require [cljs.core :refer [=]]
                                        [cljs.test :refer [is]]
                                        [app.checks :as checks]))
                            (let [= checks/=]
-                             (is (= :mode (if flag expected-a expected-b))))"))))
+                             (is (= :mode (if flag expected-a expected-b))))")
+              :conditional-assertion
+              (mapv :form)))
       "local equality does not supply core comparison assertion exemption"))

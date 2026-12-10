@@ -49,7 +49,9 @@
           (walk [^File f]
             (cond
               (skipped? f) []
-              (.isDirectory f) (mapcat walk (.listFiles f))
+              (.isDirectory f) (->> f
+                                    .listFiles
+                                    (mapcat walk))
               :else [f]))]
     (->> (walk (File. ^String root-dir))
          (filter (fn [^File f] (.isFile f)))
@@ -137,7 +139,9 @@
       (memory-fs/write! nfd-file "(ns nfd)")
       (memory-fs/write! nfc-file "(ns nfc)")
       (memory-fs/write! only-nfd "(ns only)")
-      (is (= #{"(ns nfd)" "(ns nfc)"} (set (map fs/read-text (fs/source-paths (fs/path jimfs "/work/src") extensions))))
+      (is (= #{"(ns nfd)" "(ns nfc)"} (->> (fs/source-paths (fs/path jimfs "/work/src") extensions)
+                                           (map fs/read-text)
+                                           set))
           "NFD and NFC names of two files stay two files")
       (is (= [only-nfd] (fs/source-paths (fs/path jimfs "/work/other") extensions))
           "NFD name stays when NFC name names no file"))))
@@ -248,7 +252,9 @@
     (let [found (fs/source-paths (fs/path jimfs "/work/src") extensions)]
       (is (every? #(instance? Path %) found))
       (is (= #{"/work/src/a.cljs" "/work/src/x/b.cljc" "/work/src/linked/h.cljs"}
-             (set (map str found)))
+             (->> found
+                  (map str)
+                  set))
           "walk follows link to folder, skips target, node_modules, out and dot folders, and leaves other extensions"))))
 
 (defn- set-permissions! [^Path p ^String text]

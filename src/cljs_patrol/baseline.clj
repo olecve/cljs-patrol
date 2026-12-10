@@ -256,7 +256,9 @@
         [:rule :file :ns :key :var :effect :tag :form :selector :selectors :block :line]))
 
 (defn- sort-issues [issues]
-  (vec (sort-by sort-key issues)))
+  (->> issues
+       (sort-by sort-key)
+       vec))
 
 (def ^:private tier-order
   "Canonical order for `:tier->total`.
@@ -392,12 +394,18 @@
 (defn- migrate-binding-group [{:keys [new]
                                :as diff} [migration-key entries]]
   (let [slots (legacy-binding-slots entries)
-        current (sort-by (juxt #(not (contains? slots (:form %))) :form) (filter #(= migration-key (binding-key %)) new))
+        current (->> new
+                     (filter #(= migration-key (binding-key %)))
+                     (sort-by (juxt #(not (contains? slots (:form %))) :form)))
         covered (take (count slots) current)
         exact (into #{} (comp (map :form) (filter #(contains? slots %))) covered)
-        remaining (remove exact (keys slots))
+        remaining (->> slots
+                       keys
+                       (remove exact))
         used (into exact (take (- (count covered) (count exact))) remaining)
-        fixed (mapcat val (remove #(contains? used (key %)) slots))]
+        fixed (->> slots
+                   (remove #(contains? used (key %)))
+                   (mapcat val))]
     (-> diff
         (update :new #(apply disj % covered))
         (update :present into covered)

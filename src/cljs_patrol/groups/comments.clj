@@ -42,7 +42,9 @@
   [loc]
   (boolean (some #(and (= :list (z/tag %))
                        (= "comment" (some-> % z/down z/string)))
-                 (take-while some? (rest (iterate z/up loc))))))
+                 (->> (iterate z/up loc)
+                      rest
+                      (take-while some?)))))
 
 (defn- comment-blocks
   "Group the own-line comments of a file into blocks of consecutive lines at one column."
@@ -60,7 +62,9 @@
 (defn- comment-text
   "Return the text of a comment block with each line's `;` markers and one space after them removed."
   [block]
-  (str/join "\n" (map #(-> % z/node n/string str/trim-newline (str/replace #"^;+ ?" "")) block)))
+  (->> block
+       (map #(-> % z/node n/string str/trim-newline (str/replace #"^;+ ?" "")))
+       (str/join "\n")))
 
 (def ^:private form-tags #{:list :map :vector})
 
@@ -109,7 +113,9 @@
 
 (defn- call? [node]
   (and (= :list (n/tag node))
-       (let [head (first (remove n/whitespace-or-comment? (n/children node)))]
+       (let [head (->> (n/children node)
+                       (remove n/whitespace-or-comment?)
+                       first)]
          (and (= :token (some-> head n/tag))
               (symbol? (try (n/sexpr head) (catch Exception _ nil)))))))
 

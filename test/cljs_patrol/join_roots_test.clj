@@ -179,7 +179,9 @@
             report-files [["/work/src/view.cljs"] ["/work/src/view.cljs" "/work/test/view_test.cljs"]]]
       (let [results (root-results re-frame/group files roots report-files)]
         (doseq [rule [:phantom-events :phantom-subs]]
-          (is (= [(last report-files)] (mapv :file (mapcat rule results)))
+          (is (= [(last report-files)] (->> results
+                                            (mapcat rule)
+                                            (mapv :file)))
               "phantom representative belongs to reportable files"))))))
 
 (deftest files-mode-keeps-unused-style-in-changed-file
@@ -188,7 +190,9 @@
                "test/styles.cljs" source}]
     (doseq [roots [["src" "test"] ["test" "src"] [""]]]
       (let [results (root-results spade/group files roots ["/work/src/styles.cljs"])]
-        (is (= ["/work/src/styles.cljs"] (mapv :file (mapcat :unused-styles results)))
+        (is (= ["/work/src/styles.cljs"] (->> results
+                                              (mapcat :unused-styles)
+                                              (mapv :file)))
             "unused style representative belongs to changed file")))))
 
 (deftest files-mode-keeps-registration-diagnostics-in-changed-file
@@ -204,9 +208,13 @@
         results (root-results re-frame/group files ["src" "test"] ["/work/src/events.cljs"])]
     (doseq [rule [:unused-subs :reg-sub-=>-1-arity :reg-event-fx-db-only
                   :reg-event-fx-empty :reg-event-db-empty :reg-event-db-returning-effects :reg-fx-public-fn]]
-      (is (= ["/work/src/events.cljs"] (mapv :file (mapcat rule results)))
+      (is (= ["/work/src/events.cljs"] (->> results
+                                            (mapcat rule)
+                                            (mapv :file)))
           "registration diagnostic representative belongs to changed file"))
-    (is (= 4 (count (mapcat :unused-events results)))
+    (is (= 4 (->> results
+                  (mapcat :unused-events)
+                  count))
         "unused event representatives belong to changed file")
     (is (every? #(= "/work/src/events.cljs" (:file %)) (mapcat :unused-events results))
         "unused events retain changed file sites")))

@@ -195,7 +195,9 @@
 (is (some? (map \"Save\")))"}))]
     (is (= [(str "react-testing-library-cljs.screen/get-by-text throws on a miss, so this check never fails. "
                  "Use react-testing-library-cljs.screen/query-by-text.")]
-           (mapv :hint (:get-by-presence-check results)))
+           (->> results
+                :get-by-presence-check
+                (mapv :hint)))
         "renamed throwing query suggests fully qualified query twin")))
 
 (deftest branch-comment-uses-branch-alias
@@ -265,43 +267,59 @@ x))"}))]
 
 (deftest subscription-import-keeps-sugar-check
   (is (= [:sugar-mismatch]
-         (mapv :type (:usages (re-frame-form :handle-list "(reg-sub ::e/value :=> last)"))))
+         (->> (re-frame-form :handle-list "(reg-sub ::e/value :=> last)")
+              :usages
+              (mapv :type)))
       "imported subscription retains sugar finding"))
 
 (deftest event-fx-import-keeps-return-check
   (is (= [:event-fx-empty]
-         (mapv :type (:usages (re-frame-form :handle-list "(reg-event-fx ::e/value (fn [_ _] {}))"))))
+         (->> (re-frame-form :handle-list "(reg-event-fx ::e/value (fn [_ _] {}))")
+              :usages
+              (mapv :type)))
       "imported effect event retains empty return finding"))
 
 (deftest event-db-import-keeps-return-check
   (is (= [:event-db-empty]
-         (mapv :type (:usages (re-frame-form :handle-list "(reg-event-db ::e/value (fn [_ _] nil))"))))
+         (->> (re-frame-form :handle-list "(reg-event-db ::e/value (fn [_ _] nil))")
+              :usages
+              (mapv :type)))
       "imported database event retains empty return finding"))
 
 (deftest effect-import-keeps-handler-identity
   (is (= [::re-frame/reg-fx-fn]
-         (mapv :type (:usages (re-frame-form :handle-list "(reg-fx ::e/value save)"))))
+         (->> (re-frame-form :handle-list "(reg-fx ::e/value save)")
+              :usages
+              (mapv :type)))
       "imported effect retains handler identity"))
 
 (deftest dispatch-effect-uses-keyword-import
   (is (= [:app.events/ready]
-         (mapv :kw (:usages (re-frame-form :handle-vector "[:dispatch [::e/ready]]"))))
+         (->> (re-frame-form :handle-vector "[:dispatch [::e/ready]]")
+              :usages
+              (mapv :kw)))
       "dispatch tuple resolves regular alias"))
 
 (deftest dispatch-many-keeps-only-literal-events
   (is (= [:app.events/ready :app.events/saved]
-         (mapv :kw (:usages (re-frame-form :handle-vector
-                                           "[:dispatch-n [[::e/ready] dynamic [event] [::missing/ready] [] [::e/saved]]]"))))
+         (->> (re-frame-form :handle-vector
+                             "[:dispatch-n [[::e/ready] dynamic [event] [::missing/ready] [] [::e/saved]]]")
+              :usages
+              (mapv :kw)))
       "dispatch list ignores dynamic and unresolved events"))
 
 (deftest delayed-dispatch-uses-keyword-import
   (is (= [:app.events/ready]
-         (mapv :kw (:usages (re-frame-form :handle-vector "[:dispatch-later {:ms 10 :dispatch [::e/ready]}]"))))
+         (->> (re-frame-form :handle-vector "[:dispatch-later {:ms 10 :dispatch [::e/ready]}]")
+              :usages
+              (mapv :kw)))
       "delayed event resolves alias after delay option"))
 
 (deftest subscription-signal-uses-keyword-import
   (is (= [:app.events/ready]
-         (mapv :kw (:usages (re-frame-form :handle-token ":<- [::e/ready]"))))
+         (->> (re-frame-form :handle-token ":<- [::e/ready]")
+              :usages
+              (mapv :kw)))
       "signal input resolves regular alias"))
 
 (deftest dynamic-subscription-signal-has-no-static-usage
@@ -310,7 +328,9 @@ x))"}))]
 
 (deftest http-callback-uses-keyword-import
   (is (= [:app.events/ready]
-         (mapv :kw (:usages (re-frame-form :handle-token ":on-success [::e/ready]"))))
+         (->> (re-frame-form :handle-token ":on-success [::e/ready]")
+              :usages
+              (mapv :kw)))
       "http callback resolves regular alias"))
 
 (deftest dynamic-http-callback-has-no-static-usage

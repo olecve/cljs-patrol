@@ -386,12 +386,13 @@
                    (let [key-value (literal-sexpr k)]
                      (cond
                        (and (= :keys key-value) (= :vector (z/tag v)))
-                       (keep (fn [element]
-                               (let [element-value (literal-sexpr element)]
-                                 (when (or (symbol? element-value) (keyword? element-value))
-                                   [(name element-value) (value-of (keyword (namespace element-value)
-                                                                            (name element-value)))])))
-                             (parser/written-child-locs v))
+                       (->> v
+                            parser/written-child-locs
+                            (keep (fn [element]
+                                    (let [element-value (literal-sexpr element)]
+                                      (when (or (symbol? element-value) (keyword? element-value))
+                                        [(name element-value) (value-of (keyword (namespace element-value)
+                                                                                 (name element-value)))])))))
 
                        (and (hiccup/unqualified-symbol-name k) (keyword? (literal-sexpr v)))
                        [[(hiccup/unqualified-symbol-name k) (value-of (literal-sexpr v))]])))))))
@@ -417,8 +418,12 @@
                  (let [{:keys [fixed variadic?]} (split-parameters arity)]
                    (and (= variadic-wanted? variadic?)
                         (if variadic? (<= (count fixed) argument-count) (= argument-count (count fixed))))))]
-    (or (first (filter #(takes? false %) arities))
-        (first (filter #(takes? true %) arities)))))
+    (or (->> arities
+             (filter #(takes? false %))
+             first)
+        (->> arities
+             (filter #(takes? true %))
+             first))))
 
 (defn- caller-arguments
   "Map each name the arity's fixed parameters bind to what the call passes for it, or to nil."
@@ -628,7 +633,9 @@
   roving-tabindex idiom `:tab-index (if active? 0 -1)` is exactly that last case, and
   it is the escape hatch as often as it is not — so it is answered for neither way."
   [attrs]
-  (let [written (remove #{::absent} (map #(written-value attrs %) [:tab-index :tabIndex]))]
+  (let [written (->> [:tab-index :tabIndex]
+                     (map #(written-value attrs %))
+                     (remove #{::absent}))]
     (cond
       (empty? written) :none
       (not (every? integer? written)) :unknown
@@ -663,7 +670,9 @@
   [tag loc]
   (or (contains? hiccup/svg-tags tag)
       (= :svg (some #{:foreignObject :svg}
-                    (map vector-tag-keyword (take-while some? (iterate z/up (some-> loc z/up))))))))
+                    (->> (iterate z/up (some-> loc z/up))
+                         (take-while some?)
+                         (map vector-tag-keyword))))))
 
 (defn- set-boolean-attribute? [value]
   (or (true? value) (and (string? value) (not= "" value))))
@@ -1385,7 +1394,9 @@
   "True when a `(comment …)` encloses loc: code kept for the REPL, which no page renders."
   [loc]
   (boolean (some #(and (= :list (z/tag %)) (= "comment" (some-> % z/down parser/sym-name)))
-                 (take-while some? (rest (iterate z/up loc))))))
+                 (->> (iterate z/up loc)
+                      rest
+                      (take-while some?)))))
 
 (def ^:private shell-consumers
   "Core calls that take a Hiccup vector as data to add children to, rather than render it."
@@ -1452,7 +1463,9 @@
   (let [bindings (z/up call)
         binding-form (some-> bindings z/up)
         elements (some-> bindings parser/written-child-locs vec)
-        index (first (keep-indexed #(when (identical? (z/node %2) (z/node call)) %1) elements))
+        index (->> elements
+                   (keep-indexed #(when (identical? (z/node %2) (z/node call)) %1))
+                   first)
         target (some->> index dec (get elements))
         tag-name (some-> target parser/written-child-locs first parser/raw)
         rebuilds (when tag-name
@@ -1488,7 +1501,9 @@
   child, or a call that an `into` or `conj` call adds a child to that may hold text. Any
   other use, a rendered call or the name passed as a value, may render the shell empty."
   [root fn-name ns-info]
-  (let [uses (filter #(live-use? % fn-name) (take-while (complement z/end?) (iterate z/next root)))]
+  (let [uses (->> (iterate z/next root)
+                  (take-while (complement z/end?))
+                  (filter #(live-use? % fn-name)))]
     (boolean (and (seq uses)
                   (every? (fn [use]
                             (let [call (z/up use)]
@@ -1584,7 +1599,9 @@
   [node]
   (or (contains? #{:quote :syntax-quote} (n/tag node))
       (and (= :list (n/tag node))
-           (= 'quote (some-> (first (remove n/whitespace-or-comment? (n/children node))) literal-value)))))
+           (= 'quote (some-> (->> (n/children node)
+                                  (remove n/whitespace-or-comment?)
+                                  first) literal-value)))))
 
 (defn- scan-file-literals [root-node]
   (let [literals (volatile! (transient {}))
@@ -2407,7 +2424,9 @@
                                                     :hint (unreferenced-id-hint (:id %)))
                                              (:schema-note %))
                                             :schema-note :id)))
-        separators-in-run (count (filter #(= ::focusable-separator (:type %)) (or usages-in-run usages)))
+        separators-in-run (->> (or usages-in-run usages)
+                               (filter #(= ::focusable-separator (:type %)))
+                               count)
         unnamed-separators (when (< 1 separators-in-run)
                              (->> (::focusable-separator by-type)
                                   (filter :unnamed?)

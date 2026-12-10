@@ -57,7 +57,9 @@
                  [:webapp.pseudo-styles/card-section-attrs ":&:first-child" ""]
                  [:webapp.pseudo-styles/card-section-attrs ":&:last-child" ""]
                  [:webapp.pseudo-styles/tab-style ":&:focus-visible>svg" ""]}
-               (set (map (juxt :kw :selector :block) findings)))
+               (->> findings
+                    (map (juxt :kw :selector :block))
+                    set))
             "the map of a nested selector block carries the same fault as the base map")))
 
     (testing "reads a style declaration whose name carries metadata"
@@ -75,7 +77,9 @@
         (is (= #{[:webapp.pseudo-styles/badge-marker-attrs [":&:before" ":&:after"] ""]
                  [:webapp.pseudo-styles/menu-item-style [":&:before" ":&:after"] ":.icon"]
                  [:webapp.pseudo-styles/callout-style [":&:hover" ":&:focus" ":&:focus-visible"] ""]}
-               (set (map (juxt :kw :selectors :block) findings)))
+               (->> findings
+                    (map (juxt :kw :selectors :block))
+                    set))
             "a self-pseudo chain nested under another selector is the same defect")))
 
     (testing "does not flag a self-selector chained with a descendant class"
@@ -97,7 +101,9 @@
       (let [findings (:redundant-into-hiccup reagent-result)]
         (is (= 7 (count findings)))
         (is (= #{:ul :<> :p :tbody (symbol "card-body") (symbol "pseudo-styles/panel-style")}
-               (set (map :kw findings))))))
+               (->> findings
+                    (map :kw)
+                    set)))))
 
     (testing "does not flag plain-Clojure into forms"
       (let [forms (->> reagent-result :redundant-into-hiccup (map :form) set)]
@@ -134,18 +140,24 @@
       (is (= ["[:<> {} [:span \"Saved\"] [accept-button]]"
               "[:<> {} (when unsaved? [:span \"Unsaved\"])]"
               "[:<> {} busy-reason [spinner]]"]
-             (map :form (:empty-fragment-props reagent-result)))
+             (->> reagent-result
+                  :empty-fragment-props
+                  (map :form)))
           "a keyed fragment is left alone"))
 
     (testing "detects a fragment around a single element"
       (is (= ["[:<> [:ul {:class \"list\"} (for [x items] ^{:key x} [:li x])]]"
               "[:<> [panel {:mode :search}]]"]
-             (map :form (:redundant-fragment reagent-result)))
+             (->> reagent-result
+                  :redundant-fragment
+                  (map :form)))
           "a fragment handed to a call as data, or one around several children, is left alone"))
 
     (testing "detects a let binding holding a component written inline"
       (is (= ["actions holds 2 elements with event handlers. Make it a component of its own."]
-             (map :hint (:inline-component reagent-result)))
+             (->> reagent-result
+                  :inline-component
+                  (map :hint)))
           "a binding holding one element with a handler is left alone"))
 
     (testing "detects duplicate subscription registration"

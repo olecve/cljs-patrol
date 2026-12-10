@@ -35,7 +35,9 @@
   (let [file-system (-> sources first :path fs/file-system-of)
         sections (for [group-idx (range (count enabled-groups))
                        :let [group (nth enabled-groups group-idx)
-                             merged (merge-results (map #(nth (:group-results %) group-idx) run-results))
+                             merged (->> run-results
+                                         (map #(nth (:group-results %) group-idx))
+                                         merge-results)
                              guides (group/guides group)]
                        [issue-key items] (sort-by key merged)
                        :when (and (sequential? items) (seq items))
@@ -44,11 +46,15 @@
                    (section file-system title guide items))
         summary (for [group-idx (range (count enabled-groups))
                       :let [group (nth enabled-groups group-idx)
-                            merged (merge-results (map #(nth (:group-results %) group-idx) run-results))]
+                            merged (->> run-results
+                                        (map #(nth (:group-results %) group-idx))
+                                        merge-results)]
                       [label count] (group/summary-lines group merged)]
                   (str "| " label " | " count " |"))
         output (str "# cljs-patrol report\n\n"
-                    (str/join "\n" (remove nil? sections))
+                    (->> sections
+                         (remove nil?)
+                         (str/join "\n"))
                     "\n## Summary\n\n"
                     "| Category | Count |\n| --- | --- |\n"
                     (str/join "\n" summary) "\n")]

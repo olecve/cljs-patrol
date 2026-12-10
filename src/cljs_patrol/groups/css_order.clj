@@ -44,7 +44,9 @@
   (loop [[property & remaining] (rest ordered)
          seen [(first ordered)]]
     (when property
-      (if-let [outranked (first (filter #(> (:rank %) (:rank property)) seen))]
+      (if-let [outranked (->> seen
+                              (filter #(> (:rank %) (:rank property)))
+                              first)]
         {:property property
          :expected-before outranked
          :found-after (peek seen)}
@@ -60,7 +62,9 @@
   Sorting is stable, so properties the table does not rank keep their relative places at the end
   rather than being shuffled into an order nothing actually asked for."
   [ordered]
-  (mapv :key (sort-by :rank ordered)))
+  (->> ordered
+       (sort-by :rank)
+       (mapv :key)))
 
 (defn- order-hint [ordered]
   (let [keys (expected-order ordered)
@@ -104,7 +108,9 @@
   (let [{:keys [package]} (get orders/sources order)]
     (str "Style map properties are out of the order " package " defines. Move the reported property "
          "as the hint says, or pick another table with {:css-order {:order :smacss}} in "
-         ".cljs-patrol/config.edn or --css-order: " (str/join ", " (map name orders/names)) ".")))
+         ".cljs-patrol/config.edn or --css-order: " (->> orders/names
+                                                         (map name)
+                                                         (str/join ", ")) ".")))
 
 (defrecord CssOrderGroup [order]
   group/RuleGroup

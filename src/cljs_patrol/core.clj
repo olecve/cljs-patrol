@@ -87,9 +87,13 @@
   Public because tools.cli derives each option's id from its string, so the only thing
   tying a flag to the key the rest of the code reads is text a test should be able to see."
   [[nil "--only GROUPS" "Enable only these groups (comma-separated)"
-    :parse-fn #(set (map keyword (str/split % #",")))]
+    :parse-fn #(->> (str/split % #",")
+                    (map keyword)
+                    set)]
    [nil "--disable GROUPS" "Disable these groups (comma-separated)"
-    :parse-fn #(set (map keyword (str/split % #",")))]
+    :parse-fn #(->> (str/split % #",")
+                    (map keyword)
+                    set)]
    [nil "--disable-rules RULES" "Disable these rules (comma-separated); overrides :disabled-rules"
     :id :disabled-rules
     :parse-fn #(->> (str/split % #",") (remove str/blank?) (map keyword) set)]
@@ -106,8 +110,13 @@
     "Comma-separated list of tiers (bugs/deprecations/cleanup), rule keys, or 'all'"]
    [nil "--css-order ORDER"
     (str "Property-order table for the css-order group: "
-         (str/join ", " (map name orders/names)) " (default " (name orders/default-order) ")")
+         (->> orders/names
+              (map name)
+              (str/join ", ")) " (default " (name orders/default-order) ")")
     :parse-fn keyword]
+   [nil "--higher-order-weight N" "Weight of higher-order core calls; overrides :idioms :higher-order-weight"
+    :parse-fn parse-long
+    :validate [pos-int? "Must be a positive integer"]]
    [nil "--[no-]experimental-clj" "Experimental: also read .clj files (docstrings, tests, layout, idioms and comments groups only)"]
    [nil "--jobs N" "Files to analyze at once, at most 256 (default: the number of processors; 1 reads them one at a time)"
     :parse-fn parse-long
@@ -118,17 +127,21 @@
    ["-h" "--help"]])
 
 (defn- filter-result [result file-system files-set]
-  (into {} (map (fn [[k v]]
-                  [k (if (sequential? v)
-                       (filterv #(contains? files-set (fs/normalized-absolute (fs/path file-system (:file %)))) v)
-                       v)]) result)))
+  (->> result
+       (map (fn [[k v]]
+              [k (if (sequential? v)
+                   (filterv #(contains? files-set (fs/normalized-absolute (fs/path file-system (:file %)))) v)
+                   v)]))
+       (into {})))
 
 (defn- filter-run-results
   "Keep the findings of run-results that are in one of `files`, the texts of `--files`, on `file-system`.
 
   A text that names no file, such as the empty string, keeps no finding."
   [run-results file-system files]
-  (let [files-set (set (keep #(some-> (fs/parse-path file-system %) fs/normalized-absolute) files))]
+  (let [files-set (->> files
+                       (keep #(some-> (fs/parse-path file-system %) fs/normalized-absolute))
+                       set)]
     (mapv (fn [rr]
             (update rr :group-results #(mapv (fn [r] (filter-result r file-system files-set)) %)))
           run-results)))
@@ -237,21 +250,29 @@
   ([sources enabled-groups recorder jobs files]
    (let [file-system (some-> sources first :path fs/file-system-of) ; mutate: skip first: sources in a run share a file system
          file-id #(fs/normalized-absolute (fs/path file-system %))
-         report-files (when files (set (keep #(some-> (fs/parse-path file-system %) fs/normalized-absolute) files)))
+         report-files (when files (->> files
+                                       (keep #(some-> (fs/parse-path file-system %) fs/normalized-absolute))
+                                       set))
          reportable-file? (if files #(contains? report-files (file-id %)) (constantly true))
          parsed (mapv #(parser/analyze-project % enabled-groups recorder jobs) sources)
          file-entry (juxt (comp file-id :file) identity)
-         run-files (into {} (map file-entry) (mapcat :file-results parsed))]
+         run-files (->> parsed
+                        (mapcat :file-results)
+                        (into {} (map file-entry)))]
      (mapv (fn [source {:keys [declarations dynamic-sites usages file-results]}]
              (let [evidence (vals (into run-files (map file-entry) file-results))]
                (analyze-groups source
                                {:declarations declarations
-                                :declarations-in-run (vec (mapcat :declarations evidence))
+                                :declarations-in-run (->> evidence
+                                                          (mapcat :declarations)
+                                                          vec)
                                 :file-key #(some-> % file-id str)
                                 :reportable-file? reportable-file?
                                 :dynamic-sites dynamic-sites
                                 :usages usages
-                                :usages-in-run (vec (mapcat :usages evidence))}
+                                :usages-in-run (->> evidence
+                                                    (mapcat :usages)
+                                                    vec)}
                                enabled-groups
                                recorder)))
            sources
@@ -322,7 +343,9 @@
         baselined? #(= "baseline" (:severity %))]
     {:findings (cond->> findings
                  quiet? (remove baselined?))
-     :present (count (filter baselined? findings))}))
+     :present (->> findings
+                   (filter baselined?)
+                   count)}))
 
 (def ^:private slowest-files-shown 10)
 
@@ -385,7 +408,9 @@
         :edn (edn-reporter/print-baseline-report
               sources new-issues present fixed exit-code
               fail-on-rules rule->tier)
-        :html (let [blocking-count (count (filter #(contains? fail-on-rules (:rule %)) new-issues))
+        :html (let [blocking-count (->> new-issues
+                                        (filter #(contains? fail-on-rules (:rule %)))
+                                        count)
                     warning-count (- (count new-issues) blocking-count)]
                 (html-reporter/write-baseline-report
                  enabled-groups run-results (:report-path opts)
@@ -436,6 +461,11 @@
                 (println (str "Error: " (baseline/not-found-message text)))
                 (exit! opts 1))))))
 
+(defn- override-higher-order-weight [config options]
+  (if-let [weight (:higher-order-weight options)]
+    (update config :idioms #(assoc (if (map? %) % {}) :higher-order-weight weight))
+    config))
+
 (defn -main [& args]
   (let [{:keys [options arguments errors summary]} (cli/parse-opts args cli-options)
         recorder (when (:timings options) (timings/recorder))]
@@ -462,8 +492,10 @@
       (println "Error: --baseline-write cannot be used with --files (would write a partial baseline).")
       (exit! nil 1))
     (let [file-system (FileSystems/getDefault)
-          config (cond-> (baseline/read-config (fs/path file-system baseline/default-config-path))
-                   (:css-order options) (assoc-in [:css-order :order] (:css-order options)))
+          config (override-higher-order-weight
+                  (cond-> (baseline/read-config (fs/path file-system baseline/default-config-path))
+                    (:css-order options) (assoc-in [:css-order :order] (:css-order options)))
+                  options)
           base-opts (baseline/merge-config
                      config
                      (select-keys options [:only :disable :disabled-rules :output :files
@@ -497,14 +529,18 @@
         (println "Error: no source directories specified")
         (exit! nil 1))
       (when-let [missing (seq (remove #(some-> (:path %) fs/exists?) sources))]
-        (println (str "Error: no such path: " (str/join ", " (map :text missing))))
+        (println (str "Error: no such path: " (->> missing
+                                                   (map :text)
+                                                   (str/join ", "))))
         (exit! nil 1))
       (let [baseline-file (start-baseline-file opts sources)]
         (when clj?
           (binding [*out* *err*]
             (if-let [reading (seq (clj-reading-groups enabled-groups))]
               (println (str "Experimental: reading .clj files with "
-                            (str/join " and " (map (comp name group/group-id) reading))
+                            (->> reading
+                                 (map (comp name group/group-id))
+                                 (str/join " and "))
                             "."))
               (println (str "WARN: --experimental-clj does nothing here. No enabled group reads .clj; "
                             "the groups that can are docstrings, tests, layout, idioms and comments.")))))

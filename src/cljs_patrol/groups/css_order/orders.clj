@@ -57,5 +57,7 @@
     (contains? sources order) order
     :else (binding [*out* *err*]
             (println (str "WARN: unknown css-order table " order "; using " default-order
-                          ". Available: " (str/join ", " (map name names))))
+                          ". Available: " (->> names
+                                               (map name)
+                                               (str/join ", "))))
             default-order)))

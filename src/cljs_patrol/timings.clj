@@ -97,7 +97,9 @@
     {:files (->> (:files state)
                  (map (fn [{:keys [file parse walk handlers]}]
                         {:file file
-                         :handlers (reduce + 0 (vals handlers))
+                         :handlers (->> handlers
+                                        vals
+                                        (reduce + 0))
                          :parse parse
                          :total (+ parse walk)}))
                  (sort-by :total >)
@@ -143,10 +145,11 @@
   (concat
    ["Timings (parse, walk and handlers add up over files):"]
    (table ["phase" "time" "share"]
-          (concat (map (fn [phase]
-                         (let [nanos (get phases phase)]
-                           [(name phase) (seconds nanos) (share nanos total)]))
-                       (filter #(contains? phases %) phase-order))
+          (concat (->> phase-order
+                       (filter #(contains? phases %))
+                       (map (fn [phase]
+                              (let [nanos (get phases phase)]
+                                [(name phase) (seconds nanos) (share nanos total)]))))
                   [["total" (seconds total) ""]]))
    [""]
    (table ["group" "handlers" "analyze" "total"]

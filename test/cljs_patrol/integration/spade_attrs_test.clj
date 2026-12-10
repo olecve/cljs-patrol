@@ -51,7 +51,9 @@
       (is (flagged? "icon-attrs")))
 
     (testing "reports a defattrs once for several calls read as data"
-      (is (= 1 (count (filter #{"repeated-attrs"} flagged)))))
+      (is (= 1 (->> flagged
+                    (filter #{"repeated-attrs"})
+                    count))))
 
     (testing "does not flag a call passed on whole"
       (is (not-any? flagged? ["whole-props-attrs" "component-props-attrs" "passed-attrs" "variant-attrs" "prop-attrs"

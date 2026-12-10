@@ -130,8 +130,12 @@
   The arities are those [[arity-nodes]] finds; the body holds the forms after the parameters, in order."
   [start]
   (let [locs (take-while some? (iterate z/right start))]
-    (for [opening (arity-nodes (map z/node locs))
-          :let [loc (first (filter #(identical? opening (z/node %)) locs))
+    (for [opening (->> locs
+                       (map z/node)
+                       arity-nodes)
+          :let [loc (->> locs
+                         (filter #(identical? opening (z/node %)))
+                         first)
                 params (if (contains? #{:list :fn} (n/tag opening)) (z/down loc) loc)]]
       {:params (unwrap-meta params)
        :body (parser/right-siblings params)})))
@@ -207,8 +211,9 @@
           (= :vector (n/tag node)) [(binding-scope children node remaining)]
           (and (contains? #{:list :fn} (n/tag node))
                (= :vector (some-> node children first unwrap-meta-node n/tag)))
-          (mapcat #(function-scopes children (children (unwrap-meta-node %)))
-                  (filter #(contains? #{:list :fn} (n/tag (unwrap-meta-node %))) remaining))
+          (->> remaining
+               (filter #(contains? #{:list :fn} (n/tag (unwrap-meta-node %))))
+               (mapcat #(function-scopes children (children (unwrap-meta-node %)))))
           :else (recur (next remaining)))))))
 
 (defn- form-scopes [loc children]
@@ -233,13 +238,18 @@
 
       (= "letfn" head-name)
       (let [definitions (map unwrap-meta-node (children (unwrap-meta-node (first arguments))))]
-        (cons {:names (set (mapcat #(binding-names (first (children %)) children) definitions))
-               :regions (concat definitions (rest arguments))}
-              (mapcat #(functions (rest (children %))) definitions)))
+        (->> definitions
+             (mapcat #(functions (rest (children %))))
+             (cons {:names (->> definitions
+                                (mapcat #(binding-names (first (children %)) children))
+                                set)
+                    :regions (concat definitions (rest arguments))})))
 
       (= "as->" head-name)
       ;; A surrounding macro can supply an unwritten argument; either symbol may be the name.
-      (for [[binding & remaining] (take 2 (take-while seq (iterate rest arguments)))
+      (for [[binding & remaining] (->> (iterate rest arguments)
+                                       (take-while seq)
+                                       (take 2))
             :when (symbol? (some-> binding unwrap-meta-node token-value))]
         (binding-scope children binding remaining))
 
@@ -340,8 +350,9 @@
 (defn form-bound-names
   "Return names bound by form on either platform, regardless of region."
   [loc]
-  (into #{} (mapcat :names)
-        (mapcat #(cached-form-scopes loc %) [:clj :cljs])))
+  (->> [:clj :cljs]
+       (mapcat #(cached-form-scopes loc %))
+       (into #{} (mapcat :names))))
 
 (defn binding-scopes
   "Return enclosing forms that bind bare name at loc, with their active platforms.

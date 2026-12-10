@@ -744,7 +744,9 @@
           "only top-level def remembered"))))
 
 (defn- result-strings
-  ([source] (mapv z/string (hiccup/result-locs (z/of-string source))))
+  ([source] (->> (z/of-string source)
+                 hiccup/result-locs
+                 (mapv z/string)))
   ([ns-info source] (mapv z/string (hiccup/result-locs (z/of-string source) ns-info))))
 
 (deftest result-locs-reads-heads-by-name-without-ns-info

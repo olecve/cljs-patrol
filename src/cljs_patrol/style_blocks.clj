@@ -20,7 +20,9 @@
   "Zlocs of a nested selector vector up to its style map.
   Garden reads those as the selector; the map and anything after it is the body."
   [vector-loc]
-  (take-while #(not= :map (z/tag %)) (parser/child-locs vector-loc)))
+  (->> vector-loc
+       parser/child-locs
+       (take-while #(not= :map (z/tag %)))))
 
 (defn selector-label [vector-loc]
   (->> vector-loc selector-head (map parser/raw) (str/join " ")))
@@ -35,15 +37,18 @@
 (defn nested-vectors
   "Every vector under `loc`, depth-first, without descending into style maps."
   [loc]
-  (mapcat (fn [child]
-            (case (z/tag child)
-              :map nil
-              :vector (cons child (nested-vectors child))
-              (nested-vectors child)))
-          (parser/child-locs loc)))
+  (->> loc
+       parser/child-locs
+       (mapcat (fn [child]
+                 (case (z/tag child)
+                   :map nil
+                   :vector (cons child (nested-vectors child))
+                   (nested-vectors child))))))
 
 (defn selector-blocks [loc]
-  (filter selector-block? (nested-vectors loc)))
+  (->> loc
+       nested-vectors
+       (filter selector-block?)))
 
 (defn style-maps
   "Every map literal Spade reads as a style body, tagged with the selector path above it.
@@ -53,10 +58,11 @@
   something this can read."
   ([loc] (style-maps loc ""))
   ([loc selector]
-   (mapcat (fn [child]
-             (case (z/tag child)
-               :map [{:map-loc child
-                      :selector selector}]
-               :vector (style-maps child (str/trim (str selector " " (selector-label child))))
-               nil))
-           (parser/child-locs loc))))
+   (->> loc
+        parser/child-locs
+        (mapcat (fn [child]
+                  (case (z/tag child)
+                    :map [{:map-loc child
+                           :selector selector}]
+                    :vector (style-maps child (str/trim (str selector " " (selector-label child))))
+                    nil))))))

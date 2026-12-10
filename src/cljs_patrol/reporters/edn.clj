@@ -15,8 +15,10 @@
     item))
 
 (defn- with-absolute-file-paths [file-system result]
-  (into {} (map (fn [[k v]]
-                  [k (if (sequential? v) (mapv #(with-absolute-file-path file-system %) v) v)]) result)))
+  (->> result
+       (map (fn [[k v]]
+              [k (if (sequential? v) (mapv #(with-absolute-file-path file-system %) v) v)]))
+       (into {})))
 
 (defn- merge-results [results]
   (apply merge-with (fn [a b] (if (sequential? a) (into a b) b)) results))
@@ -41,14 +43,21 @@
    (print-report enabled-groups sources run-results nil))
   ([enabled-groups sources run-results fail-on-rules]
    (let [file-system (-> sources first :path fs/file-system-of)
-         merged (into {} (map-indexed (fn [g-idx g]
-                                        [(group/group-id g)
-                                         (with-absolute-file-paths
-                                           file-system
-                                           (merge-results (map #(nth (:group-results %) g-idx) run-results)))])
-                                      enabled-groups))
-         suggestions (into {} (map (fn [g] [(group/group-id g) (group/suggestions g)]) enabled-groups))
-         docs (into {} (map (fn [g] [(group/group-id g) (group/docs-urls g)]) enabled-groups))
+         merged (->> enabled-groups
+                     (map-indexed (fn [g-idx g]
+                                    [(group/group-id g)
+                                     (with-absolute-file-paths
+                                       file-system
+                                       (->> run-results
+                                            (map #(nth (:group-results %) g-idx))
+                                            merge-results))]))
+                     (into {}))
+         suggestions (->> enabled-groups
+                          (map (fn [g] [(group/group-id g) (group/suggestions g)]))
+                          (into {}))
+         docs (->> enabled-groups
+                   (map (fn [g] [(group/group-id g) (group/docs-urls g)]))
+                   (into {}))
          output (merge {:source-dirs (absolute-dirs sources)
                         :results merged
                         :suggestions suggestions
@@ -70,9 +79,15 @@
    (print-baseline-report sources new-issues baseline-issues fixed-issues exit-code nil nil))
   ([sources new-issues baseline-issues fixed-issues exit-code fail-on-rules rule->tier]
    (let [abs-dirs (absolute-dirs sources)
-         new-sorted (vec (sort-by str new-issues))
-         baseline-sorted (vec (sort-by str baseline-issues))
-         fixed-sorted (vec (sort-by str fixed-issues))
+         new-sorted (->> new-issues
+                         (sort-by str)
+                         vec)
+         baseline-sorted (->> baseline-issues
+                              (sort-by str)
+                              vec)
+         fixed-sorted (->> fixed-issues
+                           (sort-by str)
+                           vec)
          tier? (boolean rule->tier)
          blocking-pred (if (seq fail-on-rules)
                          #(contains? fail-on-rules (:rule %))
@@ -82,6 +97,10 @@
                  :baseline-issues (if tier? (with-tier baseline-sorted rule->tier) baseline-sorted)
                  :fixed-issues (if tier? (with-tier fixed-sorted rule->tier) fixed-sorted)
                  :exit-code exit-code
-                 :blocking-count (count (filter blocking-pred new-sorted))
-                 :warning-count (count (remove blocking-pred new-sorted))}]
+                 :blocking-count (->> new-sorted
+                                      (filter blocking-pred)
+                                      count)
+                 :warning-count (->> new-sorted
+                                     (remove blocking-pred)
+                                     count)}]
      (println (pr-str output)))))
