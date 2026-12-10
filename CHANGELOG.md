@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.0.69] - 2026-12-10
+
+* Suggest no bang-binding name that the body binds again by @olecve in https://github.com/olecve/cljs-patrol/pull/214
+* Count higher-order calls as two and flag threads with too few steps by @olecve in https://github.com/olecve/cljs-patrol/pull/215
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.68...v0.0.69
+
 ## [v0.0.68] - 2026-12-08
 
 * Bump mutacio-clj to v0.1.6 by @olecve in https://github.com/olecve/cljs-patrol/pull/211
