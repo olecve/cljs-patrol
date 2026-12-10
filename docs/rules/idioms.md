@@ -193,14 +193,16 @@ output arrow of a weighted hint. This gives up findings when the file cannot est
 Every ancestor must establish an evaluated position. Core function calls qualify. These core forms qualify where they
 normally evaluate their arguments or bodies: `let`, `letfn`, `loop`, `if`, `if-not`, `when`, `when-not`, `when-let`,
 `if-let`, `when-some`, `if-some`, `do`, `cond`, `and`, `or`, `fn`, `defn`, `defn-`, `def`, `defonce`, result branches of
-`case`, bodies of `doseq` and `for`, and bodies of `try`, `catch` and `finally`. `clojure.test/is` and
-`clojure.test/testing` also qualify. Vectors, maps and sets inherit their ancestors' context. Project calls, unknown
-heads and all other macros stay written: a macro may treat an argument as data. Threads and other threading macros also
-stay written because they insert arguments.
+`case`, bodies of `doseq` and `for`, and bodies of `try`, `catch` and `finally`. `clojure.test/testing` also qualifies.
+Vectors and map values inherit their ancestors' context. Set elements, map keys and operands of `clojure.test/is` stay
+written to preserve readable literals and assertion dispatch. Core ancestors require no project definition of that name
+in the file's namespace. Project calls, unknown heads and all other macros stay written: a macro may treat an argument
+as data. Threads and other threading macros also stay written because they insert arguments.
 
 Reader conditionals and splices, metadata, namespaced maps, quoting, discards and comments in the thread or an enclosing
 form prevent a rewrite. Interop steps, macro steps, unknown initial calls, empty-list initial values and unsupported
-argument counts also stay written.
+argument counts also stay written. Any bare step named by the higher-order function list stays written at every weight,
+because moving that name into a call head can change the other rule's count.
 
 ```clojure
 ;; flagged: binding initializer evaluates normally

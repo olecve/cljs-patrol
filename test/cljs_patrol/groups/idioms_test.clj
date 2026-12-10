@@ -4,6 +4,7 @@
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.idioms :as idioms]
    [cljs-patrol.heads :as heads]
+   [cljs-patrol.memory-fs :as memory-fs]
    [cljs-patrol.parser :as parser]
    [clojure.edn :as edn]
    [clojure.string :as str]
@@ -2885,6 +2886,14 @@
   (parse (idioms/make-group {:higher-order-weight weight})
          (parser/find-ns-info (z/of-string source)) "sample.cljc" [source]))
 
+(defn- replace-finding [source finding]
+  (loop [loc (z/of-string source)]
+    (cond
+      (z/end? loc) (throw (ex-info "finding position absent" finding))
+      (= [(:row finding) (:col finding)] (parser/position loc))
+      (z/root-string (z/replace loc (z/node (z/of-string (:rewrite finding)))))
+      :else (recur (z/next loc)))))
+
 (deftest short-thread-and-nested-call-chain-agree
   (doseq [weight [1 2]
           [nested thread] [["(inc (count rows))" "(-> rows count inc)"]
@@ -2921,16 +2930,15 @@
                                  "(do (defn map [_ xs] xs)) (->> [1 2] (map inc) distinct)")]
                            ["(get rows #^String k)" "(-> rows (get #^String k))"]
                            ["(get rows ^String k)" "(-> rows (get ^String k))"]]]
-    (let [g (idioms/make-group {:higher-order-weight weight})
-          nested-findings (:nested-call-chain (source-result weight nested))
+    (let [nested-findings (:nested-call-chain (source-result weight nested))
           thread-findings (:short-thread (source-result weight thread))]
       (is (not (and (seq nested-findings) (seq thread-findings)))
           "nested chain and equivalent thread never both produce findings")
       (doseq [finding thread-findings]
-        (is (empty? (:nested-call-chain (parse g [(:rewrite finding)])))
+        (is (empty? (:nested-call-chain (source-result weight (replace-finding thread finding))))
             "reported thread rewrites below nested threshold"))
       (doseq [finding nested-findings]
-        (is (empty? (:short-thread (parse g [(:rewrite finding)])))
+        (is (empty? (:short-thread (source-result weight (replace-finding nested finding))))
             "reported nested chain rewrites above short-thread threshold")))))
 
 (deftest short-thread-leaves-other-thread-macros-alone
@@ -3194,6 +3202,8 @@
         scope-visits (atom 0)
         scans (atom 0)
         renders (atom 0)
+        argument-slots (atom 0)
+        arguments (var-get #'idioms/call-arguments)
         late-heads (atom 0)
         children n/children
         local? heads/locally-bound?
@@ -3202,7 +3212,11 @@
         render (var-get #'idioms/thread-nesting)
         describe (var-get #'idioms/describe-head)
         result (with-redefs-fn
-                 {#'heads/cached-form-scopes (fn [& args]
+                 {#'idioms/call-arguments (fn [& args]
+                                            (let [result (apply arguments args)]
+                                              (swap! argument-slots + (count result))
+                                              result))
+                  #'heads/cached-form-scopes (fn [& args]
                                                (map (fn [scope] (swap! scope-visits inc) scope)
                                                     (apply cached-scopes args)))
                   #'n/children (fn [node] (swap! visits inc) (children node))
@@ -3219,6 +3233,7 @@
      :scope-visits @scope-visits
      :scans @scans
      :renders @renders
+     :argument-slots @argument-slots
      :late-heads @late-heads}))
 
 (deftest short-thread-long-flat-thread-linear-work
@@ -3422,11 +3437,11 @@
                   "(defn size [xs] (-> xs count))" "(defn- size [xs] (-> xs count))"
                   "(def n (-> rows count))" "(defonce n (-> rows count))"
                   "(doseq [xs rows] (-> xs count))" "(for [xs rows] (-> xs count))"
-                  "(clojure.test/is (-> rows count))" "(clojure.test/testing \"size\" (-> rows count))"
+                  "(clojure.test/testing \"sizes\" (-> rows count))" "(clojure.test/testing \"size\" (-> rows count))"
                   "(try (-> rows count) (catch Exception e 0))"
                   "(try nil (catch Exception e (-> rows count)))"
                   "(try nil (finally (-> rows count)))"
-                  "(vector {:size #{(-> rows count)}})"]]
+                  "(vector {:size [(-> rows count)]})"]]
     (is (= 1 (count (:short-thread (source-result 1 source))))
         (str "evaluated position permits rewrite: " source))))
 
@@ -3545,3 +3560,94 @@
         "disabled bonuses still count ordinary calls as one")
     (is (= 1 (count (:nested-call-chain (source-result 2 source))))
         "disabled bonuses preserve existing default chain")))
+
+(deftest short-thread-shorthand-enclosing-call
+  (doseq [source ["#(inc (-> % count inc))" "(fn [xs] (inc (-> xs count inc)))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "function body counts enclosing call before offering rewrite"))
+  (let [source "#(inc (-> % count))"
+        finding (first (:short-thread (source-result 1 source)))]
+    (is (= "#(inc (count %))" (replace-finding source finding))
+        "replacement retains original shorthand function")
+    (is (empty? (:nested-call-chain (source-result 1 (replace-finding source finding))))
+        "replacement inside original function remains below threshold")))
+
+(deftest short-thread-bare-weighted-step
+  (doseq [weight [1 2 3]
+          function ["map" "clojure.core/map" "cljs.core/map" "filter"]]
+    (is (empty? (:short-thread (source-result weight (str "(->> rows (map :id) set " function ")"))))
+        "bare weighted name prevents rewrite at every weight"))
+  (is (= ["(count rows)"] (short-rewrites ["(-> rows count)"]))
+      "ordinary bare function remains eligible"))
+
+(deftest short-thread-set-element
+  (is (empty? (:short-thread
+               (source-result 1 "(let [a (atom 0)] #{(-> [(swap! a inc)] first) (first [(swap! a inc)])})")))
+      "set elements retain distinct written forms"))
+
+(deftest short-thread-map-key
+  (is (empty? (:short-thread
+               (source-result 1 "{(-> rows count) :first (count rows) :second}")))
+      "map keys retain distinct written forms")
+  (is (= ["(count rows)"] (short-rewrites ["{:size (-> rows count)}"]))
+      "map value remains eligible"))
+
+(deftest short-thread-assertion-operand
+  (doseq [source ["(clojure.test/is (-> {:ok true} :ok))"
+                  "(ns sample (:require [clojure.test :as t])) (t/is (-> {:ok true} :ok))"
+                  "(ns sample (:require [clojure.test :refer [is]])) (is (-> {:ok true} :ok))"
+                  "(ns sample (:require [clojure.test :refer [is] :rename {is check}])) (check (-> {:ok true} :ok))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "assertion dispatch retains written operand head")))
+
+(defn- project-result [weight files]
+  (with-open [file-system (memory-fs/unix)]
+    (doseq [[file source] files]
+      (memory-fs/write! (memory-fs/path file-system "/work/src" file) source))
+    (let [g (idioms/make-group {:higher-order-weight weight} true)]
+      (group/analyze g (parser/analyze-project (memory-fs/typed (memory-fs/path file-system "/work/src")) [g])))))
+
+(deftest short-thread-loaded-enclosing-macro
+  (doseq [definition ["(defmacro vector [x] (list 'quote x))" "(defn vector [x] x)" "(def vector identity)"]]
+    (is (empty? (:short-thread
+                 (project-result 1 {"macros.clj" (str "(ns sample) " definition)
+                                    "source.clj" "(ns sample) (load-file \"macros.clj\") (vector [(-> xs count)])"})))
+        "project definition prevents core ancestor assumption"))
+  (is (= 1 (count (:short-thread
+                   (project-result 1 {"source.clj" "(ns sample) (vector [(-> xs count)])"}))))
+      "absent project definition permits core ancestor"))
+
+(deftest higher-order-weight-loaded-arrow
+  (is (empty? (:nested-call-chain
+               (project-result 2 {"defs.clj" "(ns sample) (defn ->> [& args] :changed)"
+                                  "source.clj" "(ns sample) (load-file \"defs.clj\") (distinct (map inc rows))"})))
+      "project arrow definition prevents weighted hint"))
+
+(deftest higher-order-weight-loaded-function
+  (is (empty? (:nested-call-chain
+               (project-result 2 {"defs.clj" "(ns sample) (def map identity)"
+                                  "source.clj" "(ns sample) (load-file \"defs.clj\") (distinct (clojure.core/map inc rows))"})))
+      "project definition conservatively prevents core bonus"))
+
+(deftest short-thread-bindings-and-bare-steps-linear-work
+  (let [size 120
+        bindings (->> size range (map #(str "x" % " 0")) (str/join " "))
+        {:keys [result scope-visits visits]} (thread-work (str "(let [" bindings "] (-> 0 "
+                                                               (str/join " " (repeat size "inc")) "))"))]
+    (is (empty? (:short-thread result))
+        "long bound thread stays written")
+    (is (<= scope-visits (* 10 size))
+        "binding membership is read once per enclosing form")
+    (is (<= visits (* 150 size))
+        "node visits stay linear with bindings and bare steps")))
+
+(deftest short-thread-shorthand-siblings-linear-work
+  (doseq [form ["#(-> % inc)" "(fn [x] (-> x inc))" "(-> x inc)"]]
+    (let [size 120
+          {:keys [result visits argument-slots]} (thread-work (str "(vector " (str/join " " (repeat size form)) ")"))]
+      (is (= size (count (:short-thread result)))
+          "independent siblings each receive hint")
+      (is (<= argument-slots (* 20 size))
+          "function boundary and shared parent cache keep argument reads linear")
+      (is (<= visits (* 150 size))
+          "node visits stay linear for wide parent"))))

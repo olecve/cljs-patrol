@@ -337,6 +337,12 @@
         (.put cache node scopes)
         scopes))))
 
+(defn form-bound-names
+  "Return names bound by form on either platform, regardless of region."
+  [loc]
+  (into #{} (mapcat :names)
+        (mapcat #(cached-form-scopes loc %) [:clj :cljs])))
+
 (defn binding-scopes
   "Return enclosing forms that bind bare name at loc, with their active platforms.
 
