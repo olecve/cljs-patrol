@@ -141,6 +141,14 @@
       (is (= expected (count findings))
           "cli weight replaces configured weight and preserves other idioms settings"))))
 
+(deftest higher-order-weight-option-replaces-non-map-idioms-setting
+  (let [{:keys [exit out]} (run-weight-project {:idioms false} ["--higher-order-weight" "2"])
+        findings (get-in (edn/read-string out) [:results :idioms :nested-call-chain])]
+    (is (= 0 exit)
+        "non-map idioms setting does not stop analysis")
+    (is (= 1 (count findings))
+        "cli weight applies over non-map idioms setting")))
+
 (deftest higher-order-weight-option-rejects-invalid-value
   (doseq [value ["0" "-2" "abc" "1.5" "" "99999999999999999999"]]
     (let [{:keys [exit out err]} (run-main "--higher-order-weight" value "missing-source")]

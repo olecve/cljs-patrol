@@ -462,8 +462,9 @@
                 (exit! opts 1))))))
 
 (defn- override-higher-order-weight [config options]
-  (cond-> config
-    (:higher-order-weight options) (assoc-in [:idioms :higher-order-weight] (:higher-order-weight options))))
+  (if-let [weight (:higher-order-weight options)]
+    (update config :idioms #(assoc (if (map? %) % {}) :higher-order-weight weight))
+    config))
 
 (defn -main [& args]
   (let [{:keys [options arguments errors summary]} (cli/parse-opts args cli-options)
