@@ -45,9 +45,7 @@
       (when-let [branch (parser/reader-conditional-branch form feature)]
         (let [branches (projected-forms feature branch)]
           (if (= "?@" kind)
-            (->> branches
-                 (mapcat parser/written-child-locs)
-                 (mapcat (partial projected-forms feature)))
+            (mapcat (partial projected-forms feature) (mapcat parser/written-child-locs branches))
             branches)))
       [form])))
 

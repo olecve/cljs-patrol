@@ -144,9 +144,7 @@
         n (count first-lines)]
     (mapv (fn [i]
             (let [label (first (nth first-lines i))
-                  total (->> per-dir-lines
-                             (map #(second (nth % i)))
-                             (reduce +))]
+                  total (reduce + (map #(second (nth % i)) per-dir-lines))]
               [label total]))
           (range n))))
 

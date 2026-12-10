@@ -2396,28 +2396,26 @@
                       set)
         button-style-props (->> (::button-style-props by-type)
                                 (filter #(contains? defattrs (:style-kw %)))
-                                (map #(-> % (assoc :type :button-missing-type) (dissoc :style-kw))))
+                                (map #(dissoc (assoc % :type :button-missing-type) :style-kw)))
         run-files (filter #(= ::file-literals (:type %)) (or usages-in-run usages))
         literals (apply merge-with + (map :literals run-files))
         computed-reference? (some :computed-reference? run-files)
         unreferenced-ids (->> (::unreferenced-id-candidate by-type)
                               (filter #(unreferenced-id? literals computed-reference? %))
-                              (map #(-> %
-                                        (assoc :type :missing-accessible-name
-                                               :hint (unreferenced-id-hint (:id %)))
-                                        (hiccup/add-note (:schema-note %))
-                                        (dissoc :schema-note)
-                                        (dissoc :id))))
+                              (map #(dissoc (hiccup/add-note
+                                             (assoc % :type :missing-accessible-name
+                                                    :hint (unreferenced-id-hint (:id %)))
+                                             (:schema-note %))
+                                            :schema-note :id)))
         separators-in-run (count (filter #(= ::focusable-separator (:type %)) (or usages-in-run usages)))
         unnamed-separators (when (< 1 separators-in-run)
                              (->> (::focusable-separator by-type)
                                   (filter :unnamed?)
-                                  (map #(-> %
-                                            (assoc :type :missing-accessible-name
-                                                   :hint (unnamed-separator-hint separators-in-run))
-                                            (hiccup/add-note (:schema-note %))
-                                            (dissoc :schema-note)
-                                            (dissoc :unnamed?)))))]
+                                  (map #(dissoc (hiccup/add-note
+                                                 (assoc % :type :missing-accessible-name
+                                                        :hint (unnamed-separator-hint separators-in-run))
+                                                 (:schema-note %))
+                                                :schema-note :unnamed?))))]
     {:img-alt-missing (vec (:img-alt-missing by-type))
      :invalid-role (vec (:invalid-role by-type))
      :role-value-spelling (vec (:role-value-spelling by-type))

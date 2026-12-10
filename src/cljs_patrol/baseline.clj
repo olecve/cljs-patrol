@@ -38,7 +38,7 @@
   suppressed; the alternative, keying on the row, would churn the whole baseline every
   time a line moves above a finding."
   #{:assertion-message-inline :conditional-assertion :var-deref-in-test :js-hint-in-test
-    :form-after-split-map :split-map-after-sibling :nested-call-chain
+    :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain
     :cond-else-nil :negated-test :into-empty :plus-minus-one :negated-equality
     :get-by-presence-check :literal-constant-assertion :unconditional-cond-threading
     :test-id-query-on-role :inline-component :inline-handler-logic :commented-out-code :restating-comment :vec-of-map-filter
@@ -392,9 +392,7 @@
 (defn- migrate-binding-group [{:keys [new]
                                :as diff} [migration-key entries]]
   (let [slots (legacy-binding-slots entries)
-        current (->> new
-                     (filter #(= migration-key (binding-key %)))
-                     (sort-by (juxt #(not (contains? slots (:form %))) :form)))
+        current (sort-by (juxt #(not (contains? slots (:form %))) :form) (filter #(= migration-key (binding-key %)) new))
         covered (take (count slots) current)
         exact (into #{} (comp (map :form) (filter #(contains? slots %))) covered)
         remaining (remove exact (keys slots))

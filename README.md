@@ -75,10 +75,11 @@ Analysis is split into independent rule groups. By default all groups run.
 - **[`layout`](docs/rules/layout.md)** — the staircase cljfmt's `:split-keypairs-over-multiple-lines?` leaves behind and
   `cljfmt check` accepts
 - **[`idioms`](docs/rules/idioms.md)** — code a core idiom says more plainly: three or more calls nested one inside
-  another that a `->` or `->>` thread would read top to bottom, a `cond` closing on an `:else nil` it returns anyway, an
-  `if` or `when` whose test is a `not`, an `into` from a collection into an empty vector or set, a `+` or `-` of a
-  literal `1` that `inc` or `dec` names, a `not` of an `=` that `not=` names, a `cond->` or `cond->>` clause whose test
-  is `true`, a `vec` of a `map` or `filter` that `mapv` or `filterv` builds at once, and a binding with a leading `!`
+  another that a `->` or `->>` thread would read top to bottom, a thread with too few calls, a `cond` closing on an
+  `:else nil` it returns anyway, an `if` or `when` whose test is a `not`, an `into` from a collection into an empty
+  vector or set, a `+` or `-` of a literal `1` that `inc` or `dec` names, a `not` of an `=` that `not=` names, a
+  `cond->` or `cond->>` clause whose test is `true`, a `vec` of a `map` or `filter` that `mapv` or `filterv` builds at
+  once, and a binding with a leading `!`
 - **[`comments`](docs/rules/comments.md)** — code left in a `;` comment, switched off rather than deleted, and a comment
   that says in words what the next line does
 - **[`css-order`](docs/rules/css-order.md)** — Spade style properties out of the
@@ -231,7 +232,7 @@ Every setting can live in `.cljs-patrol/config.edn`, where it persists for the p
                    my.test/is clojure.test/is
                    my.test/testing clojure.test/testing}}
  :layout {:split-map-after-symbol true}
- :idioms {:min-calls 3}
+ :idioms {:min-calls 3 :higher-order-weight 1}
  :colors {:allowed-namespaces #{my.ui.styles.tokens}}
  :focus-ring {:approved-shadows #{my.ui.styles.focus-rings/primary-shadow}}
  :forbid-props [{:prop :tabIndex

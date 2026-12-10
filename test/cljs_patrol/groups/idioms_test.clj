@@ -3,6 +3,8 @@
    [cljs-patrol.baseline :as baseline]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.idioms :as idioms]
+   [cljs-patrol.heads :as heads]
+   [cljs-patrol.memory-fs :as memory-fs]
    [cljs-patrol.parser :as parser]
    [clojure.edn :as edn]
    [clojure.string :as str]
@@ -28,14 +30,15 @@
   ([rule-group file-ns-info lines] (parse rule-group file-ns-info "views.cljs" lines))
   ([rule-group file-ns-info file lines]
    (let [{:keys [handle-list]} (group/parse-handlers rule-group)
-         declarations (loop [loc (z/of-string (str/join "\n" lines))
-                             found []]
-                        (if (z/end? loc)
-                          found
-                          (recur (z/next loc)
-                                 (if (#{:list :fn} (z/tag loc))
-                                   (into found (:decls (handle-list loc file-ns-info file)))
-                                   found))))]
+         declarations (binding [parser/*file-memo* (java.util.HashMap.)]
+                        (loop [loc (z/of-string (str/join "\n" lines))
+                               found []]
+                          (if (z/end? loc)
+                            found
+                            (recur (z/next loc)
+                                   (if (#{:list :fn} (z/tag loc))
+                                     (into found (:decls (handle-list loc file-ns-info file)))
+                                     found)))))]
      (group/analyze rule-group {:declarations declarations}))))
 
 (defn- rewrites
@@ -358,7 +361,7 @@
 (defn- else-nils
   ([lines] (else-nils ns-info lines))
   ([file-ns-info lines]
-   (->> lines (parse idioms/group file-ns-info) :cond-else-nil (mapv :form))))
+   (mapv :form (:cond-else-nil (parse idioms/group file-ns-info lines)))))
 
 (deftest cond-closing-on-else-nil-is-flagged
   (is (= ["(cond (pos? n) :up :else nil)"
@@ -517,7 +520,7 @@
 (defn- negated-tests
   ([lines] (negated-tests ns-info lines))
   ([file-ns-info lines]
-   (->> lines (parse idioms/group file-ns-info) :negated-test (mapv :form))))
+   (mapv :form (:negated-test (parse idioms/group file-ns-info lines)))))
 
 (deftest if-or-when-testing-not-is-flagged
   (is (= ["(if (not ready?) :wait :go)"
@@ -551,10 +554,7 @@
 
 (deftest negated-test-hint-leaves-out-a-long-test
   (is (= ["Write (when-not ... ...)"]
-         (->> ["(when (not (contains? selected-document-ids document-id)) :a)"]
-              parse
-              :negated-test
-              (mapv :hint)))))
+         (mapv :hint (:negated-test (parse ["(when (not (contains? selected-document-ids document-id)) :a)"]))))))
 
 (deftest negated-test-form-leaves-out-a-long-branch
   (is (= ["(if (not ready?) ... :go)"]
@@ -678,7 +678,7 @@
 (defn- into-empties
   ([lines] (into-empties ns-info lines))
   ([file-ns-info lines]
-   (->> lines (parse idioms/group file-ns-info) :into-empty (mapv :form))))
+   (mapv :form (:into-empty (parse idioms/group file-ns-info lines)))))
 
 (deftest into-empty-set-from-a-fresh-collection-is-flagged
   (is (= ["(into #{} (map :id rows))"
@@ -759,18 +759,15 @@
           ["(into [] (map inc #_ys xs))" "Write (vec (map inc #_ys xs))"]
           ["(into [] (keys m))" "Write (vec (keys m))"]
           ["(into #{} (map inc xs))" "Write (set (map inc xs))"]]
-         (->> ["(into [] (map inc xs))"
-               "(into [] (filter odd? xs))"
-               "(into [] (map + xs ys))"
-               "(into [] (map (comp keyword :value :some-very-long-option-key) rows))"
-               "(into [] (filter odd? xs ys))"
-               "(into [] (map inc #?(:clj xs)))"
-               "(into [] (map inc #_ys xs))"
-               "(into [] (keys m))"
-               "(into #{} (map inc xs))"]
-              parse
-              :into-empty
-              (mapv (juxt :form :hint))))))
+         (mapv (juxt :form :hint) (:into-empty (parse ["(into [] (map inc xs))"
+                                                       "(into [] (filter odd? xs))"
+                                                       "(into [] (map + xs ys))"
+                                                       "(into [] (map (comp keyword :value :some-very-long-option-key) rows))"
+                                                       "(into [] (filter odd? xs ys))"
+                                                       "(into [] (map inc #?(:clj xs)))"
+                                                       "(into [] (map inc #_ys xs))"
+                                                       "(into [] (keys m))"
+                                                       "(into #{} (map inc xs))"]))))))
 
 (deftest into-empty-vector-from-map-asks-for-vec-when-mapv-is-not-core
   (doseq [lines [["(let [mapv f] (into [] (map inc xs)))"]
@@ -781,10 +778,8 @@
 
 (deftest into-empty-finding-shortens-a-long-source-in-the-hint-only
   (is (= [["(into #{} (map (comp keyword :value) available-permission-options))" "Write (set ...)"]]
-         (->> ["(into #{} (map (comp keyword :value) available-permission-options))"]
-              parse
-              :into-empty
-              (mapv (juxt :form :hint))))))
+         (mapv (juxt :form :hint) (:into-empty (parse
+                                                ["(into #{} (map (comp keyword :value) available-permission-options))"]))))))
 
 (deftest into-that-is-no-pour-into-an-empty-literal-is-left-alone
   (is (empty? (into-empties ["(into [] (map inc) xs)"
@@ -832,7 +827,7 @@
 (defn- plus-minus-ones
   ([lines] (plus-minus-ones ns-info lines))
   ([file-ns-info lines]
-   (->> lines (parse idioms/group file-ns-info) :plus-minus-one (mapv :form))))
+   (mapv :form (:plus-minus-one (parse idioms/group file-ns-info lines)))))
 
 (deftest plus-or-minus-trailing-one-is-flagged
   (is (= ["(+ page 1)"
@@ -860,33 +855,24 @@
 
 (deftest plus-minus-one-hint-asks-for-a-call-in-a-clojure-fn-literal
   (is (= ["Write #(inc %)" "Write #(dec %1)"]
-         (->> ["#(+ % 1)" "#(- %1 1)"]
-              (parse idioms/group ns-info "core.clj")
-              :plus-minus-one
-              (mapv :hint)))
+         (mapv :hint (:plus-minus-one (parse idioms/group ns-info "core.clj" ["#(+ % 1)" "#(- %1 1)"]))))
       "unchecked math wraps (+ % 1) and (inc %) alike, where inc as a value checks")
   (is (= ["Write #(inc %)"]
-         (->> ["#(+ % 1)"]
-              (parse idioms/group ns-info "core.cljc")
-              :plus-minus-one
-              (mapv :hint)))))
+         (mapv :hint (:plus-minus-one (parse idioms/group ns-info "core.cljc" ["#(+ % 1)"]))))))
 
 (deftest plus-minus-one-hint-asks-for-the-bare-function-in-a-fn-literal
   (is (= [['+ "#(+ % 1)" "Write inc"]
           ['- "#(- %1 1)" "Write dec"]
           ['+ "#(+ (:n %) 1)" "Write #(inc (:n %))"]
           ['- "#(- (count (filter :selected? (:permission-options %))) 1)" "Write #(dec ...)"]]
-         (->> ["#(+ % 1)" "#(- %1 1)" "#(+ (:n %) 1)" "#(- (count (filter :selected? (:permission-options %))) 1)"]
-              parse
-              :plus-minus-one
-              (mapv (juxt :kw :form :hint))))))
+         (mapv (juxt :kw :form :hint) (:plus-minus-one
+                                       (parse ["#(+ % 1)" "#(- %1 1)" "#(+ (:n %) 1)"
+                                               "#(- (count (filter :selected? (:permission-options %))) 1)"]))))))
 
 (deftest plus-minus-one-finding-shortens-a-long-operand-in-the-hint-only
   (is (= [["(- (count (filter :selected? available-permission-options)) 1)" "Write (dec ...)"]]
-         (->> ["(- (count (filter :selected? available-permission-options)) 1)"]
-              parse
-              :plus-minus-one
-              (mapv (juxt :form :hint))))))
+         (mapv (juxt :form :hint) (:plus-minus-one (parse
+                                                    ["(- (count (filter :selected? available-permission-options)) 1)"]))))))
 
 (deftest plus-or-minus-what-is-no-trailing-one-is-left-alone
   (is (empty? (plus-minus-ones ["(+ 1 page)"
@@ -965,7 +951,7 @@
 (defn- negated-equalities
   ([lines] (negated-equalities ns-info lines))
   ([file-ns-info lines]
-   (->> lines (parse idioms/group file-ns-info) :negated-equality (mapv :form))))
+   (mapv :form (:negated-equality (parse idioms/group file-ns-info lines)))))
 
 (deftest not-of-an-equality-is-flagged
   (is (= ["(not (= before after))"
@@ -996,11 +982,8 @@
 (deftest negated-equality-hint-keeps-a-fn-literal-and-shortens-a-long-argument
   (is (= ["Write #(not= % :done)"
           "Write (not= ... :done)"]
-         (->> ["#(not (= % :done))"
-               "(not (= (get-in response [:body :results :status]) :done))"]
-              parse
-              :negated-equality
-              (mapv :hint)))))
+         (mapv :hint (:negated-equality (parse ["#(not (= % :done))"
+                                                "(not (= (get-in response [:body :results :status]) :done))"]))))))
 
 (deftest negated-equality-tested-by-if-or-when-is-not-negated-test
   (let [result (parse ["(if (not (= a b)) :x :y)"
@@ -1085,7 +1068,7 @@
 (defn- true-clauses
   ([lines] (true-clauses ns-info lines))
   ([file-ns-info lines]
-   (->> lines (parse idioms/group file-ns-info) :unconditional-cond-threading (mapv :form))))
+   (mapv :form (:unconditional-cond-threading (parse idioms/group file-ns-info lines)))))
 
 (deftest conditional-thread-with-true-clause-is-flagged
   (is (= ["(cond-> db true (assoc :loading? true) ...2 more...)"
@@ -1122,13 +1105,11 @@
           "Thread the step tested true with ->: its test is true, so it always runs"
           "Thread the cond-> into (assoc :cache {}) with ->: its test is true, so it always runs after the clauses above it"
           "Thread the cond->> into the 2 steps tested true with ->>, keeping their order: they always run"]
-         (->> ["(cond-> db true (assoc :a 1) true (assoc :c 2) flag (dissoc :b))"
-               "(cond-> db true (assoc-in db [:some :very :long :path :here] {:value 1}))"
-               "(cond-> db reset? (dissoc :cache) true (assoc :cache {}))"
-               "(cond->> xs true (map inc) flag (filter pos?) true (take 2))"]
-              parse
-              :unconditional-cond-threading
-              (mapv :hint)))
+         (mapv :hint (:unconditional-cond-threading
+                      (parse ["(cond-> db true (assoc :a 1) true (assoc :c 2) flag (dissoc :b))"
+                              "(cond-> db true (assoc-in db [:some :very :long :path :here] {:value 1}))"
+                              "(cond-> db reset? (dissoc :cache) true (assoc :cache {}))"
+                              "(cond->> xs true (map inc) flag (filter pos?) true (take 2))"]))))
       "a step after a conditional one stays after it"))
 
 (deftest true-clause-form-leaves-out-a-long-expression-or-step
@@ -1215,7 +1196,7 @@
 (defn- vecs-of-map-filter
   ([lines] (vecs-of-map-filter ns-info lines))
   ([file-ns-info lines]
-   (->> lines (parse idioms/group file-ns-info) :vec-of-map-filter (mapv :form))))
+   (mapv :form (:vec-of-map-filter (parse idioms/group file-ns-info lines)))))
 
 (deftest vec-of-map-or-filter-is-flagged
   (is (= ["(vec (map :id rows))"
@@ -1248,11 +1229,8 @@
 (deftest vec-of-map-or-filter-hint-keeps-a-fn-literal-and-shortens-a-long-argument
   (is (= ["Write #(mapv inc %)"
           "Write (mapv ... rows)"]
-         (->> ["#(vec (map inc %))"
-               "(vec (map (comp keyword :value :some-very-long-option-key) rows))"]
-              parse
-              :vec-of-map-filter
-              (mapv :hint)))))
+         (mapv :hint (:vec-of-map-filter (parse ["#(vec (map inc %))"
+                                                 "(vec (map (comp keyword :value :some-very-long-option-key) rows))"]))))))
 
 (deftest vec-of-what-is-no-collection-call-of-map-or-filter-is-left-alone
   (is (empty? (vecs-of-map-filter ["(vec (map inc))"
@@ -1320,17 +1298,15 @@
           ["(cljs.core/->> xs (map inc) vec)" "Write (mapv inc) in place of (map inc) vec"]
           ["(->> xs (map inc) vec)" "Write (mapv inc) in place of (map inc) vec"]
           ["(->> xs (map (comp keyword :value :some-very-long-option-key)) vec)" "Write (mapv ...) in place of ... vec"]]
-         (->> ["(->> rows (map :id) vec)"
-               "(->> xs (filter odd?) vec)"
-               "(->> xs (map + ys) vec)"
-               "(->> xs (remove nil?) (map inc) clojure.core/vec)"
-               "#(->> % (map inc) vec)"
-               "(cljs.core/->> xs (map inc) vec)"
-               "(-> (->> xs (map inc) vec) count)"
-               "(->> xs (map (comp keyword :value :some-very-long-option-key)) vec)"]
-              parse
-              :vec-of-map-filter
-              (mapv (juxt :form :hint))))))
+         (mapv (juxt :form :hint) (:vec-of-map-filter
+                                   (parse ["(->> rows (map :id) vec)"
+                                           "(->> xs (filter odd?) vec)"
+                                           "(->> xs (map + ys) vec)"
+                                           "(->> xs (remove nil?) (map inc) clojure.core/vec)"
+                                           "#(->> % (map inc) vec)"
+                                           "(cljs.core/->> xs (map inc) vec)"
+                                           "(-> (->> xs (map inc) vec) count)"
+                                           "(->> xs (map (comp keyword :value :some-very-long-option-key)) vec)"]))))))
 
 (deftest thread-not-ending-in-map-or-filter-and-vec-is-left-alone
   (is (empty? (vecs-of-map-filter ["(->> (map f xs) vec)"
@@ -1382,15 +1358,13 @@
           ["#(vec (->> % (map inc)))" "Write #(->> ... (mapv inc))"]
           ["(clojure.core/vec (cljs.core/->> xs (cljs.core/filter odd?)))" "Write (->> ... (filterv odd?))"]
           ["(vec (->> xs (map (comp keyword :value :some-very-long-option-key))))" "Write (->> ... (mapv ...))"]]
-         (->> ["(vec (->> xs distinct (map g) (filter p)))"
-               "(vec (->> rows (map :id)))"
-               "(vec (->> xs (map + ys zs)))"
-               "#(vec (->> % (map inc)))"
-               "(clojure.core/vec (cljs.core/->> xs (cljs.core/filter odd?)))"
-               "(vec (->> xs (map (comp keyword :value :some-very-long-option-key))))"]
-              parse
-              :vec-of-map-filter
-              (mapv (juxt :form :hint))))))
+         (mapv (juxt :form :hint) (:vec-of-map-filter
+                                   (parse ["(vec (->> xs distinct (map g) (filter p)))"
+                                           "(vec (->> rows (map :id)))"
+                                           "(vec (->> xs (map + ys zs)))"
+                                           "#(vec (->> % (map inc)))"
+                                           "(clojure.core/vec (cljs.core/->> xs (cljs.core/filter odd?)))"
+                                           "(vec (->> xs (map (comp keyword :value :some-very-long-option-key))))"]))))))
 
 (deftest vec-of-thread-not-ending-in-map-or-filter-is-left-alone
   (is (empty? (vecs-of-map-filter ["(vec (->> (map f xs)))"
@@ -1820,17 +1794,17 @@
 
 (deftest bang-prefixed-body-empty-later-arity
   (is (= "`step` is already bound; pick another name."
-         (-> "(fn ([!step] (let [step nil] !step)) ([!step extra]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(fn ([!step] (let [step nil] !step)) ([!step extra]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-letfn-name-after-parameter
   (is (= "`step` is already bound; pick another name."
-         (-> "(letfn [(f [!step] nil) (!step [] (let [step nil] !step))] nil)" bang-bindings second :hint))
+         (:hint (second (bang-bindings "(letfn [(f [!step] nil) (!step [] (let [step nil] !step))] nil)"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-global-name-across-arities
   (is (= "`step` is already bound; pick another name."
-         (-> "(defn !step ([] nil) ([value] (let [step nil] (!step))))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(defn !step ([] nil) ([value] (let [step nil] (!step))))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-checks-whole-letfn-functions
@@ -1850,53 +1824,53 @@
 
 (deftest bang-prefixed-body-includes-named-fn-declaration
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] (fn !step [] nil)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] (fn !step [] nil)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-includes-def-declaration
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] (def !step 1)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] (def !step 1)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-includes-defonce-declaration
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] (defonce !step 1)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] (defonce !step 1)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-includes-defn-declaration
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] (defn !step [] nil)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] (defn !step [] nil)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-includes-letfn-declaration
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] (letfn [(!step [] nil)] nil)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] (letfn [(!step [] nil)] nil)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-includes-binding-declaration
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] (let [!step nil] nil)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] (let [!step nil] nil)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-includes-parameter-declaration
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] (fn [!step] nil)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] (fn [!step] nil)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-conservative-destructuring-default
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [{:keys [step] :or {step !step}} {}] step))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [{:keys [step] :or {step !step}} {}] step))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-possible-as-thread-shadow
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (as-> !step value (let [step :inner] !step)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (as-> !step value (let [step :inner] !step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-possible-unknown-feature-shadow
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [#?@(:unknown [!step :inner] :cljs [])] (let [step :inner] !step)))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings
+                        "(let [!step :outer] (let [#?@(:unknown [!step :inner] :cljs [])] (let [step :inner] !step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-possible-union-shadow
@@ -1908,14 +1882,14 @@
 
 (deftest bang-prefixed-body-possible-destructuring-shadow-in-default
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [{:keys [!step] :or {!step (let [step :inner] !step)}} {}] !step))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings
+                        "(let [!step :outer] (let [{:keys [!step] :or {!step (let [step :inner] !step)}} {}] !step))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-possible-parameter-shadow-in-default
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (fn [{:keys [!step] :or {!step (let [step :inner] !step)}}] !step))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings
+                        "(let [!step :outer] (fn [{:keys [!step] :or {!step (let [step :inner] !step)}}] !step))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-rebinds-parameter-key
@@ -1929,74 +1903,73 @@
 
 (deftest bang-prefixed-body-binding-after-last-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step (atom {})] @!step (let [step {}] step))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step (atom {})] @!step (let [step {}] step))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-clash-keeps-ref-suffix
   (is (= "Name it `root-ref`: it holds a ref."
-         (-> "(let [!root (react/createRef)] (let [root nil] [root !root]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!root (react/createRef)] (let [root nil] [root !root]))"))))
       "ref suffix is absent from the whole form"))
 
 (deftest bang-prefixed-body-rebinds-destructured-key
   (is (= (str "`source` is already bound; pick another name."
               " It also renames the key `:!source`; rename it where the map is built.")
-         (-> "(let [{:keys [!source]} data] (let [source @!source] [source !source]))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [{:keys [!source]} data] (let [source @!source] [source !source]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-binding-in-sibling-branch
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step (atom {})] (if ready? @!step (let [step {}] step)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step (atom {})] (if ready? @!step (let [step {}] step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-rebinds-fn-parameter
   (is (= "`step` is already bound; pick another name."
-         (-> "(fn [!step] (let [step @!step] (reset! !step step)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(fn [!step] (let [step @!step] (reset! !step step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-rebinds-ref-suffix
   (is (= "`root-ref` is already bound; pick another name."
-         (-> "(let [!root (react/createRef)] (let [root-ref nil] [root-ref !root]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!root (react/createRef)] (let [root-ref nil] [root-ref !root]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-binding-in-own-initializer
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step (atom {})] (let [step @!step] step))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step (atom {})] (let [step @!step] step))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-binding-in-later-initializer
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step (atom {})] (let [step {} value @!step] [step value]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step (atom {})] (let [step {} value @!step] [step value]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-rebinds-callback-parameter
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step (atom {})] (fn [step] [step @!step]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step (atom {})] (fn [step] [step @!step]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-rebinds-letfn-name
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step (atom {})] (letfn [(step [] @!step)] (step)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step (atom {})] (letfn [(step [] @!step)] (step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-rebinds-global-name
   (is (= "`step` is already bound; pick another name."
-         (-> "(defn !step [] (let [step nil] [step (!step)]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(defn !step [] (let [step nil] [step (!step)]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-rebinds-named-fn
   (is (= "`step` is already bound; pick another name."
-         (-> "(fn !step [] (let [step nil] [step (!step)]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(fn !step [] (let [step nil] [step (!step)]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-shadowed-bang-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(fn [!step] (let [step nil !step nil] [step !step]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(fn [!step] (let [step nil !step nil] [step !step]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-use-before-bang-binding
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step (let [step nil] [step !step])] @!step)" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step (let [step nil] [step !step])] @!step)"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-unevaluated-bang-use
@@ -2007,32 +1980,32 @@
 
 (deftest bang-prefixed-body-case-constant-bang-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] (case value !step step nil)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] (case value !step step nil)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-qualified-bang-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (let [step nil] [step app/!step]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (let [step nil] [step app/!step]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-partial-platform-shadowing
   (is (= "`step` is already bound; pick another name."
-         (-> "(fn [!step] (let [#?@(:clj [!step nil] :cljs [step nil])] !step))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(fn [!step] (let [#?@(:clj [!step nil] :cljs [step nil])] !step))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-clash-only-on-shadowed-platform
   (is (= "`step` is already bound; pick another name."
-         (-> "(fn [!step] (let [#?@(:clj [step nil !step nil] :cljs [])] !step))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(fn [!step] (let [#?@(:clj [step nil !step nil] :cljs [])] !step))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-shared-clash-with-partial-shadowing
   (is (= "`step` is already bound; pick another name."
-         (-> "(fn [!step] (let [step nil #?@(:clj [!step nil] :cljs [])] [step !step]))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(fn [!step] (let [step nil #?@(:clj [!step nil] :cljs [])] [step !step]))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-if-let-else-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (if-let [step value] step !step))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (if-let [step value] step !step))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-clash-preserves-finding
@@ -2624,20 +2597,19 @@
 
 (deftest bang-prefixed-body-local-for-is-an-evaluated-call
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner for (fn [_ x] x)] (for [!step nil] !step)))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner for (fn [_ x] x)] (for [!step nil] !step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-dynamic-binding-retains-lexical-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(def ^:dynamic !step nil) (let [!step :outer] (let [step :inner] (binding [!step :bound] !step)))"
-             bang-bindings second :hint))
+         (:hint (second (bang-bindings
+                         "(def ^:dynamic !step nil) (let [!step :outer] (let [step :inner] (binding [!step :bound] !step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-with-redefs-retains-lexical-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(def !step nil) (let [!step :outer] (let [step :inner] (with-redefs [!step :bound] !step)))"
-             bang-bindings second :hint))
+         (:hint (second (bang-bindings
+                         "(def !step nil) (let [!step :outer] (let [step :inner] (with-redefs [!step :bound] !step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-other-binding-forms-only-possibly-shadow
@@ -2650,34 +2622,32 @@
 
 (deftest bang-prefixed-body-local-let-does-not-hide-arguments
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner let (fn [_ x] x)] (let [!step nil] !step)))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner let (fn [_ x] x)] (let [!step nil] !step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-syntax-quote-unquote-retains-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner] `(~!step)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner] `(~!step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-syntax-quote-counts-all-occurrences
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner] `(let [!step nil] !step)))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner] `(let [!step nil] !step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-syntax-quote-nested-data-retains-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner] `('!step)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner] `('!step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-plain-quote-around-syntax-quote-stays-data
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner] '`(~!step)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner] '`(~!step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-syntax-quote-spliced-unquote-retains-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner] `(~@!step)))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner] `(~@!step)))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-foreign-fn-head-retains-arguments
@@ -2689,14 +2659,12 @@
 
 (deftest bang-prefixed-body-local-for-vector-retains-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner for (fn [x] x)] (for [!step nil])))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner for (fn [x] x)] (for [!step nil])))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-body-nested-syntax-quote-retains-use
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step :outer] (let [step :inner] `('`(~!step))))"
-             bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step :outer] (let [step :inner] `('`(~!step))))"))))
       "symbol anywhere in the form blocks the candidate"))
 
 (deftest bang-prefixed-form-symbols-include-quoted-data
@@ -2707,42 +2675,42 @@
 
 (deftest bang-prefixed-form-symbols-include-comment-body
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (comment step))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (comment step))"))))
       "symbol in comment form blocks the plain name"))
 
 (deftest bang-prefixed-form-symbols-include-case-constant
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (case value step true false))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (case value step true false))"))))
       "symbol used only as case constant blocks the plain name"))
 
 (deftest bang-prefixed-form-symbols-include-qualified-names
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] app/step)" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] app/step)"))))
       "qualified symbol blocks its name part"))
 
 (deftest bang-prefixed-form-symbols-ignore-nonsymbols
   (is (= "Name it `step`."
-         (-> "(let [!step nil] [:step \"step\" \\s 42])" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] [:step \"step\" \\s 42])"))))
       "keywords strings characters and numbers do not block names"))
 
 (deftest bang-prefixed-form-symbols-stay-inside-owning-form
   (is (= "Name it `step`."
-         (-> "(do step (let [!step nil] !step) step)" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(do step (let [!step nil] !step) step)"))))
       "symbols outside the binding form do not block names"))
 
 (deftest bang-prefixed-form-symbols-include-initializer
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step step] !step)" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step step] !step)"))))
       "symbol in initializer blocks the plain name"))
 
 (deftest bang-prefixed-form-symbols-include-all-reader-branches
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step #?(:clj step :cljs nil)] !step)" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step #?(:clj step :cljs nil)] !step)"))))
       "whole written form includes every reader branch"))
 
 (deftest bang-prefixed-form-symbols-include-letfn-star
   (is (= "`step` is already bound; pick another name."
-         (-> "(let [!step nil] (letfn* [step (fn [] !step)] step))" bang-bindings first :hint))
+         (:hint (first (bang-bindings "(let [!step nil] (letfn* [step (fn [] !step)] step))"))))
       "letfn star declaration blocks the plain name"))
 
 (deftest bang-prefixed-form-symbols-block-ref-suffix
@@ -2830,3 +2798,885 @@
             "symbol names are collected once per reader view")
         (is (<= (* bindings views) visits (* 10 bindings views))
             "node visits grow linearly with findings across reader views")))))
+
+(defn- short-rewrites
+  ([lines] (short-rewrites {} lines))
+  ([config lines]
+   (mapv :rewrite (:short-thread (parse (idioms/make-group config) lines)))))
+
+(deftest higher-order-weight-defaults-to-one
+  (doseq [weight [nil 0 -1 "2" 1.5]]
+    (is (empty? (rewrites (idioms/make-group {:higher-order-weight weight}) ["(distinct (map :country rows))"]))
+        "invalid or absent weight keeps default behavior")))
+
+(deftest higher-order-weight-counts-resolved-core-calls
+  (is (= ["(->> rows (map :country) distinct)"]
+         (rewrites (idioms/make-group {:higher-order-weight 2})
+                   ["(distinct (map :country rows))" "(inc (count rows))"]))
+      "higher-order call reaches threshold while ordinary calls do not"))
+
+(deftest higher-order-weight-recognizes-qualified-core
+  (is (= ["(->> rows (cljs.core/map :country) distinct)"]
+         (rewrites (idioms/make-group {:higher-order-weight 2}) ["(distinct (cljs.core/map :country rows))"]))
+      "qualified core function receives configured weight"))
+
+(deftest higher-order-weight-leaves-shadowed-map-alone
+  (is (empty? (rewrites (idioms/make-group {:higher-order-weight 2})
+                        ["(defn map [x] x)" "(distinct (map rows))"
+                         "(let [map identity] (distinct (map rows)))"
+                         "(distinct (lib/map rows))"]))
+      "project functions and locals receive ordinary weight"))
+
+(deftest higher-order-weight-does-not-special-case-into
+  (is (empty? (rewrites (idioms/make-group {:higher-order-weight 2})
+                        ["(distinct (into [] (map :id) rows))"]))
+      "into with transducer receives ordinary weight"))
+
+(deftest short-thread-nests-thread-first
+  (is (= ["(inc (count rows))"] (short-rewrites ["(-> rows count inc)"]))
+      "two ordinary calls read nested"))
+
+(deftest short-thread-nests-thread-last
+  (doseq [weight [1 2]]
+    (is (= ["(map :id xs)"] (short-rewrites {:higher-order-weight weight} ["(->> xs (map :id))"]))
+        "single map stays below threshold with either weight")))
+
+(deftest short-thread-shares-weighted-threshold
+  (is (= ["(distinct (map :a xs))"] (short-rewrites ["(->> xs (map :a) distinct)"]))
+      "two calls stay below default threshold")
+  (is (empty? (short-rewrites {:higher-order-weight 2} ["(->> xs (map :a) distinct)"]))
+      "weighted map and distinct reach threshold"))
+
+(deftest short-thread-counts-initial-call
+  (is (empty? (short-rewrites ["(-> (distinct rows) count inc)"]))
+      "initial call contributes to nested chain")
+  (is (= ["(inc (count rows))"] (short-rewrites ["(-> (count rows) inc)"]))
+      "initial and step total two calls"))
+
+(deftest short-thread-keeps-keyword-step
+  (is (= ["(:name user)"] (short-rewrites ["(-> user :name)"]))
+      "keyword becomes callable head"))
+
+(deftest short-thread-keeps-explicit-arguments
+  (is (= ["(assoc (get state :item) :ready true)" "(reduce + 0 xs)"]
+         (short-rewrites ["(-> state (get :item) (assoc :ready true))" "(->> xs (reduce + 0))"]))
+      "thread direction preserves argument order"))
+
+(deftest short-thread-respects-configured-minimum
+  (is (empty? (short-rewrites {:min-calls 2} ["(-> rows count inc)"]))
+      "two calls reach configured threshold"))
+
+(deftest short-thread-hint-and-baseline-identity
+  (let [[a b c] (:short-thread (parse ["(defn view [rows] [(-> rows count inc)])"
+                                       "(defn view [rows]\n [(-> rows\n count inc)])"
+                                       "(defn view [rows] [(-> rows count dec)])"]))
+        identity #(baseline/issue->identity :short-thread %)]
+    (is (= "Nest it: (inc (count rows))" (:hint a))
+        "hint contains complete nested rewrite")
+    (is (= "view" (:test a))
+        "finding retains top-level definition")
+    (is (= (identity a) (identity b))
+        "formatting and position leave form identity unchanged")
+    (is (not= (identity a) (identity c))
+        "different steps retain separate identities")
+    (is (= (identity a) (edn/read-string (pr-str (identity a))))
+        "identity round-trips through edn")))
+
+(defn- source-result [weight source]
+  (parse (idioms/make-group {:higher-order-weight weight})
+         (parser/find-ns-info (z/of-string source)) "sample.cljc" [source]))
+
+(defn- replace-finding [source finding]
+  (loop [loc (z/of-string source)]
+    (cond
+      (z/end? loc) (throw (ex-info "finding position absent" finding))
+      (= [(:row finding) (:col finding)] (parser/position loc))
+      (z/root-string (z/replace loc (z/node (z/of-string (:rewrite finding)))))
+      :else (recur (z/next loc)))))
+
+(deftest short-thread-and-nested-call-chain-agree
+  (doseq [weight [1 2]
+          [nested thread] [["(inc (count rows))" "(-> rows count inc)"]
+                           ["(map :id xs)" "(->> xs (map :id))"]
+                           ["(distinct (map :a xs))" "(->> xs (map :a) distinct)"]
+                           ["(inc (count (distinct rows)))" "(-> (distinct rows) count inc)"]
+                           ["(:name user)" "(-> user :name)"]
+                           ["(set (filter f (map g xs)))" "(->> xs (map g) (filter f) set)"]
+                           ["(nil? (count rows))" "(-> rows count nil?)"]
+                           ["(run! f rows)" "(->> rows (run! f))"]
+                           ["(reduce-kv f 0 rows)" "(->> rows (reduce-kv f 0))"]
+                           ["(inc (count []))" "(-> [] count inc)"]
+                           ["(get (first (sort rows)) :id)" "(-> rows sort first (get :id))"]
+                           ["(count ())" "(-> () count)"]
+                           ["(get m (vec (sort (distinct xs))))" "(->> xs distinct sort vec (get m))"]
+                           ["(ns sample (:require [clojure.core :refer [->]])) (let [-> (fn [x f] x)] (count []))"
+                            "(ns sample (:require [clojure.core :refer [->]])) (let [-> (fn [x f] x)] (-> [] count))"]
+                           ["(cond-> [] #?@(:clj [false vec]) true (inc count))"
+                            "(cond-> [] #?@(:clj [false vec]) true (-> count inc))"]
+                           ["(ns sample (:require [clojure.core :refer [->] :rename {-> pipe}])) (pipe [] (inc count))"
+                            "(ns sample (:require [clojure.core :refer [->] :rename {-> pipe}])) (pipe [] (-> count inc))"]
+                           ["#:demo{:id 1}" "#:demo{(-> :id) 1}"]
+                           ["(def s \"abc\")" "(def s ^String (-> \"abc\"))"]
+                           [(str "(ns sample (:require #?(:clj [clojure.string :as s] :cljs [other :as s]))) "
+                                 "#?(:clj (s/capitalize (s/lower-case (s/trim x))))")
+                            (str "(ns sample (:require #?(:clj [clojure.string :as s] :cljs [other :as s]))) "
+                                 "#?(:clj (-> x s/trim s/lower-case s/capitalize))")]
+                           [(str "(ns sample (:require [clojure.core :refer [map] :rename {map xf}])) "
+                                 "(let [xf (fn [_ xs] xs)] (distinct (xf inc rows)))")
+                            (str "(ns sample (:require [clojure.core :refer [map] :rename {map xf}])) "
+                                 "(let [xf (fn [_ xs] xs)] (->> rows (xf inc) distinct))")]
+                           ["(ns sample (:refer-clojure :exclude [map])) (do (defn map [_ xs] xs)) (distinct (map inc [1 2]))"
+                            (str "(ns sample (:refer-clojure :exclude [map])) "
+                                 "(do (defn map [_ xs] xs)) (->> [1 2] (map inc) distinct)")]
+                           ["(get rows #^String k)" "(-> rows (get #^String k))"]
+                           ["(get rows ^String k)" "(-> rows (get ^String k))"]]]
+    (let [nested-findings (:nested-call-chain (source-result weight nested))
+          thread-findings (:short-thread (source-result weight thread))]
+      (is (not (and (seq nested-findings) (seq thread-findings)))
+          "nested chain and equivalent thread never both produce findings")
+      (doseq [finding thread-findings]
+        (is (empty? (:nested-call-chain (source-result weight (replace-finding thread finding))))
+            "reported thread rewrites below nested threshold"))
+      (doseq [finding nested-findings]
+        (is (empty? (:short-thread (source-result weight (replace-finding nested finding))))
+            "reported nested chain rewrites above short-thread threshold")))))
+
+(deftest short-thread-leaves-other-thread-macros-alone
+  (is (empty? (short-rewrites ["(as-> rows x (count x))"
+                               "(cond-> rows ready count)"
+                               "(cond->> rows ready (map :id))"
+                               "(some-> rows count)"
+                               "(some->> rows (map :id))"
+                               "(doto rows count)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-non-core-thread-head-alone
+  (is (empty? (short-rewrites ["(lib/-> rows count)"
+                               "(let [-> identity] (-> rows count))"
+                               "(defmacro -> [x] x) (-> rows count)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-interop-steps-alone
+  (is (empty? (short-rewrites ["(-> value .trim)"
+                               "(-> value (.substring 1))"
+                               "(-> value String/valueOf)"
+                               "(-> value (String/valueOf))"
+                               "(-> value js/parseInt)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-macro-steps-alone
+  (is (empty? (short-rewrites ["(-> value delay)"
+                               "(-> value (when ready))"
+                               "(defmacro wrap [x] x) (-> value wrap)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-special-form-steps-alone
+  (is (empty? (short-rewrites ["(-> value (if ready other))"
+                               "(-> value (do))"
+                               "(-> value (let [x 1] x))"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-macro-initial-value-alone
+  (is (empty? (short-rewrites ["(-> (when ready rows) count)"
+                               "(-> (delay rows) count)"
+                               "(defmacro seed [] nil) (-> (seed) count)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-special-form-initial-value-alone
+  (is (empty? (short-rewrites ["(-> (if ready rows other) count)"
+                               "(-> (do rows) count)"
+                               "(-> (let [x rows] x) count)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-nested-thread-steps-alone
+  (is (empty? (short-rewrites ["(-> rows (-> count))"
+                               "(->> rows (->> count))"
+                               "(-> rows (as-> x (count x)))"
+                               "(-> rows (cond-> ready count))"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-reader-conditionals-alone
+  (is (empty? (short-rewrites ["(-> rows #?(:clj count :cljs inc))"
+                               "(-> rows #?@(:clj [count] :cljs [inc]))"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-discard-alone
+  (is (empty? (short-rewrites ["(-> rows #_distinct count)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-comments-alone
+  (is (empty? (short-rewrites ["(-> rows ; retain context\n count)"
+                               "(-> rows (get ; retain context\n :id))"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-quoted-forms-alone
+  (is (empty? (short-rewrites ["'(-> rows count)"
+                               "`(-> rows count)"
+                               "(quote (-> rows count))"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-comment-forms-alone
+  (is (empty? (short-rewrites ["(comment (-> rows count))"
+                               "#_(-> rows count)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-leaves-unknown-call-heads-alone
+  (is (empty? (short-rewrites ["(-> rows helper)"
+                               "(-> rows (lib/prepare))"
+                               "(-> (lib/prepare rows) count)"]))
+      "uncertain thread retains written form"))
+
+(deftest short-thread-reader-conditional-namespace-views
+  (let [source (str "(ns sample.core (:require #?(:clj [clojure.core :as c] :cljs [cljs.core :as c]))) "
+                    "(clojure.core/-> rows count inc)")
+        info (parser/find-ns-info (z/of-string source))]
+    (is (= ["(inc (count rows))"]
+           (mapv :rewrite (:short-thread (parse idioms/group info "sample.cljc" [source]))))
+        "literal qualified thread resolves to core")))
+
+(deftest short-thread-rejects-divergent-namespace-views
+  (let [source "(ns sample.core (:require #?(:clj [clojure.core :as c] :cljs [sample.other :as c]))) (c/-> rows count inc)"
+        info (parser/find-ns-info (z/of-string source))]
+    (is (empty? (:short-thread (parse idioms/group info "sample.cljc" [source])))
+        "shared thread requires agreeing namespace views")))
+
+(deftest higher-order-weight-reader-conditional-namespace-views
+  (let [source "(ns sample.core (:require #?(:clj [clojure.core :as c] :cljs [clojure.core :as c]))) (distinct (c/map :id rows))"
+        info (parser/find-ns-info (z/of-string source))]
+    (is (= 1 (count (:nested-call-chain (parse (idioms/make-group {:higher-order-weight 2}) info "sample.cljc" [source]))))
+        "weighted core aliases agree across platforms")))
+
+(deftest short-thread-preserves-function-literal
+  (is (= ["#(count %)"] (short-rewrites ["#(-> % count)"]))
+      "function literal retains function wrapper"))
+
+(deftest higher-order-weight-keeps-referred-local-at-one
+  (let [source "(ns sample.core (:require [clojure.core :refer [map]])) (let [map (fn [f xs] xs)] (distinct (map :id rows)))"
+        info (parser/find-ns-info (z/of-string source))]
+    (is (empty? (:nested-call-chain (parse (idioms/make-group {:higher-order-weight 2}) info [source])))
+        "local binding hides explicit core refer for weighted count")))
+
+(deftest short-thread-leaves-referred-local-macro-name-alone
+  (let [source "(ns sample.core (:require [clojure.core :refer [count]])) (let [count identity] (-> rows count))"
+        info (parser/find-ns-info (z/of-string source))]
+    (is (empty? (:short-thread (parse idioms/group info [source])))
+        "local binding prevents core function classification")))
+
+(deftest short-thread-leaves-unreadable-step-head-alone
+  (is (empty? (short-rewrites ["(-> rows ())" "(-> rows ((fn [x] x)))" "(-> rows [0])"]))
+      "empty and computed step heads cannot produce safe findings"))
+
+(deftest short-thread-reads-platform-specific-branches
+  (let [source (str "(ns sample.core (:require #?(:clj [clojure.core :as c] :cljs [sample.other :as c]))) "
+                    "#?(:clj (-> rows count) :cljs (-> rows count))")
+        info (parser/find-ns-info (z/of-string source))]
+    (is (empty? (:short-thread (parse idioms/group info "sample.cljc" [source])))
+        "reader branch context stays written")))
+
+(deftest higher-order-weight-covers-eligible-function-list
+  (doseq [[function arguments] [["map" "f"] ["mapv" "f"] ["filter" "f"] ["filterv" "f"]
+                                ["remove" "f"] ["keep" "f"] ["keep-indexed" "f"] ["map-indexed" "f"]
+                                ["mapcat" "f"] ["reduce" "f 0"] ["reduce-kv" "f 0"] ["run!" "f"] ["some" "f"] ["every?" "f"]
+                                ["not-any?" "f"] ["sort-by" "f"] ["group-by" "f"]
+                                ["partition-by" "f"] ["take-while" "f"] ["drop-while" "f"]]]
+    (is (= 1 (count (rewrites (idioms/make-group {:higher-order-weight 2})
+                              [(str "(distinct (" function " " arguments " rows))")])))
+        "eligible higher-order function receives configured weight")))
+
+(deftest higher-order-weight-supports-larger-positive-integers
+  (is (= ["(->> rows (map :id))"]
+         (rewrites (idioms/make-group {:higher-order-weight 3}) ["(map :id rows)"]))
+      "single weighted call can reach threshold"))
+
+(deftest higher-order-weight-preserves-default-data-slots
+  (is (empty? (rewrites ["(inc (count (run! f rows)))" "(inc (count (reduce-kv f 0 rows)))"]))
+      "newly weighted functions keep prior default eligibility")
+  (is (= 2 (count (rewrites (idioms/make-group {:higher-order-weight 2})
+                            ["(inc (count (run! f rows)))" "(inc (count (reduce-kv f 0 rows)))"])))
+      "weighted data calls receive their bonus"))
+
+(deftest short-thread-count-is-independent-of-surrounding-call
+  (is (empty? (short-rewrites ["(inc (-> rows count inc))"]))
+      "enclosing call keeps rewrite at nested threshold")
+  (is (empty? (short-rewrites ["(inc (-> rows distinct count inc))"]))
+      "outer call does not shorten long thread"))
+
+(deftest short-thread-without-steps
+  (is (empty? (short-rewrites ["(-> rows)" "(->> (count rows))"]))
+      "empty pipelines stay written")
+  (is (empty? (short-rewrites ["(-> (inc (count (distinct rows))))"]))
+      "initial call chain can reach threshold without steps"))
+
+(deftest short-thread-leaves-function-literal-without-steps-alone
+  (is (empty? (short-rewrites ["#(-> %)" "#(->> %)"]))
+      "bare value cannot replace function literal body as a call"))
+
+(deftest higher-order-weight-does-not-overflow
+  (is (= ["(->> rows (map :id) distinct)"]
+         (rewrites (idioms/make-group {:higher-order-weight Long/MAX_VALUE}) ["(distinct (map :id rows))"]))
+      "large valid weight keeps exact count"))
+
+(deftest higher-order-weight-ranks-competing-runs
+  (is (= ["(->> xs (map g) (filter f))"]
+         (rewrites (idioms/make-group {:higher-order-weight 2})
+                   ["(:name (:user (get (filter f (map g xs)) :id)))"]))
+      "weighted run wins over longer ordinary run"))
+
+(deftest short-thread-recognizes-higher-order-core-steps
+  (doseq [weight [1 2]
+          [function arguments] [["map" "f"] ["mapv" "f"] ["filter" "f"] ["filterv" "f"]
+                                ["remove" "f"] ["keep" "f"] ["keep-indexed" "f"] ["map-indexed" "f"]
+                                ["mapcat" "f"] ["reduce" "f 0"] ["reduce-kv" "f 0"] ["run!" "f"]
+                                ["some" "f"] ["every?" "f"] ["not-any?" "f"] ["sort-by" "f"]
+                                ["group-by" "f"] ["partition-by" "f"] ["take-while" "f"] ["drop-while" "f"]]
+          :when (or (= weight 2) (not (contains? #{"run!" "reduce-kv"} function)))]
+    (is (= [(str "(" function " " arguments " rows)")]
+           (short-rewrites {:higher-order-weight weight} [(str "(->> rows (" function " " arguments "))")]))
+        "known higher-order core step stays below threshold with either weight")))
+
+(deftest short-thread-empty-list-initial-value
+  (is (empty? (:short-thread (source-result 1 "(-> () count)")))
+      "empty list stays written without throwing"))
+
+(deftest short-thread-referred-arrow-shadowing
+  (doseq [source ["(ns sample (:require [clojure.core :refer [->]])) (let [-> (fn [x f] x)] (-> [] count))"
+                  "(let [-> identity] nil) (-> [] count)"
+                  "(do (defmacro -> [x] x)) (-> [] count)"
+                  "(let [#?(:clj -> :cljs other) identity] nil) (-> [] count)"
+                  "(ns sample (:require [clojure.core :refer [->] :rename {-> pipe}])) (pipe [] count)"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "written arrow must remain literal and unbound throughout file")))
+
+(deftest short-thread-reader-splice-parent
+  (is (empty? (:short-thread (source-result 1 "(cond-> [] #?@(:clj [false vec]) true (-> count inc))")))
+      "splice makes enclosing argument slots uncertain"))
+
+(deftest short-thread-renamed-enclosing-thread
+  (doseq [source ["(ns sample (:require [clojure.core :refer [->] :rename {-> pipe}])) (pipe [] (-> count inc))"
+                  "(delay (-> [] count))" "(unknown (-> [] count))"
+                  "(some-> [] (-> count inc))" "(cond-> [] true (-> count inc))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "macro special form and uncertain parents retain thread")))
+
+(deftest short-thread-reader-context
+  (doseq [source ["#:demo{(-> :id) 1}" "(def s ^String (-> \"abc\"))"
+                  "#:demo{(-> rows count) 1}" "^String (-> rows str)"
+                  "#^String (-> rows str)" "[(-> rows count) #_other]"
+                  "[(-> rows count) #?(:clj other)]"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "reader context is preserved by skipping whole family")))
+
+(deftest short-thread-original-reader-branch
+  (let [source (str "(ns sample (:require #?(:clj [clojure.string :as s] :cljs [other :as s]))) "
+                    "#?(:clj (-> x s/trim s/lower-case s/capitalize))")]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "reader branch cannot lose its namespace context")))
+
+(deftest short-thread-non-data-argument-slot
+  (is (empty? (short-rewrites ["(->> xs distinct sort vec (get m))"]))
+      "every step must fill data slot followed by nested chain"))
+
+(deftest higher-order-weight-renamed-local
+  (let [prefix "(ns sample (:require [clojure.core :refer [map] :rename {map xf}])) "]
+    (doseq [body ["(let [xf (fn [_ xs] xs)] (distinct (xf inc rows)))"
+                  "(let [xf identity] nil) (distinct (xf inc rows))"]]
+      (is (empty? (:nested-call-chain (source-result 2 (str prefix body))))
+          "written renamed head bound anywhere receives weight one"))
+    (is (empty? (:nested-call-chain (source-result 2 (str prefix "(distinct (xf inc rows))"))))
+        "renamed names receive no bonus")))
+
+(deftest higher-order-weight-nested-definition
+  (doseq [definition ["(do (defn map [_ xs] xs))" "(when ready (defn map [_ xs] xs))"
+                      "#?(:clj (defn map [_ xs] xs))" "(fn [] (defn map [_ xs] xs))"]]
+    (is (empty? (:nested-call-chain
+                 (source-result 2 (str "(ns sample (:refer-clojure :exclude [map])) "
+                                       definition " (distinct (map inc [1 2]))"))))
+        "nested definition prevents uncertain core bonus"))
+  (is (empty? (:nested-call-chain
+               (source-result 2 "(ns sample (:refer-clojure :exclude [map])) (distinct (map inc rows))")))
+      "excluded name without definition receives no fallback bonus"))
+
+(defn- thread-work [source]
+  (let [visits (atom 0)
+        scopes (atom 0)
+        scope-visits (atom 0)
+        scans (atom 0)
+        renders (atom 0)
+        argument-slots (atom 0)
+        arguments (var-get #'idioms/call-arguments)
+        late-heads (atom 0)
+        children n/children
+        local? heads/locally-bound?
+        cached-scopes (var-get #'heads/cached-form-scopes)
+        scan (var-get #'idioms/token-summary)
+        render (var-get #'idioms/thread-nesting)
+        describe (var-get #'idioms/describe-head)
+        result (with-redefs-fn
+                 {#'idioms/call-arguments (fn [& args]
+                                            (let [result (apply arguments args)]
+                                              (swap! argument-slots + (count result))
+                                              result))
+                  #'heads/cached-form-scopes (fn [& args]
+                                               (map (fn [scope] (swap! scope-visits inc) scope)
+                                                    (apply cached-scopes args)))
+                  #'n/children (fn [node] (swap! visits inc) (children node))
+                  #'heads/locally-bound? (fn [& args] (swap! scopes inc) (apply local? args))
+                  #'idioms/token-summary (fn [& args] (swap! scans inc) (apply scan args))
+                  #'idioms/thread-nesting (fn [& args] (swap! renders inc) (apply render args))
+                  #'idioms/describe-head (fn [& args]
+                                           (when-not parser/*file-memo* (swap! late-heads inc))
+                                           (apply describe args))}
+                 #(source-result 1 source))]
+    {:result result
+     :visits @visits
+     :scopes @scopes
+     :scope-visits @scope-visits
+     :scans @scans
+     :renders @renders
+     :argument-slots @argument-slots
+     :late-heads @late-heads}))
+
+(deftest short-thread-long-flat-thread-linear-work
+  (let [steps 200
+        {:keys [result visits renders]} (thread-work (str "(-> x " (str/join " " (repeat steps "inc")) ")"))]
+    (is (empty? (:short-thread result))
+        "long thread stays written")
+    (is (zero? renders)
+        "rejected thread never renders nested prefixes")
+    (is (<= visits (* 100 steps))
+        "node visits grow linearly with written steps")))
+
+(deftest higher-order-weight-default-siblings-linear-work
+  (let [calls 200
+        bindings (->> calls range (map #(str "x" % " 0")) (str/join " "))
+        siblings (->> calls range (map #(str "(inc x" % ")")) (str/join " "))
+        {:keys [result visits scopes scope-visits scans]} (thread-work (str "(let [" bindings "] " siblings ")"))]
+    (is (empty? (:nested-call-chain result))
+        "ordinary sibling calls stay below threshold")
+    (is (zero? scans)
+        "default weight does not index file bindings for ordinary calls")
+    (is (<= scopes (* 2 calls))
+        "scope queries grow linearly at default weight")
+    (is (<= scope-visits (* 20 calls))
+        "scope traversal grows linearly at default weight")
+    (is (<= visits (* 100 calls))
+        "node visits grow linearly with sibling calls")))
+
+(deftest short-thread-siblings-realize-heads-with-cache
+  (let [threads 200
+        names (->> threads range (map #(str "x" %)) (str/join " "))
+        source (str "(let [{:keys [" names "]} row] [" (str/join " " (repeat threads "(-> xs count)")) "])")
+        {:keys [result visits scans renders late-heads]} (thread-work source)]
+    (is (= threads (count (:short-thread result)))
+        "sibling threads produce findings")
+    (is (= 1 scans)
+        "token positions are summarized once per view")
+    (is (= threads renders)
+        "only actual findings render nested forms")
+    (is (zero? late-heads)
+        "head descriptions are realized while file cache is bound")
+    (is (<= visits (* 200 threads))
+        "node visits grow linearly with short threads")))
+
+(deftest short-thread-both-metadata-spellings
+  (doseq [source ["(-> rows (get #^String k))" "(-> rows (get ^String k))"]]
+    (is (empty? (short-rewrites [source]))
+        "both metadata reader spellings retain thread")))
+
+(deftest higher-order-weight-file-wide-binding-families
+  (doseq [binding ["(letfn* [map (fn [f xs] xs)] nil)"
+                   "(fn map [x] x)" "(fn [map] nil)"
+                   "(let [#^Object map identity] nil)"
+                   "(defrecord Box [map])"
+                   "(reify Shape (area [_ map] map))"
+                   "(as-> rows map nil)"
+                   "(try nil (catch Exception map nil))"
+                   "(declare map)"
+                   "(def #?(:clj map :cljs other) identity)"
+                   "(ns sample (:require [clojure.core :refer [let] :rename {let bind}])) (bind [map identity] nil)"]]
+    (is (empty? (:nested-call-chain (source-result 2 (str binding " (distinct (map inc rows))"))))
+        "binding anywhere prevents bonus for written head")))
+
+(deftest higher-order-weight-requires-agreeing-core-views
+  (let [source (str "(ns sample #?(:clj (:refer-clojure :exclude [map]))) "
+                    "(distinct (map inc rows))")]
+    (is (empty? (:nested-call-chain (source-result 2 source)))
+        "shared call requires certain core resolution on every platform")))
+
+(deftest higher-order-weight-checks-only-possible-bonuses
+  (doseq [[weight source] [[1 "(distinct (cljs.core/map inc rows))"]
+                           [2 "(inc (count rows))"]]]
+    (let [queries (atom 0)
+          certain (var-get #'idioms/certain-head)
+          result (with-redefs-fn {#'idioms/certain-head (fn [& args]
+                                                          (swap! queries inc)
+                                                          (apply certain args))}
+                   #(source-result weight source))]
+      (is (empty? (:nested-call-chain result))
+          "calls remain below configured threshold")
+      (is (zero? @queries)
+          "scope work is limited to heads eligible for extra weight"))))
+
+(deftest token-certainty-quoted-malformed-binding
+  (let [result (source-result 1 "(ns demo) '(letfn [x]) (vec (sort (distinct xs))) (-> xs count)")]
+    (is (= ["(-> xs distinct sort vec)"] (mapv :rewrite (:nested-call-chain result)))
+        "quoted binding data cannot abort default analysis")))
+
+(deftest short-thread-reader-splice-branch
+  (is (empty? (:short-thread (source-result 1 "(cond-> [] #?@(:clj [true (-> count inc)]))")))
+      "splice branch retains implicit threaded argument"))
+
+(deftest short-thread-macro-vector-data
+  (is (empty? (:short-thread (source-result 1 "(defmacro as-data [x] (list 'quote x)) (as-data [(-> xs count)])")))
+      "macro argument vector does not establish evaluation"))
+
+(deftest short-thread-arrow-renamed-from-vector
+  (is (empty? (:short-thread
+               (source-result 1 (str "(ns demo (:refer-clojure :exclude [->]) "
+                                     "(:require [clojure.core :refer [vector] :rename {vector ->}])) (-> 1 inc)"))))
+      "written arrow cannot resolve to different core var"))
+
+(deftest token-certainty-qualified-binding-targets
+  (is (empty? (:short-thread (source-result 1 "(let [{:keys [lib/->]} {:lib/-> vector}] [(-> 1 inc)])")))
+      "qualified destructuring token reserves bare arrow name")
+  (is (empty? (:nested-call-chain
+               (source-result 2 "(with-redefs [clojure.core/map vector] (distinct (clojure.core/map inc rows)))")))
+      "qualified var target prevents higher-order bonus"))
+
+(deftest token-certainty-additional-binding-forms
+  (doseq [source ["(areduce (int-array [0]) i -> vector (first [(-> 1 inc)]))"
+                  "(-> vector (as-> -> vector [(-> 1 inc)]))"
+                  "(defmethod choose :value ([->] [(-> 1 inc)]) ([-> x] [(-> x inc)]))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "non-head arrow token disables short thread regardless of binder shape")))
+
+(deftest token-certainty-reader-selected-binder
+  (doseq [source ["(#?(:clj let :cljs loop) [-> vector] [(-> 1 inc)])"
+                  (str "(ns demo (:require #?(:clj [clojure.core :refer [let] :rename {let bind}] "
+                       ":cljs [other :refer [bind]]))) (bind [-> vector] [(-> 1 inc)])")]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "reader-selected binders need no binder analysis")))
+
+(deftest higher-order-weight-namespace-switch
+  (doseq [source [(str "(ns a (:require [clojure.core :as c])) (ns b (:require [other :as c])) "
+                       "(distinct (c/map inc rows))")
+                  "(ns a) (in-ns 'b) (distinct (map inc rows))"]]
+    (is (empty? (:nested-call-chain (source-result 2 source)))
+        "namespace switches disable bonuses")
+    (is (empty? (:short-thread (source-result 1 (str source " (-> rows count)"))))
+        "namespace switches disable short thread")))
+
+(deftest higher-order-weight-rebound-output-arrow
+  (is (empty? (:nested-call-chain (source-result 2 "(let [->> vector] (distinct (map inc [1 2])))")))
+      "rebound output arrow disables weight-driven hint"))
+
+(deftest higher-order-weight-reader-spliced-map-arguments
+  (doseq [source ["(distinct (map + #?@(:clj [xs] :cljs [xs ys])))"
+                  "(distinct (map + [#?(:clj x :cljs y)]))"]]
+    (is (empty? (:nested-call-chain (source-result 2 source)))
+        "reader arguments prevent bonus without choosing platform arity")))
+
+(deftest short-thread-nested-vectors-linear-work
+  (let [threads 120
+        source (str (apply str (repeat threads "[(-> x inc) ")) "nil" (apply str (repeat threads "]")))
+        {:keys [result visits scans]} (thread-work source)]
+    (is (= threads (count (:short-thread result)))
+        "nested vectors retain evaluated threads")
+    (is (= 1 scans)
+        "overlapping subtrees share token and reader summaries")
+    (is (<= visits (* 250 threads))
+        "node visits stay linear for overlapping vectors")))
+
+(deftest token-certainty-nested-redefinition-initializers-linear-work
+  (let [bindings 120
+        source (str "(-> x inc) " (apply str (repeat bindings "(with-redefs [v ")) "nil"
+                    (apply str (repeat bindings "] v)")))
+        {:keys [result visits scans]} (thread-work source)]
+    (is (= 1 (count (:short-thread result)))
+        "unrelated redefinitions preserve top-level thread")
+    (is (= 1 scans)
+        "nested initializers share token summary")
+    (is (<= visits (* 250 bindings))
+        "node visits stay linear for nested initializers")))
+
+(deftest short-thread-computed-callees-linear-work
+  (let [calls 120
+        source (str (apply str (repeat calls "(")) "identity" (apply str (repeat calls " identity)")))
+        rendered (atom 0)
+        raw parser/raw
+        {:keys [result visits scans]}
+        (with-redefs [parser/raw (fn [loc]
+                                   (when-not (= :token (z/tag loc))
+                                     (swap! rendered + (count (z/string loc))))
+                                   (raw loc))]
+          (thread-work source))]
+    (is (empty? (:short-thread result))
+        "computed callees cannot name arrows")
+    (is (zero? @rendered)
+        "computed heads are never rendered for name comparison")
+    (is (zero? scans)
+        "files without eligible heads need no token summary")
+    (is (<= visits (* 250 calls))
+        "node visits stay linear for computed callees")))
+
+(deftest short-thread-matching-direction-unsupported-arity
+  (is (empty? (:short-thread (source-result 1 "(->> ys (map + xs))")))
+      "two-collection map cannot follow nested chain data slot"))
+
+(deftest short-thread-evaluated-context-allow-list
+  (doseq [source ["(let [n (-> rows count)] n)" "(loop [n (-> rows count)] n)"
+                  "(letfn [(size [xs] (-> xs count))] (size rows))"
+                  "(if ready (-> rows count) 0)" "(if-not ready 0 (-> rows count))"
+                  "(when ready (-> rows count))" "(when-not ready (-> rows count))"
+                  "(when-let [xs rows] (-> xs count))" "(if-let [xs rows] (-> xs count) 0)"
+                  "(when-some [xs rows] (-> xs count))" "(if-some [xs rows] (-> xs count) 0)"
+                  "(do (-> rows count))" "(cond ready (-> rows count))"
+                  "(case kind :one (-> rows count) 0)" "(case kind :one 0 (-> rows count))"
+                  "(and ready (-> rows count))" "(or ready (-> rows count))"
+                  "(fn [xs] (-> xs count))" "(fn size ([xs] (-> xs count)))"
+                  "(defn size [xs] (-> xs count))" "(defn- size [xs] (-> xs count))"
+                  "(def n (-> rows count))" "(defonce n (-> rows count))"
+                  "(doseq [xs rows] (-> xs count))" "(for [xs rows] (-> xs count))"
+                  "(clojure.test/testing \"sizes\" (-> rows count))" "(clojure.test/testing \"size\" (-> rows count))"
+                  "(try (-> rows count) (catch Exception e 0))"
+                  "(try nil (catch Exception e (-> rows count)))"
+                  "(try nil (finally (-> rows count)))"
+                  "(vector {:size [(-> rows count)]})"]]
+    (is (= 1 (count (:short-thread (source-result 1 source))))
+        (str "evaluated position permits rewrite: " source))))
+
+(deftest short-thread-uncertain-ancestor-context
+  (doseq [source ["(defn wrap [x] x) (wrap [(-> rows count)])"
+                  "(unknown {:size [(-> rows count)]})"
+                  "(delay [[(-> rows count)]])" "(-> rows (vector [(-> xs count)]))"
+                  "(case kind (-> rows count) :one :other)"
+                  "#?(:clj [[(-> rows count)]])" "#?@(:clj [[(-> rows count)]])"
+                  "`[[(-> rows count)]]" "'[[ (-> rows count)]]"
+                  "^Object [[(-> rows count)]]" "#:demo{:size [(-> rows count)]}"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        (str "uncertain ancestor retains written data: " source))))
+
+(deftest token-certainty-list-head-binding-still-uses-scope
+  (is (empty? (:short-thread (source-result 1 "(letfn [(-> [x f] x)] (-> rows count))")))
+      "list-head binding cannot masquerade as core arrow")
+  (is (empty? (:nested-call-chain
+               (source-result 2 "(letfn [(->> [x f] x)] (distinct (map inc rows)))")))
+      "weighted output arrow must remain core in its scope")
+  (is (= 1 (count (:nested-call-chain
+                   (source-result 2 "(letfn [(map [f xs] xs)] nil) (distinct (map inc rows))"))))
+      "unrelated list-head binding needs no file-wide binder index"))
+
+(deftest token-certainty-arrow-data-disables-file
+  (doseq [prefix ["'->" "'(-> x inc)" "(ns sample (:refer-clojure :exclude [->>]))"]]
+    (is (empty? (:short-thread (source-result 1 (str prefix " (-> rows count)"))))
+        "arrow data disables short thread throughout file")
+    (is (empty? (:nested-call-chain (source-result 2 (str prefix " (distinct (map inc rows))"))))
+        "arrow data disables higher-order bonuses throughout file")))
+
+(deftest higher-order-weight-alias-target-must-only-be-clojure-core
+  (doseq [source [(str "(ns sample (:require #?(:clj [clojure.core :as c] :cljs [cljs.core :as c]))) "
+                       "(distinct (c/map inc rows))")
+                  "(ns sample (:require [cljs.core :as c])) (distinct (c/map inc rows))"
+                  (str "(ns sample (:require #?(:clj [clojure.core :as c] :cljs [other :as c]))) "
+                       "#?(:clj (distinct (c/map inc rows)))")]]
+    (is (empty? (:nested-call-chain (source-result 2 source)))
+        "alias with any other target receives weight one")))
+
+(deftest short-thread-shorthand-function-call-context
+  (is (empty? (:short-thread (source-result 1 "#(as-data [(-> % count)])")))
+      "shorthand function still requires evaluated call arguments")
+  (is (= 1 (count (:short-thread (source-result 1 "#(vector [(-> % count)])"))))
+      "known shorthand function call evaluates its arguments"))
+
+(deftest short-thread-name-token-outside-call
+  (is (empty? (:short-thread (source-result 1 "(let [count identity] nil) (-> rows count)")))
+      "non-call name token prevents short step certainty"))
+
+(deftest short-thread-qualified-arrow-after-namespace-change
+  (doseq [prefix ["(ns sample) (ns other)" "(ns sample) (in-ns 'other)"]]
+    (is (empty? (:short-thread (source-result 1 (str prefix " (clojure.core/-> rows clojure.core/count)"))))
+        "qualified arrow cannot bypass file namespace uncertainty")))
+
+(deftest short-thread-head-requires-all-namespace-views
+  (is (empty? (:short-thread
+               (source-result 1 (str "(ns sample #?(:clj (:require [other :refer :all]))) "
+                                     "(clojure.core/-> rows count)"))))
+      "bare step must be certain on every active namespace view"))
+
+(deftest higher-order-weight-output-arrow-requires-all-views
+  (is (empty? (:nested-call-chain
+               (source-result 2 (str "(ns sample #?(:clj (:require [other :refer :all]))) "
+                                     "(distinct (clojure.core/map inc rows))"))))
+      "weighted output arrow must be certain on every namespace view"))
+
+(deftest higher-order-weight-default-chain-skips-output-certainty
+  (let [source (str "(ns sample (:require [other :refer :all])) "
+                    "(clojure.core/inc (clojure.core/count (clojure.core/distinct rows)))")]
+    (is (= 1 (count (:nested-call-chain (source-result 1 source))))
+        "default nested eligibility remains unchanged by weighted output checks")))
+
+(deftest short-thread-function-parameter-context
+  (is (empty? (:short-thread
+               (source-result 1 "(fn [{:keys [size] :or {size (-> rows count)}}] size)")))
+      "parameter declarations stay outside body allow-list"))
+
+(deftest short-thread-function-header-context
+  (is (empty? (:short-thread
+               (source-result 1 "(defn size {:example (fn [x] (-> x count))} ([xs] xs))")))
+      "function header map stays outside body allow-list"))
+
+(deftest short-thread-core-qualified-function-context
+  (is (= 1 (count (:short-thread (source-result 1 "(clojure.core/vector [(-> rows count)])"))))
+      "qualified core function establishes evaluated context"))
+
+(deftest short-thread-string-library-context
+  (is (empty? (:short-thread
+               (source-result 1 "(clojure.string/replace text #\"x\" (-> rows str))")))
+      "context allow-list requires core namespace"))
+
+(deftest short-thread-binding-pattern-context
+  (is (empty? (:short-thread
+               (source-result 1 "(let [{:keys [size] :or {size (-> rows count)}} value] size)")))
+      "binding patterns stay outside initializer allow-list"))
+
+(deftest short-thread-case-subject-context
+  (doseq [source ["(case (-> rows count) 0 :empty :full)" "(case (-> rows count))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "case permits only result positions")))
+
+(deftest short-thread-qualified-unknown-ancestor
+  (is (empty? (:short-thread (source-result 1 "(other/as-data [(-> rows count)])")))
+      "qualified unknown head cannot establish evaluation"))
+
+(deftest short-thread-enclosing-call-data-slot
+  (is (= 1 (count (:short-thread (source-result 1 "(inc (get (inc (count rows)) (-> key name)))"))))
+      "enclosing calls count only through replaced data slot")
+  (is (= 1 (count (:short-thread (source-result 1 "(first [:size (-> rows count inc)])"))))
+      "vector elements never become enclosing call levels"))
+
+(deftest higher-order-weight-disabled-file-keeps-default-chain
+  (let [source "'-> (vec (sort (distinct rows)))"]
+    (is (= (:nested-call-chain (source-result 1 source)) (:nested-call-chain (source-result 2 source)))
+        "disabled bonuses still count ordinary calls as one")
+    (is (= 1 (count (:nested-call-chain (source-result 2 source))))
+        "disabled bonuses preserve existing default chain")))
+
+(deftest short-thread-shorthand-enclosing-call
+  (doseq [source ["#(inc (-> % count inc))" "(fn [xs] (inc (-> xs count inc)))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "function body counts enclosing call before offering rewrite"))
+  (let [source "#(inc (-> % count))"
+        finding (first (:short-thread (source-result 1 source)))]
+    (is (= "#(inc (count %))" (replace-finding source finding))
+        "replacement retains original shorthand function")
+    (is (empty? (:nested-call-chain (source-result 1 (replace-finding source finding))))
+        "replacement inside original function remains below threshold")))
+
+(deftest short-thread-bare-weighted-step
+  (doseq [weight [1 2 3]
+          function ["map" "clojure.core/map" "cljs.core/map" "filter"]]
+    (is (empty? (:short-thread (source-result weight (str "(->> rows (map :id) set " function ")"))))
+        "bare weighted name prevents rewrite at every weight"))
+  (is (= ["(count rows)"] (short-rewrites ["(-> rows count)"]))
+      "ordinary bare function remains eligible"))
+
+(deftest short-thread-set-element
+  (is (empty? (:short-thread
+               (source-result 1 "(let [a (atom 0)] #{(-> [(swap! a inc)] first) (first [(swap! a inc)])})")))
+      "set elements retain distinct written forms"))
+
+(deftest short-thread-map-key
+  (is (empty? (:short-thread
+               (source-result 1 "{(-> rows count) :first (count rows) :second}")))
+      "map keys retain distinct written forms")
+  (is (= ["(count rows)"] (short-rewrites ["{:size (-> rows count)}"]))
+      "map value remains eligible"))
+
+(deftest short-thread-assertion-operand
+  (doseq [source ["(clojure.test/is (-> {:ok true} :ok))"
+                  "(ns sample (:require [clojure.test :as t])) (t/is (-> {:ok true} :ok))"
+                  "(ns sample (:require [clojure.test :refer [is]])) (is (-> {:ok true} :ok))"
+                  "(ns sample (:require [clojure.test :refer [is] :rename {is check}])) (check (-> {:ok true} :ok))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "assertion dispatch retains written operand head")))
+
+(defn- project-result [weight files]
+  (with-open [file-system (memory-fs/unix)]
+    (doseq [[file source] files]
+      (memory-fs/write! (memory-fs/path file-system "/work/src" file) source))
+    (let [g (idioms/make-group {:higher-order-weight weight} true)]
+      (group/analyze g (parser/analyze-project (memory-fs/typed (memory-fs/path file-system "/work/src")) [g])))))
+
+(deftest short-thread-loaded-enclosing-macro
+  (doseq [definition ["(defmacro vector [x] (list 'quote x))" "(defn vector [x] x)" "(def vector identity)"]]
+    (is (empty? (:short-thread
+                 (project-result 1 {"macros.clj" (str "(ns sample) " definition)
+                                    "source.clj" "(ns sample) (load-file \"macros.clj\") (vector [(-> xs count)])"})))
+        "project definition prevents core ancestor assumption"))
+  (is (= 1 (count (:short-thread
+                   (project-result 1 {"source.clj" "(ns sample) (vector [(-> xs count)])"}))))
+      "absent project definition permits core ancestor"))
+
+(deftest short-thread-loaded-nested-definitions
+  (doseq [wrap ["(do %s)" "(when ready %s)" "(let [] %s)" "#?(:clj %s)" "(do (when ready [%s]))"]
+          [definition source] [["(defmacro first [x] (list 'quote x))" "(first #(-> % count inc))"]
+                               ["(def -> identity)" "(clojure.core/-> xs count)"]]]
+    (is (empty? (:short-thread
+                 (project-result 1 {"defs.clj" (str "(ns sample) " (format wrap definition))
+                                    "source.clj" (str "(ns sample) (load-file \"defs.clj\") " source)})))
+        "nested project definition prevents core assumption")))
+
+(deftest short-thread-loaded-arrow
+  (is (empty? (:short-thread
+               (project-result 1 {"defs.clj" "(ns sample) (def -> identity)"
+                                  "source.clj" "(ns sample) (clojure.core/-> xs count)"})))
+      "project arrow definition prevents qualified input hint"))
+
+(deftest short-thread-project-definition-boundaries
+  (doseq [defs ["(ns sample) (defmethod -> :tag [x] x)"
+                "(ns elsewhere) (def -> identity)"
+                "(ns sample) '(def -> identity)"]]
+    (is (= 1 (count (:short-thread
+                     (project-result 1 {"defs.clj" defs
+                                        "source.clj" "(ns sample) (clojure.core/-> xs count)"}))))
+        "nondefinitions and other namespaces preserve qualified thread hint"))
+  (is (= 1 (count (:nested-call-chain
+                   (project-result 1 {"defs.clj" "(ns sample) (do (defmacro first [x] (list 'quote x)))"
+                                      "source.clj" "(ns sample) (first (vec (sort xs)))"}))))
+      "nested definition leaves default chain index unchanged"))
+
+(deftest higher-order-weight-loaded-arrow
+  (is (empty? (:nested-call-chain
+               (project-result 2 {"defs.clj" "(ns sample) (defn ->> [& args] :changed)"
+                                  "source.clj" "(ns sample) (load-file \"defs.clj\") (distinct (map inc rows))"})))
+      "project arrow definition prevents weighted hint"))
+
+(deftest higher-order-weight-loaded-function
+  (is (empty? (:nested-call-chain
+               (project-result 2 {"defs.clj" "(ns sample) (def map identity)"
+                                  "source.clj" "(ns sample) (load-file \"defs.clj\") (distinct (clojure.core/map inc rows))"})))
+      "project definition conservatively prevents core bonus"))
+
+(deftest short-thread-bindings-and-bare-steps-linear-work
+  (let [size 120
+        bindings (->> size range (map #(str "x" % " 0")) (str/join " "))]
+    (doseq [[body findings] [[(str "(-> 0 " (str/join " " (repeat size "inc")) ")") 0]
+                             [(str "[" (str/join " " (repeat size "(-> x0 inc)")) "]") size]]]
+      (let [{:keys [result scope-visits visits]} (thread-work (str "(let [" bindings "] " body ")"))]
+        (is (= findings (count (:short-thread result)))
+            "thread length determines eligible findings")
+        (is (<= scope-visits (* 10 size))
+            "binding membership is read once per enclosing form")
+        (is (<= visits (* 150 size))
+            "node visits stay linear with bindings and bare steps")))))
+
+(deftest short-thread-shorthand-siblings-linear-work
+  (doseq [form ["#(-> % inc)" "(fn [x] (-> x inc))" "(-> x inc)"]]
+    (let [size 120
+          {:keys [result visits argument-slots]} (thread-work (str "(vector " (str/join " " (repeat size form)) ")"))]
+      (is (= size (count (:short-thread result)))
+          "independent siblings each receive hint")
+      (is (<= argument-slots (* 20 size))
+          "function boundary and shared parent cache keep argument reads linear")
+      (is (<= visits (* 150 size))
+          "node visits stay linear for wide parent"))))

@@ -12,8 +12,7 @@
   (mapv #(disk/typed-path "test-projects/literal-constant-app" %) ["src" "test"]))
 
 (def ^:private results
-  (delay (->> (core/run-all (source-dirs) [tests/group])
-              (map #(-> % :group-results first :literal-constant-assertion)))))
+  (delay (map #(-> % :group-results first :literal-constant-assertion) (core/run-all (source-dirs) [tests/group]))))
 
 (defn- forms [] (map :form (second @results)))
 

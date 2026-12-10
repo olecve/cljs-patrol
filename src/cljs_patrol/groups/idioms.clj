@@ -1,7 +1,8 @@
 (ns cljs-patrol.groups.idioms
   "Rule group: code a core idiom says more plainly.
 
-  Nested calls a threading macro would read top to bottom, a `cond` closing on an
+  Nested calls a threading macro would read top to bottom, a short thread that reads
+  more simply nested, a `cond` closing on an
   `:else nil` it returns anyway, an `if` or `when` testing a `not`, an `into` from a
   collection into an empty vector or set, a `+` or `-` of a literal `1`, a `not` of an
   `=`, a `vec` of a `map` or `filter`, and a binding with a leading `!`. Each rule
@@ -38,6 +39,11 @@
     "zero?" "pos?" "neg?" "even?" "odd?" "deref" "realized?"
     "clj->js" "js->clj" "array-seq" "into-array" "to-array"
     "parse-long" "parse-double" "parse-boolean" "parse-uuid"})
+
+(def ^:private higher-order-fns
+  #{"map" "mapv" "filter" "filterv" "remove" "keep" "keep-indexed" "map-indexed"
+    "mapcat" "reduce" "reduce-kv" "some" "every?" "not-any?" "sort-by" "group-by"
+    "partition-by" "take-while" "drop-while" "run!"})
 
 (def ^:private string-fns
   "Functions of `clojure.string` that a one-argument call reads as one step."
@@ -102,6 +108,13 @@
    [:string "ends-with?"] [:first #{2}]
    [:string "includes?"] [:first #{2}]
    [:string "index-of"] [:first #{2 3}]})
+
+(defn- function-data-slot [library name higher-order-weight]
+  (or (get data-slots [library name])
+      (when (and (= :core library) (> higher-order-weight 1))
+        (get {"reduce-kv" [:last #{3}]
+              "run!" [:last #{2}]}
+             name))))
 
 (def ^:private core-namespaces #{"clojure.core" "cljs.core"})
 
@@ -278,7 +291,9 @@
                (not (contains? #{"quote" "comment"} (parser/sym-name (z/down loc)))))
       (->> loc z/down parser/right-siblings vec))))
 
-(defn- data-slot
+(declare locally-bound?)
+
+(defn- uncached-data-slot
   "Return [direction argument-loc head] for the argument loc threads, or nil when it threads none.
 
   One argument threads either way, `:either`. With more, the head's data slot decides:
@@ -289,18 +304,28 @@
   local, and core's data slot says nothing about it: `(filter g xs)` threads nothing once
   `filter` is destructured. A local called with one argument still threads, since a local
   is never a macro."
-  [loc ns-info]
+  [loc ns-info higher-order-weight]
   (when-let [arguments (seq (call-arguments loc))]
     (let [{:keys [kind library name method?]
            :as head} (describe-head (z/down loc) ns-info)]
       (if (= 1 (count arguments))
         [:either (first arguments) head]
         (let [[direction] (when (and (contains? #{:core :local} kind)
-                                     (not (and (= :local kind) (heads/locally-bound? loc name))))
-                            (get data-slots [(or library :core) name]))]
+                                     (not (and (= :local kind) (locally-bound? loc name))))
+                            (function-data-slot (or library :core) name higher-order-weight))]
           (cond
             direction [direction (if (= :last direction) (last arguments) (first arguments)) head]
             (and (= :host kind) method?) [:first (first arguments) head]))))))
+
+(defn- data-slot [loc ns-info higher-order-weight]
+  (let [^java.util.IdentityHashMap cache @(parser/file-state [::data-slots higher-order-weight]
+                                                             (java.util.IdentityHashMap.))
+        node (z/node loc)]
+    (if (.containsKey cache node)
+      (.get cache node)
+      (let [slot (uncached-data-slot loc ns-info higher-order-weight)]
+        (.put cache node slot)
+        slot))))
 
 (defn- link-shaped?
   "True when loc has the shape of a link, whatever its head.
@@ -315,13 +340,13 @@
 
 (defn- inner-link?
   "True when loc, a call, is a link the chain above it walks into, so no chain starts at loc."
-  [loc ns-info]
+  [loc ns-info higher-order-weight]
   (let [parent (z/up loc)]
     (boolean
      (and parent
           (link-shaped? loc)
           (or (link-shaped? parent) (= :fn (z/tag parent)))
-          (identical? (z/node loc) (some-> (data-slot parent ns-info) second z/node))))))
+          (identical? (z/node loc) (some-> (data-slot parent ns-info higher-order-weight) second z/node))))))
 
 (def ^:private literal-reader-tags #{"#js" "#inst" "#uuid"})
 
@@ -340,9 +365,104 @@
  vec-of-map-filter-hint
  vec-of-map-filter?)
 
-(defn- level [loc ns-info [direction argument head]]
+(def ^:private unsafe-thread-tags
+  #{:comment :uneval :reader-macro :meta :meta* :raw-meta :namespaced-map :quote :syntax-quote})
+
+(def ^:private arrow-names #{"->" "->>"})
+
+(defn- token-summary [root]
+  (let [nodes (java.util.IdentityHashMap.)
+        non-head (volatile! #{})
+        non-call (volatile! #{})
+        namespaces (volatile! 0)
+        switches (volatile! false)]
+    (letfn [(visit [node parent index quoted? parent-arrow?]
+              (let [children (when (n/inner? node) (vec (remove n/whitespace? (n/children node))))
+                    head (when (contains? #{:list :fn} (n/tag node))
+                           (some-> children first heads/token-value))
+                    quoted? (or quoted? (contains? #{:quote :syntax-quote :uneval} (n/tag node))
+                                (contains? #{'quote 'comment} head))
+                    value (heads/token-value node)
+                    head? (and (contains? #{:list :fn} (some-> parent n/tag)) (zero? index) (not quoted?))
+                    step? (and parent-arrow? (>= index 2) (not quoted?))
+                    arrow? (and (symbol? head) (contains? arrow-names (name head)))
+                    descendants (mapv #(visit %1 node %2 quoted? arrow?) children (range))]
+                (when (and (symbol? head) (= "ns" (name head))) (vswap! namespaces inc))
+                (when (and (symbol? head) (= "in-ns" (name head))) (vreset! switches true))
+                (when (symbol? value)
+                  (when-not head? (vswap! non-head conj (name value)))
+                  (when-not (or head? step?) (vswap! non-call conj (name value))))
+                (let [summary {:index index
+                               :children children
+                               :params-index (first (keep-indexed #(when (= :vector (n/tag %2)) %1) children))
+                               :unsafe? (boolean (or (contains? unsafe-thread-tags (n/tag node))
+                                                     (some :unsafe? descendants)))
+                               :reader? (boolean (or (= :reader-macro (n/tag node))
+                                                     (some :reader? descendants)))}]
+                  (.put nodes node summary)
+                  summary)))]
+      (visit root nil 0 false false))
+    {:nodes nodes
+     :non-head @non-head
+     :non-call @non-call
+     :arrows-unsafe? (boolean (or @switches (> @namespaces 1) (some @non-head arrow-names)))}))
+
+(defn- file-tokens [loc]
+  @(deref (parser/file-state ::tokens (delay (token-summary (z/root loc))))))
+
+(defn- node-summary [loc]
+  (.get ^java.util.IdentityHashMap (:nodes (file-tokens loc)) (z/node loc)))
+
+(defn- locally-bound? [loc name]
+  (let [^java.util.IdentityHashMap cache @(parser/file-state ::bound-names (java.util.IdentityHashMap.))]
+    (boolean
+     (some (fn [form]
+             (when (contains? #{:list :fn} (z/tag form))
+               (let [node (z/node form)
+                     names (if (.containsKey cache node)
+                             (.get cache node)
+                             (let [names (heads/form-bound-names form)]
+                               (.put cache node names)
+                               names))]
+                 (contains? names name))))
+           (take-while some? (iterate z/up (z/up loc)))))))
+
+(defn- namespace-vars [loc ns-info name]
+  (mapv #(keyword (:ns-name %) name) (parser/ns-infos-at loc ns-info)))
+
+(defn- certain-head [loc ns-info]
+  (when (= :token (some-> loc z/tag))
+    (let [written (parser/raw loc)
+          value (heads/token-value (z/node loc))
+          head (assoc (describe-head loc ns-info) :namespace-vars (when (symbol? value)
+                                                                    (namespace-vars loc ns-info (name value))))]
+      (if (and (symbol? value)
+               (or (contains? (:non-call (file-tokens loc)) (name value))
+                   (and (nil? (namespace value)) (locally-bound? loc (name value)))))
+        {:kind :other}
+        (if (= :local (:kind head))
+          (if (every? #(not (heads/core-name-shadowed? % written)) (parser/ns-infos-at loc ns-info))
+            (assoc head :library :core :certain-core? true)
+            {:kind :other})
+          head)))))
+
+(defn- bonus-head [loc ns-info higher-order-weight head]
+  (when (and (> higher-order-weight 1) (contains? higher-order-fns (:name head)))
+    (let [tokens (file-tokens loc)
+          value (heads/token-value (z/node loc))
+          qualifier (when (symbol? value) (namespace value))
+          infos (if-let [platforms (:platform-ns-info ns-info)] (vals platforms) [ns-info])]
+      (when (and (not (:arrows-unsafe? tokens))
+                 (not (contains? (:non-head tokens) (name value)))
+                 (or (nil? qualifier) (contains? core-namespaces qualifier)
+                     (every? #(= "clojure.core" (get (:aliases %) qualifier)) infos))
+                 (not (:reader? (node-summary (z/up loc)))))
+        (certain-head loc ns-info)))))
+
+(defn- level [loc ns-info higher-order-weight [direction argument head]]
   (let [arguments (call-arguments loc)]
     {:head head
+     :bonus-head (bonus-head (z/down loc) ns-info higher-order-weight head)
      :vec-of-eager-call (vec-of-eager-call loc ns-info)
      :direction direction
      :arity (count arguments)
@@ -350,9 +470,7 @@
      :literal-argument? (literal? argument)
      :head-text (parser/raw (z/down loc))
      :head-name (parser/sym-name (z/down loc))
-     :other-arguments (->> arguments
-                           (remove #(identical? (z/node %) (z/node argument)))
-                           (mapv z/string))
+     :other-arguments (mapv z/string (remove #(identical? (z/node %) (z/node argument)) arguments))
      :argument-text (z/string argument)
      :form-text (z/string loc)
      :position (parser/position loc)}))
@@ -370,30 +488,42 @@
            (contains? #{"quote" "comment"} (some-> current z/down parser/sym-name))) true
       :else (recur (z/up current)))))
 
+(defn- chain-levels [loc ns-info higher-order-weight]
+  (when-let [slot (data-slot loc ns-info higher-order-weight)]
+    (loop [current loc
+           current-slot slot
+           found []]
+      (let [found (conj found (level current ns-info higher-order-weight current-slot))
+            argument (second current-slot)
+            next-slot (when (link-shaped? argument) (data-slot argument ns-info higher-order-weight))]
+        (if next-slot
+          (recur argument next-slot found)
+          found)))))
+
 (defn- chain-candidate
   "Record the longest run of calls each threading the one below it, starting at loc, or nil.
 
   Whether each head is a function is decided once every file has been read, since a
-  head may name a var defined in another one. A run shorter than min-calls is dropped
-  here: setting a head aside later only shortens it. Each loc's data slot is read once."
-  [min-calls loc ns-info file]
+  head may name a var defined in another one. A run whose maximum possible weight is below
+  min-calls is dropped here: setting a head aside later only shortens it. Each loc's data
+  slot is read once."
+  [min-calls higher-order-weight loc ns-info file]
   (when (and (or (link-shaped? loc) (= :fn (z/tag loc)))
-             (not (inner-link? loc ns-info)))
-    (when-let [slot (data-slot loc ns-info)]
-      (let [levels (loop [current loc
-                          current-slot slot
-                          found []]
-                     (let [found (conj found (level current ns-info current-slot))
-                           argument (second current-slot)
-                           next-slot (when (link-shaped? argument) (data-slot argument ns-info))]
-                       (if next-slot
-                         (recur argument next-slot found)
-                         found)))]
-        (when (and (>= (count levels) min-calls) (not (unevaluated? loc)))
-          {:type ::chain
-           :levels levels
-           :file file
-           :test (parser/top-level-name loc)})))))
+             (not (inner-link? loc ns-info higher-order-weight)))
+    (let [levels (chain-levels loc ns-info higher-order-weight)]
+      (when (and (>= (*' higher-order-weight (count levels)) min-calls) (not (unevaluated? loc)))
+        {:type ::chain
+         :output-arrows-safe? (when (> higher-order-weight 1)
+                                (into {} (map (fn [arrow]
+                                                [arrow (and (not (locally-bound? loc arrow))
+                                                            (every? #(not (heads/core-name-shadowed? % arrow))
+                                                                    (parser/ns-infos-at loc ns-info)))])
+                                              arrow-names)))
+         :output-arrow-vars (when (> higher-order-weight 1)
+                              (into {} (map (fn [arrow] [arrow (namespace-vars loc ns-info arrow)]) arrow-names)))
+         :levels levels
+         :file file
+         :test (parser/top-level-name loc)}))))
 
 (def ^:private def-kinds
   {"defn" :fn
@@ -417,6 +547,13 @@
            :var (keyword (:ns-name info) defined)
            :kind (get def-kinds head :other)
            :file file})))))
+
+(defn- short-thread-definition [loc ns-info]
+  (let [head (some-> loc z/down parser/sym-name)]
+    (when (and head (str/starts-with? head "def") (not= "defmethod" head))
+      (when-let [defined (some-> (parser/declared-name-loc loc) parser/sym-name)]
+        {:type ::short-thread-definition
+         :vars (namespace-vars loc ns-info defined)}))))
 
 (defn- always-true?
   "True when node is a test no value can fail: a keyword or `true`."
@@ -711,7 +848,7 @@
       (let [[expression & clauses] (rest (heads/code-forms (z/node loc)))
             pairs (partition 2 clauses)
             [before-true true-pairs] (split-with (comp (complement written-true?) first) pairs)
-            steps (->> true-pairs (filter (comp written-true? first)) (mapv (comp n/string second)))]
+            steps (mapv (comp n/string second) (filter (comp written-true? first) true-pairs))]
         (when (and (even? (count clauses))
                    (seq steps)
                    (not-any? written-reader-conditional? (cons expression clauses))
@@ -820,14 +957,15 @@
                  (not (threaded-step? loc)))
         (when-let [call (eager-call (child-loc loc step) ns-info 1)]
           (when (core-name-unshadowed? loc ns-info "vec")
-            (-> call
-                (update :heads conj [thread-head "->>"] [(describe-head (child-loc loc vec-node) ns-info) "vec"])
-                (assoc :type ::vec-of-map-filter
-                       :step-text (n/string step)
-                       :form-text (z/string loc)
-                       :position (parser/position loc)
-                       :file file
-                       :test (parser/top-level-name loc)))))))))
+            (assoc (update call :heads conj
+                           [thread-head "->>"]
+                           [(describe-head (child-loc loc vec-node) ns-info) "vec"])
+                   :type ::vec-of-map-filter
+                   :step-text (n/string step)
+                   :form-text (z/string loc)
+                   :position (parser/position loc)
+                   :file file
+                   :test (parser/top-level-name loc))))))))
 
 (defn- binding-children [loc]
   (parser/written-child-locs (heads/unwrap-meta loc)))
@@ -879,10 +1017,10 @@
         (recur (rest forms))))))
 
 (def ^:private binding-form-heads
-  (->> ["let" "loop" "binding" "when-let" "if-let" "when-some" "if-some" "when-first"
-        "doseq" "for" "dotimes" "letfn" "fn" "defn" "defn-" "def" "defonce"]
-       (map #(symbol "cljs.core" %))
-       (into #{'reagent.core/with-let})))
+  (into #{'reagent.core/with-let} (map #(symbol "cljs.core" %) ["let" "loop" "binding" "when-let" "if-let"
+                                                                "when-some" "if-some" "when-first"
+                                                                "doseq" "for" "dotimes" "letfn" "fn" "defn"
+                                                                "defn-" "def" "defonce"])))
 
 (defn- conditional-binding-form?
   "True when a reader conditional occurs in the form's binding containers or function preamble."
@@ -1088,6 +1226,7 @@
 
 (defn- bang-binding-findings [loc ns-info file]
   (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
+                             (= :token (some-> loc z/down z/tag))
                              (not (case-constant? loc)))
                     (heads/resolve-head loc ns-info binding-form-heads))]
     (let [forms (binding-form-views loc head)
@@ -1104,11 +1243,172 @@
            (map merge-binding-hints)
            (sort-by (juxt :row :col))))))
 
-(defn- handle [min-calls loc ns-info file]
+(defn- thread-nesting [direction initial steps]
+  (let [fragments (mapv (fn [[head & arguments]]
+                          (let [args (when (seq arguments) (str/join " " arguments))]
+                            (if (= :first direction)
+                              [(str "(" head " ") (str (when args (str " " args)) ")")]
+                              [(str "(" head " " (when args (str args " "))) ")"])))
+                        steps)]
+    (apply str (concat (map first (rseq fragments)) [initial] (map second fragments)))))
+
+(defn- written-step-parts [step]
+  (if (= :list (z/tag step))
+    (mapv z/string (parser/written-child-locs step))
+    [(z/string step)]))
+
+(defn- unsafe-thread-context? [loc]
+  (:unsafe? (node-summary loc)))
+
+(def ^:private context-functions
+  (into core-fns (keep (fn [[sym v]]
+                         (when (and (fn? @v) (not (:macro (meta v)))) (name sym))))
+        (ns-publics 'clojure.core)))
+
+(defn- function-body-role [{:keys [children params-index]} index]
+  (let [params params-index]
+    (if params
+      (when (> index params) :eval)
+      (when (and (pos? index) (= :list (n/tag (nth children index)))) :arity))))
+
+(defn- evaluated-child-role [parent role index ns-info]
+  (let [{:keys [children]
+         :as summary} (node-summary parent)
+        tag (z/tag parent)]
+    (case role
+      :bindings (when (odd? index) :eval)
+      :letfn (when (= :list (n/tag (nth children index))) :arity)
+      :arity (function-body-role summary index)
+      :eval
+      (case tag
+        (:forms :vector) :eval
+        :map (when (odd? index) :eval)
+        (:list :fn)
+        (let [at (z/down parent)
+              head (certain-head at ns-info)
+              core? (and (= :core (:library head))
+                         (or (= :core (:kind head)) (:certain-core? head)))
+              name (:name head)]
+          (when (pos? index)
+            (cond
+              (and core? (contains? context-functions name)) :eval
+              core?
+              (case name
+                ("let" "loop" "when-let" "if-let" "when-some" "if-some")
+                (if (= index 1) :bindings :eval)
+                "letfn" (if (= index 1) :letfn :eval)
+                ("if" "if-not" "when" "when-not" "do" "cond" "and" "or" "try") :eval
+                "case" (when (or (and (>= index 3) (odd? index))
+                                 (and (= index (dec (count children))) (even? index))) :eval)
+                ("fn" "defn" "defn-") (function-body-role summary index)
+                ("def" "defonce") (when (and (>= index 2) (= index (dec (count children)))) :eval)
+                ("doseq" "for") (when (>= index 2) :eval)
+                "catch" (when (>= index 3) :eval)
+                "finally" :eval
+                nil)
+              (and (= :var (:kind head))
+                   (contains? #{:clojure.test/testing} (:var head))) :eval)))
+        nil)
+      nil)))
+
+(defn- evaluated-context [loc ns-info]
+  (let [^java.util.IdentityHashMap cache @(parser/file-state ::evaluated-context (java.util.IdentityHashMap.))]
+    (letfn [(context [current]
+              (let [node (z/node current)]
+                (if (.containsKey cache node)
+                  (.get cache node)
+                  (let [parent (z/up current)
+                        inherited (when parent (context parent))
+                        role (if parent
+                               (when-not (and (not= :forms (z/tag parent)) (unsafe-thread-context? parent))
+                                 (evaluated-child-role parent (:role inherited) (:index (node-summary current)) ns-info))
+                               :eval)
+                        head (when (and parent (= :eval (:role inherited))
+                                        (contains? #{:list :fn} (z/tag parent)))
+                               (certain-head (z/down parent) ns-info))
+                        result {:role role
+                                :core-vars (into (:core-vars inherited #{})
+                                                 (when (= :core (:library head)) (:namespace-vars head)))}]
+                    (.put cache node result)
+                    result))))]
+      (context loc))))
+
+(defn- evaluated-context? [loc ns-info]
+  (= :eval (:role (evaluated-context loc ns-info))))
+
+(defn- enclosing-levels [loc ns-info higher-order-weight]
+  (loop [current loc found []]
+    (let [parent (when-not (= :fn (z/tag current)) (z/up current))
+          slot (when (and parent (or (link-shaped? parent) (= :fn (z/tag parent))))
+                 (data-slot parent ns-info higher-order-weight))]
+      (if (and slot (identical? (z/node current) (z/node (second slot))))
+        (recur parent (conj found (level parent ns-info higher-order-weight slot)))
+        (vec (reverse found))))))
+
+(defn- written-thread-level [direction step ns-info higher-order-weight]
+  (let [list? (= :list (z/tag step))
+        at (if list? (z/down step) step)]
+    (when (= :token (some-> at z/tag))
+      (let [head (certain-head at ns-info)
+            arity (inc (if list? (-> step parser/written-child-locs rest count) 0))
+            [slot arity?] (function-data-slot (:library head) (:name head) higher-order-weight)]
+        (when (or (= arity 1) (and (= slot direction) (arity? arity)))
+          {:head head
+           :bonus-head (bonus-head at ns-info higher-order-weight head)
+           :head-name (parser/sym-name at)
+           :direction (if (= arity 1) :either direction)
+           :arity arity})))))
+
+(defn- short-thread-candidate [higher-order-weight loc ns-info file]
+  (let [at (z/down loc)
+        written (when (= :token (some-> at z/tag)) (parser/raw at))]
+    (when (contains? #{"->" "->>" "clojure.core/->" "clojure.core/->>" "cljs.core/->" "cljs.core/->>"} written)
+      (let [head (certain-head at ns-info)
+            [initial & steps] (call-arguments loc)
+            direction (if (= "->" (:name head)) :first :last)]
+        (when (and (not (:arrows-unsafe? (file-tokens loc)))
+                   (or (= :core (:kind head)) (:certain-core? head)) (= :core (:library head))
+                   (= (:name head) (name (symbol written)))
+                   initial (seq steps)
+                   (not-any? #(and (= :token (z/tag %))
+                                   (contains? higher-order-fns (parser/sym-name %))) steps)
+                   (not (and (= :list (z/tag initial)) (nil? (z/down initial))))
+                   (not (unsafe-thread-context? loc))
+                   (evaluated-context? loc ns-info)
+                   (not (heads/method-definition? loc))
+                   (not (member-position? loc))
+                   (not (case-constant? loc)))
+          (let [levels (mapv #(written-thread-level direction % ns-info higher-order-weight) steps)
+                initial-call? (= :list (z/tag initial))
+                initial-head (when initial-call? (certain-head (z/down initial) ns-info))
+                initial-levels (when initial-call? (chain-levels initial ns-info higher-order-weight))]
+            (when (every? some? levels)
+              {:type ::short-thread
+               :context-vars (:core-vars (evaluated-context loc ns-info))
+               :levels (into (into (enclosing-levels loc ns-info higher-order-weight) (reverse levels)) initial-levels)
+               :file file
+               :test (parser/top-level-name loc)
+               :head head
+               :call-heads (cond-> (mapv :head levels)
+                             initial-call? (conj initial-head))
+               :form-text (z/string loc)
+               :position (parser/position loc)
+               :nesting {:direction direction
+                         :initial (z/string initial)
+                         :steps (mapv written-step-parts steps)
+                         :fn-literal? (= :fn (z/tag loc))}})))))))
+
+(defn- handle [min-calls higher-order-weight loc ns-info file]
   (when-not (unevaluated? loc)
-    (let [found (concat
+    (let [higher-order-weight (if (and (> higher-order-weight 1) (:arrows-unsafe? (file-tokens loc)))
+                                1
+                                higher-order-weight)
+          found (concat
                  (when (= :list (z/tag loc)) (definition loc ns-info file))
-                 (keep identity [(chain-candidate min-calls loc ns-info file)
+                 (when (= :list (z/tag loc))
+                   (when-let [defined (short-thread-definition loc ns-info)] [defined]))
+                 (keep identity [(chain-candidate min-calls higher-order-weight loc ns-info file)
+                                 (short-thread-candidate higher-order-weight loc ns-info file)
                                  (else-nil-candidate loc ns-info file)
                                  (negated-test-candidate loc ns-info file)
                                  (into-empty-candidate loc ns-info file)
@@ -1147,7 +1447,7 @@
   A `vec` the vec-of-map-filter rule asks to write as `mapv` or `filterv` is no step, so the
   chain below it is threaded without it, and a thread ending in that `vec` is never asked for."
   [{:keys [direction arity]
-    :as level} definitions]
+    :as level} definitions higher-order-weight]
   (let [{:keys [kind library name method?]} (settle-head (:head level) definitions)]
     (cond
       (some-> (:vec-of-eager-call level) (vec-of-map-filter? definitions)) false
@@ -1158,7 +1458,7 @@
         false)
       :else
       (case kind
-        :core (let [[slot arity?] (get data-slots [library name])]
+        :core (let [[slot arity?] (function-data-slot library name higher-order-weight)]
                 (boolean (and slot (arity? arity))))
         :host (boolean (and method? (= :first direction)))
         false))))
@@ -1206,18 +1506,16 @@
   `(contains? (set (map :id xs)) id)` keeps `(->> xs (map :id) set)` whole either way."
   [run]
   (let [parts (fn [toward-last?]
-                (->> (split-steps (reverse run) toward-last?)
-                     (map (comp vec reverse))
-                     reverse))]
+                (reverse (map (comp vec reverse) (split-steps (reverse run) toward-last?))))]
     (concat (map #(with-meta % {:preferred true}) (parts true))
             (parts false))))
 
 (defn- runs
   "Split levels into the maximal runs whose every level is a step, threading one way."
-  [levels definitions]
+  [levels definitions higher-order-weight]
   (->> levels
-       (partition-by #(step? % definitions))
-       (filter #(step? (first %) definitions))
+       (partition-by #(step? % definitions higher-order-weight))
+       (filter #(step? (first %) definitions higher-order-weight))
        (mapcat split-by-direction)))
 
 (defn- drop-wrappers [run]
@@ -1312,17 +1610,26 @@
               [var (if (every? #(= :fn (:kind %)) defined) :fn :other)]))
        (into {})))
 
+(defn- call-count [run definitions higher-order-weight]
+  (reduce +' 0 (map (fn [{:keys [bonus-head]}]
+                      (let [{:keys [kind library name]} (settle-head bonus-head definitions)]
+                        (if (and (= :core kind) (= :core library) (contains? higher-order-fns name)
+                                 (not-any? definitions (:namespace-vars bonus-head)))
+                          higher-order-weight
+                          1)))
+                    run)))
+
 (defn- longest-run
   "Return the longest run of a chain that is long enough to report, or nil.
 
   Threading two runs of one chain would nest one thread inside the other, so a chain is
   reported once, as its longest run. A `:preferred` run wins a tie, and among the rest the
   innermost does."
-  [min-calls runs]
+  [min-calls definitions higher-order-weight runs]
   (->> runs
        (map (fn [run]
-              (let [kept (-> run drop-wrappers keep-literal-call)]
-                [(count kept) (if (:preferred (meta run)) 1 0) kept])))
+              (let [kept (keep-literal-call (drop-wrappers run))]
+                [(call-count kept definitions higher-order-weight) (if (:preferred (meta run)) 1 0) kept])))
        (filter #(>= (first %) min-calls))
        (reduce (fn [best ranked] (if (>= (compare (pop ranked) (pop best)) 0) ranked best)) [0 0 nil])
        peek))
@@ -1529,45 +1836,87 @@
              :hint (true-clause-hint candidate)}
       test (assoc :test test))))
 
-(defn- analyze* [min-calls {:keys [declarations declarations-in-run]}]
-  (let [definitions (function-definitions (or declarations-in-run declarations))]
+(defn- known-thread-function? [head definitions]
+  (let [{:keys [kind library name]} (settle-head head definitions)]
+    (or (contains? #{:keyword :project} kind)
+        (and (= :core kind)
+             (or (contains? (if (= :string library) string-fns core-fns) name)
+                 (contains? data-slots [library name])
+                 (and (= :core library) (contains? higher-order-fns name)))))))
+
+(defn- short-thread-definitions [declarations]
+  (->> declarations
+       (filter #(= ::short-thread-definition (:type %)))
+       (mapcat :vars)
+       (reduce (fn [index var]
+                 (update index (namespace var) (fnil conj #{}) (name var)))
+               {})))
+
+(defn- project-defined? [namespace-definitions vars]
+  (some #(contains? (get namespace-definitions (namespace %)) (name %)) vars))
+
+(defn- short-thread-finding [min-calls higher-order-weight definitions namespace-definitions candidate]
+  (let [{:keys [head call-heads levels position form-text nesting file test]} candidate]
+    (when (and (core-named? head definitions (:name head))
+               (not (project-defined? namespace-definitions (:namespace-vars head)))
+               (not (project-defined? namespace-definitions (:context-vars candidate)))
+               (every? #(known-thread-function? % definitions) call-heads)
+               (not (longest-run min-calls definitions higher-order-weight (runs levels definitions higher-order-weight))))
+      (let [[row col] position
+            nested (str (when (:fn-literal? nesting) "#")
+                        (thread-nesting (:direction nesting) (:initial nesting) (:steps nesting)))]
+        (cond-> {:kw (symbol (:name head))
+                 :type :short-thread
+                 :form (parser/normalize-form form-text)
+                 :file file
+                 :row row
+                 :col col
+                 :rewrite nested
+                 :hint (str "Nest it: " nested)}
+          test (assoc :test test))))))
+
+(defn- analyze* [min-calls higher-order-weight {:keys [declarations declarations-in-run]}]
+  (let [evidence (or declarations-in-run declarations)
+        definitions (function-definitions evidence)
+        namespace-definitions (delay (short-thread-definitions evidence))]
     {:nested-call-chain
      (->> declarations
           (filter #(= ::chain (:type %)))
           (keep (fn [candidate]
-                  (some->> (runs (:levels candidate) definitions)
-                           (longest-run min-calls)
-                           (finding candidate))))
+                  (when-let [run (longest-run min-calls definitions higher-order-weight
+                                              (runs (:levels candidate) definitions higher-order-weight))]
+                    (when (or (nil? (:output-arrows-safe? candidate))
+                              (and (get (:output-arrows-safe? candidate) (operator run))
+                                   (not-any? definitions (get (:output-arrow-vars candidate) (operator run)))))
+                      (finding candidate run)))))
+          vec)
+     :short-thread
+     (->> declarations
+          (filter #(= ::short-thread (:type %)))
+          (keep #(short-thread-finding min-calls higher-order-weight definitions @namespace-definitions %))
           vec)
      :cond-else-nil
-     (->> declarations
-          (filter #(and (= ::else-nil (:type %)) (core-named? (:head %) definitions "cond")))
-          (mapv else-nil-finding))
+     (mapv else-nil-finding (filter #(and (= ::else-nil (:type %)) (core-named? (:head %) definitions "cond")) declarations))
      :negated-test
-     (->> declarations
-          (filter #(and (= ::negated-test (:type %)) (negated-test? % definitions)))
-          (mapv negated-test-finding))
+     (mapv negated-test-finding (filter #(and (= ::negated-test (:type %)) (negated-test? % definitions)) declarations))
      :into-empty
-     (->> declarations
-          (filter #(and (= ::into-empty (:type %)) (into-empty? % definitions)))
-          (mapv #(into-empty-finding definitions %)))
+     (mapv #(into-empty-finding definitions %) (filter #(and (= ::into-empty (:type %)) (into-empty? %
+                                                                                                     definitions)) declarations))
      :plus-minus-one
-     (->> declarations
-          (filter #(and (= ::plus-minus-one (:type %)) (plus-minus-one? % definitions)))
-          (mapv plus-minus-one-finding))
+     (mapv plus-minus-one-finding (filter #(and (= ::plus-minus-one (:type %)) (plus-minus-one? % definitions)) declarations))
      :negated-equality
-     (->> declarations
-          (filter #(and (= ::negated-equality (:type %)) (negated-equality? % definitions)))
-          (mapv negated-equality-finding))
+     (mapv negated-equality-finding (filter
+                                     #(and (= ::negated-equality (:type %)) (negated-equality? %
+                                                                                               definitions))
+                                     declarations))
      :unconditional-cond-threading
-     (->> declarations
-          (filter #(and (= ::true-clause (:type %)) (true-clause? % definitions)))
-          (mapv true-clause-finding))
+     (mapv true-clause-finding (filter #(and (= ::true-clause (:type %)) (true-clause? % definitions)) declarations))
      :bang-prefixed-binding (filterv #(= :bang-prefixed-binding (:type %)) declarations)
      :vec-of-map-filter
-     (->> declarations
-          (filter #(and (= ::vec-of-map-filter (:type %)) (vec-of-map-filter? % definitions)))
-          (mapv vec-of-map-filter-finding))}))
+     (mapv vec-of-map-filter-finding (filter
+                                      #(and (= ::vec-of-map-filter (:type %)) (vec-of-map-filter? %
+                                                                                                  definitions))
+                                      declarations))}))
 
 (defn- suggestion [min-calls]
   (str min-calls " or more calls nested one inside another, each passing its result to the "
@@ -1601,15 +1950,16 @@
   (str "A cond-> or cond->> clause tests true, so its step always runs. Thread it with -> or ->> "
        "and keep cond-> for the steps a test decides."))
 
-(defrecord IdiomsGroup [min-calls extensions]
+(defrecord IdiomsGroup [min-calls higher-order-weight extensions]
   group/RuleGroup
   (group-id [_] :idioms)
   (group-name [_] "Idioms")
-  (parse-handlers [_] {:handle-list (fn [loc ns-info file] (handle min-calls loc ns-info file))})
-  (analyze [_ data] (analyze* min-calls data))
-  (summary-lines [_ {:keys [nested-call-chain cond-else-nil negated-test into-empty plus-minus-one negated-equality
+  (parse-handlers [_] {:handle-list (fn [loc ns-info file] (handle min-calls higher-order-weight loc ns-info file))})
+  (analyze [_ data] (analyze* min-calls higher-order-weight data))
+  (summary-lines [_ {:keys [nested-call-chain short-thread cond-else-nil negated-test into-empty plus-minus-one negated-equality
                             unconditional-cond-threading vec-of-map-filter bang-prefixed-binding]}]
     [["Nested call chain:" (count nested-call-chain)]
+     ["Short thread:" (count short-thread)]
      ["Cond else nil:" (count cond-else-nil)]
      ["Negated test:" (count negated-test)]
      ["Into empty:" (count into-empty)]
@@ -1620,6 +1970,8 @@
      ["Bang-prefixed binding:" (count bang-prefixed-binding)]])
   (failed? [_ _] false)
   (suggestions [_] {:nested-call-chain (suggestion min-calls)
+                    :short-thread (str "A thread below the nested-call-chain threshold reads more simply nested. "
+                                       "Use the nested form in the hint.")
                     :cond-else-nil else-nil-suggestion
                     :negated-test negated-test-suggestion
                     :into-empty into-empty-suggestion
@@ -1634,11 +1986,13 @@
      :negated-equality "negated-equality"
      :negated-test "negated-test"
      :nested-call-chain "nested-call-chain"
+     :short-thread "short-thread"
      :plus-minus-one "plus-or-minus-one"
      :unconditional-cond-threading "unconditional-cond-threading"
      :vec-of-map-filter "vec-of-map-or-filter"
      :bang-prefixed-binding "bang-prefixed-binding"})
   (rule->tier [_] {:nested-call-chain :cleanup
+                   :short-thread :cleanup
                    :cond-else-nil :cleanup
                    :negated-test :cleanup
                    :into-empty :cleanup
@@ -1656,13 +2010,16 @@
   Supported keys:
     :min-calls 3 — the shortest chain reported, counted after a wrapper and a call on a
       literal are set aside.
+    :higher-order-weight 1 — the weight of a resolved higher-order core call.
 
   `clj?` is the experimental `.clj` mode."
   ([] (make-group nil false))
   ([config] (make-group config false))
   ([config clj?]
-   (let [min-calls (when (map? config) (:min-calls config))]
+   (let [min-calls (when (map? config) (:min-calls config))
+         weight (when (map? config) (:higher-order-weight config))]
      (->IdiomsGroup (if (and (int? min-calls) (>= min-calls 2)) min-calls 3)
+                    (if (and (int? weight) (pos? weight)) weight 1)
                     (group/extensions-for clj?)))))
 
 (def group (make-group))

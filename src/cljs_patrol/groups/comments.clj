@@ -60,9 +60,7 @@
 (defn- comment-text
   "Return the text of a comment block with each line's `;` markers and one space after them removed."
   [block]
-  (->> block
-       (map #(-> % z/node n/string str/trim-newline (str/replace #"^;+ ?" "")))
-       (str/join "\n")))
+  (str/join "\n" (map #(-> % z/node n/string str/trim-newline (str/replace #"^;+ ?" "")) block)))
 
 (def ^:private form-tags #{:list :map :vector})
 

@@ -226,13 +226,11 @@
       (Locale/setDefault (Locale/forLanguageTag "fi-FI"))
       (is (= ["  discovery  0.10s   100%"
               "  total      0.10s"]
-             (->> (timings/report-lines {:files []
-                                         :groups []
-                                         :phases {:discovery 100000000}
-                                         :total 100000000}
-                                        10)
-                  (drop 2)
-                  (take 2)))
+             (take 2 (drop 2 (timings/report-lines {:files []
+                                                    :groups []
+                                                    :phases {:discovery 100000000}
+                                                    :total 100000000}
+                                                   10))))
           "decimal point and percent sign as in root locale")
       (finally
         (Locale/setDefault default)))))

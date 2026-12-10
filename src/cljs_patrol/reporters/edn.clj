@@ -15,10 +15,8 @@
     item))
 
 (defn- with-absolute-file-paths [file-system result]
-  (->> result
-       (map (fn [[k v]]
-              [k (if (sequential? v) (mapv #(with-absolute-file-path file-system %) v) v)]))
-       (into {})))
+  (into {} (map (fn [[k v]]
+                  [k (if (sequential? v) (mapv #(with-absolute-file-path file-system %) v) v)]) result)))
 
 (defn- merge-results [results]
   (apply merge-with (fn [a b] (if (sequential? a) (into a b) b)) results))
@@ -43,19 +41,14 @@
    (print-report enabled-groups sources run-results nil))
   ([enabled-groups sources run-results fail-on-rules]
    (let [file-system (-> sources first :path fs/file-system-of)
-         merged (->> enabled-groups
-                     (map-indexed (fn [g-idx g]
-                                    [(group/group-id g) (->> run-results
-                                                             (map #(nth (:group-results %) g-idx))
-                                                             merge-results
-                                                             (with-absolute-file-paths file-system))]))
-                     (into {}))
-         suggestions (->> enabled-groups
-                          (map (fn [g] [(group/group-id g) (group/suggestions g)]))
-                          (into {}))
-         docs (->> enabled-groups
-                   (map (fn [g] [(group/group-id g) (group/docs-urls g)]))
-                   (into {}))
+         merged (into {} (map-indexed (fn [g-idx g]
+                                        [(group/group-id g)
+                                         (with-absolute-file-paths
+                                           file-system
+                                           (merge-results (map #(nth (:group-results %) g-idx) run-results)))])
+                                      enabled-groups))
+         suggestions (into {} (map (fn [g] [(group/group-id g) (group/suggestions g)]) enabled-groups))
+         docs (into {} (map (fn [g] [(group/group-id g) (group/docs-urls g)]) enabled-groups))
          output (merge {:source-dirs (absolute-dirs sources)
                         :results merged
                         :suggestions suggestions
