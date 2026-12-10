@@ -118,12 +118,10 @@
    ["-h" "--help"]])
 
 (defn- filter-result [result file-system files-set]
-  (->> result
-       (map (fn [[k v]]
-              [k (if (sequential? v)
-                   (filterv #(contains? files-set (fs/normalized-absolute (fs/path file-system (:file %)))) v)
-                   v)]))
-       (into {})))
+  (into {} (map (fn [[k v]]
+                  [k (if (sequential? v)
+                       (filterv #(contains? files-set (fs/normalized-absolute (fs/path file-system (:file %)))) v)
+                       v)]) result)))
 
 (defn- filter-run-results
   "Keep the findings of run-results that are in one of `files`, the texts of `--files`, on `file-system`.

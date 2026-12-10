@@ -282,14 +282,14 @@
         (when (and name-loc (= :token (z/tag name-loc)))
           (when-let [style-name (parser/sym-name name-loc)]
             (let [style-kw (keyword ns-name style-name)]
-              {:decls (-> [(cond-> {:kw style-kw
-                                    :type (keyword operator)
-                                    :file file
-                                    :row (parser/position-row name-loc)}
-                             (inactive-declaration? loc) (assoc :inactive true))]
-                          (into (pseudo-findings loc style-kw file))
-                          (into (consecutive-self-selector-findings loc style-kw file))
-                          (into (selectors/findings loc style-kw file)))
+              {:decls (into (into (into [(cond-> {:kw style-kw
+                                                  :type (keyword operator)
+                                                  :file file
+                                                  :row (parser/position-row name-loc)}
+                                           (inactive-declaration? loc) (assoc :inactive true))]
+                                        (pseudo-findings loc style-kw file))
+                                  (consecutive-self-selector-findings loc style-kw file))
+                            (selectors/findings loc style-kw file))
                :usages []
                :dynamics []}))))
 
@@ -324,9 +324,10 @@
         keyword-combinator (filter #(= :spade-keyword-combinator-selector (:type %)) declarations)
         style-calls (filter #(= :style-call (:type %)) (or usages-in-run usages))
         style-call-kws (set (map :kw style-calls))
-        unused-styles (->> run-style-decls
-                           (remove #(contains? style-call-kws (:kw %)))
-                           (filter (comp (or reportable-file? (constantly true)) :file)))
+        unused-styles (filter
+                       (comp (or reportable-file? (constantly true)) :file)
+                       (remove #(contains?
+                                 style-call-kws (:kw %)) run-style-decls))
         usages-by-kw (group-by :kw style-calls)
         defattrs-as-data (for [decl style-decls
                                :when (= :defattrs (:type decl))

@@ -475,22 +475,24 @@
                         (file-custom-property-verdict key-loc (:name shadow) config ns-info)
                         (shadow-verdict shadow config ns-info))]
     (when-not accepted?
-      (->> [(custom-property-hint verdict) (some-> shadows use-hint)]
-           (remove str/blank?)
-           (str/join " ")
-           not-empty
-           (finding :focus-ring-raw-shadow block key-loc decl-kw file)))))
+      (finding
+       :focus-ring-raw-shadow
+       block
+       key-loc
+       decl-kw
+       file
+       (not-empty (str/join " " (remove str/blank?
+                                        [(custom-property-hint verdict) (some-> shadows use-hint)])))))))
 
 (defn- block-findings [block config ns-info decl-kw file preset?]
   (when (seq (:states block))
     (when-let [[_ key-loc value-loc] (entry-value (:maps block) "box-shadow")]
       (when-let [shadow (shadow-value value-loc ns-info)]
         (when-not (= :reset (:kind shadow))
-          (->> [(when-not (false? (:outline config))
-                  (outline-finding block key-loc (:outline config) decl-kw file))
-                (when (and (seq (:approved-shadows config)) (not preset?) (not= :local (:kind shadow)))
-                  (raw-shadow-finding block key-loc shadow config ns-info decl-kw file))]
-               (remove nil?)))))))
+          (remove nil? [(when-not (false? (:outline config))
+                          (outline-finding block key-loc (:outline config) decl-kw file))
+                        (when (and (seq (:approved-shadows config)) (not preset?) (not= :local (:kind shadow)))
+                          (raw-shadow-finding block key-loc shadow config ns-info decl-kw file))]))))))
 
 (defn- element-groups
   "Return the blocks of the element each `::after` or `::before` selector of a block's last level decorates.

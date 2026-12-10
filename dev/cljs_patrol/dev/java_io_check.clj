@@ -55,9 +55,7 @@
   analysis this check reads."
   [options]
   ((requiring-resolve 'clj-kondo.core/run!)
-   (-> options
-       (assoc-in [:config :analysis :java-class-usages] true)
-       (assoc-in [:config :analysis :instance-invocations] true))))
+   (assoc-in (assoc-in options [:config :analysis :java-class-usages] true) [:config :analysis :instance-invocations] true)))
 
 (def ^:private untrusted-finding-types
   "The clj-kondo finding types after which the analysis can miss code.

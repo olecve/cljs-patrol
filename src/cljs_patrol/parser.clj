@@ -408,7 +408,7 @@
          (let [lib (n/sexpr lib)]
            (when-not (and (symbol? lib) (next children)) (invalid-ns!))
            (mapcat #(expand-libspec % (full-name lib)) (rest children)))
-         (let [_ (when (some #(-> % meta ::unreadable) (tree-seq n/inner? n/children node))
+         (let [_ (when (some #(::unreadable (meta %)) (tree-seq n/inner? n/children node))
                    (invalid-ns!))
                libspec (n/sexpr node)]
            (if prefix

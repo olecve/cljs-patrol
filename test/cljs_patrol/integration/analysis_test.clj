@@ -134,18 +134,18 @@
       (is (= ["[:<> {} [:span \"Saved\"] [accept-button]]"
               "[:<> {} (when unsaved? [:span \"Unsaved\"])]"
               "[:<> {} busy-reason [spinner]]"]
-             (->> reagent-result :empty-fragment-props (map :form)))
+             (map :form (:empty-fragment-props reagent-result)))
           "a keyed fragment is left alone"))
 
     (testing "detects a fragment around a single element"
       (is (= ["[:<> [:ul {:class \"list\"} (for [x items] ^{:key x} [:li x])]]"
               "[:<> [panel {:mode :search}]]"]
-             (->> reagent-result :redundant-fragment (map :form)))
+             (map :form (:redundant-fragment reagent-result)))
           "a fragment handed to a call as data, or one around several children, is left alone"))
 
     (testing "detects a let binding holding a component written inline"
       (is (= ["actions holds 2 elements with event handlers. Make it a component of its own."]
-             (->> reagent-result :inline-component (map :hint)))
+             (map :hint (:inline-component reagent-result)))
           "a binding holding one element with a handler is left alone"))
 
     (testing "detects duplicate subscription registration"

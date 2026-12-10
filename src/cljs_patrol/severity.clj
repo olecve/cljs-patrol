@@ -15,12 +15,10 @@
   Issues for info-only rules (absent from the map) get :tier nil."
   [group result]
   (let [tier-map (group/rule->tier group)]
-    (->> result
-         (map (fn [[rule-key v]]
-                [rule-key (if (sequential? v)
-                            (mapv #(assoc % :tier (get tier-map rule-key)) v)
-                            v)]))
-         (into {}))))
+    (into {} (map (fn [[rule-key v]]
+                    [rule-key (if (sequential? v)
+                                (mapv #(assoc % :tier (get tier-map rule-key)) v)
+                                v)]) result))))
 
 (defn tier->rules [rule->tier tier]
   (->> rule->tier
@@ -34,10 +32,8 @@
   [input]
   (cond
     (nil? input) []
-    (sequential? input) (->> input (map name) (remove str/blank?))
-    (string? input) (->> (str/split input #",")
-                         (map str/trim)
-                         (remove str/blank?))
+    (sequential? input) (remove str/blank? (map name input))
+    (string? input) (remove str/blank? (map str/trim (str/split input #",")))
     :else
     (throw (ex-info "Unsupported --fail-on input"
                     {:input input}))))

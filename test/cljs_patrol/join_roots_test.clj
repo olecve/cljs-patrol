@@ -152,7 +152,7 @@
                "test/shared.cljs" source}]
     (doseq [rule-group [re-frame/group spade/group]
             roots [["src" "test"] ["test" "src"]]]
-      (let [parent (-> (root-results rule-group files [""]) first (update-vals frequencies))
+      (let [parent (update-vals (first (root-results rule-group files [""])) frequencies)
             split (-> (apply merge-with into (root-results rule-group files roots)) (update-vals frequencies))]
         (is (= parent split)
             "root order retains parent finding sites and counts")))))

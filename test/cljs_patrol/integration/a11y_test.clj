@@ -1272,10 +1272,9 @@
 (defn- fn-names-in
   "Name the fixture function each finding in a file sits in, by the last defn above its row."
   [file findings]
-  (let [defn-rows (->> (str/split-lines (slurp file))
-                       (keep-indexed (fn [index line]
-                                       (when-let [[_ fn-name] (re-find #"^\(defn-? (?:\^\S+ )*(\S+)" line)]
-                                         [(inc index) fn-name]))))]
+  (let [defn-rows (keep-indexed (fn [index line]
+                                  (when-let [[_ fn-name] (re-find #"^\(defn-? (?:\^\S+ )*(\S+)" line)]
+                                    [(inc index) fn-name])) (str/split-lines (slurp file)))]
     (->> findings
          (filter #(= file (:file %)))
          (map (fn [{:keys [row]}]
@@ -1347,9 +1346,9 @@
 (defn- run-ids-project
   ([dirs] (run-ids-project dirs {}))
   ([dirs component-aliases]
-   (->> (core/run-all (mapv #(disk/typed-path ids-project %) dirs)
-                      [(a11y/make-group {:component-aliases component-aliases})])
-        (mapcat #(-> % :group-results first :missing-accessible-name)))))
+   (mapcat #(-> % :group-results first :missing-accessible-name) (core/run-all (mapv #(disk/typed-path ids-project %) dirs)
+                                                                               [(a11y/make-group
+                                                                                 {:component-aliases component-aliases})]))))
 
 (defn- ids-project-fn-names [file findings]
   (set (fn-names-in (str ids-project "/" file) findings)))
@@ -1387,9 +1386,10 @@
 
 (deftest missing-accessible-name-unreferenced-id-label-component-test
   (let [findings (fn [config]
-                   (->> (core/run-all [(disk/typed-path ids-project "app")] [(a11y/make-group config)])
-                        (mapcat #(-> % :group-results first :missing-accessible-name))
-                        (ids-project-fn-names "app/idsapp/field_ids.cljs")))]
+                   (ids-project-fn-names
+                    "app/idsapp/field_ids.cljs"
+                    (mapcat #(-> % :group-results first :missing-accessible-name)
+                            (core/run-all [(disk/typed-path ids-project "app")] [(a11y/make-group config)]))))]
     (is (= #{"textarea-in-labelled-field"} (findings {}))
         "id in field wrapper no label points at is reported without config")
     (is (empty? (findings {:label-components {'blogapp.ui/field :label}}))
@@ -1454,9 +1454,8 @@
                        :tag :switch}})
 
 (deftest label-props-fixture-test
-  (let [results (->> (core/run (disk/typed-path fixture-dir) [(a11y/make-group {:component-aliases label-props-aliases})])
-                     :group-results
-                     first)]
+  (let [results (first (:group-results (core/run (disk/typed-path fixture-dir) [(a11y/make-group
+                                                                                 {:component-aliases label-props-aliases})])))]
     (is (= #{"bad-toggle-unlabeled"
              "bad-toggle-blank-label"
              "bad-toggle-blank-label-beside-blank-aria-label"
@@ -1473,19 +1472,22 @@
 (deftest label-props-glob-fixture-test
   (let [glob-aliases {'blogapp.ui/* {:label-props :label
                                      :tag :switch}}
-        findings (->> (core/run (disk/typed-path fixture-dir) [(a11y/make-group {:component-aliases glob-aliases})])
+        findings (fn-names-in
+                  label-props-file
+                  (-> (core/run (disk/typed-path fixture-dir) [(a11y/make-group {:component-aliases glob-aliases})])
                       :group-results
                       first
-                      :missing-accessible-name
-                      (fn-names-in label-props-file))]
+                      :missing-accessible-name))]
     (is (contains? findings "bad-toggle-unlabeled")
         "glob key maps every var to its map value")
     (is (not (contains? findings "ok-toggle-label"))
         "single keyword reads as one label prop")))
 
 (defn- separator-findings [& dirs]
-  (->> (core/run-all (mapv #(disk/typed-path "test-projects/a11y-separator" %) dirs) [(a11y/make-group {})])
-       (mapcat #(-> % :group-results first :missing-accessible-name))))
+  (mapcat
+   #(-> % :group-results first :missing-accessible-name)
+   (core/run-all (mapv #(disk/typed-path
+                         "test-projects/a11y-separator" %) dirs) [(a11y/make-group {})])))
 
 (defn- separator-fn-names [file findings]
   (set (fn-names-in (str "test-projects/a11y-separator/" file) findings)))
@@ -1589,9 +1591,8 @@
          (set (fn-names-in field-captions-file
                            (field-caption-findings #{'blogapp.styles/field-label 'blogapp.field-captions/caption}))))
       "flags exactly the bad- cases")
-  (let [counts (->> (field-caption-findings #{'blogapp.styles/field-label})
-                    (map #(first (fn-names-in field-captions-file [%])))
-                    frequencies)]
+  (let [counts (frequencies (map #(first (fn-names-in field-captions-file [%])) (field-caption-findings
+                                                                                 #{'blogapp.styles/field-label})))]
     (is (= 2 (get counts "bad-flat-form-label-per-field"))
         "each label in a flat form names the field after it")
     (is (= 1 (get counts "bad-field-in-row-beside-label"))
@@ -1864,9 +1865,7 @@
 
     (testing "leaves other rules quiet on props a symbol passes on"
       (let [result (first group-results)
-            in-fixture (fn [k] (->> (get result k)
-                                    (filter #(str/ends-with? (:file %) "button_types.cljs"))
-                                    flagged-definitions))]
+            in-fixture (fn [k] (flagged-definitions (filter #(str/ends-with? (:file %) "button_types.cljs") (get result k))))]
         (is (not (contains? (in-fixture :label-not-associated) "symbol-bound-label"))
             "label-not-associated")
         (is (not (contains? (in-fixture :aria-hidden-focusable) "symbol-bound-hidden"))

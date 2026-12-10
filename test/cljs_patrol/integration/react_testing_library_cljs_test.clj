@@ -8,7 +8,7 @@
 (def ^:private fixture-dir "test-projects/react-testing-library-cljs-app/src/webapp")
 
 (defn- result []
-  (-> (core/run (disk/typed-path fixture-dir) [react-testing-library-cljs/group]) :group-results first))
+  (first (:group-results (core/run (disk/typed-path fixture-dir) [react-testing-library-cljs/group]))))
 
 (defn- fn-names-of
   "Name the deftest each finding sits in, as the fixture's `:test` records it."
@@ -42,7 +42,7 @@
                 set))
         "hint names query-by twin under same alias")
     (is (= ["s/get-all-by-role throws on a miss, so this check never fails. Use (seq (s/query-all-by-role …))."]
-           (->> findings (filter #(= "bad-seq-get-all-by-role" (:test %))) (map :hint)))
+           (map :hint (filter #(= "bad-seq-get-all-by-role" (:test %)) findings)))
         "query-all-by returns empty vector, so hint wraps it in seq")
     (is (= {"bad-some-get-by-helper" (str "get-item-1 returns get-by-role, which throws on a miss, so this check never"
                                           " fails. Use query-item-1, with query-item-1 returning query-by-role.")
@@ -54,7 +54,7 @@
                 (map (juxt :test :hint))
                 (into {})))
         "hint names helper and query-by lookup it should return")
-    (is (= '[get-item-1] (->> findings (filter #(= "bad-some-get-by-helper" (:test %))) (map :kw)))
+    (is (= '[get-item-1] (map :kw (filter #(= "bad-some-get-by-helper" (:test %)) findings)))
         "helper finding is keyed by helper name")))
 
 (deftest lookup-helper-name-fixture-test
@@ -105,22 +105,22 @@
             "finds-size-one" "Query it by role \"listbox\" and its name."
             "finds-size-zero" "Query it by role \"combobox\" and its name."
             "finds-multiple-zero" "Query it by role \"combobox\" and its name."}
-           (-> (into {} (map (juxt :test :hint)) findings)
-               (select-keys ["finds-send-button" "finds-home-link" "finds-edit-area" "finds-agree-box"
-                             "finds-query-input" "finds-find-input" "finds-pick-input" "finds-go-input"
-                             "finds-country-select" "finds-tags-select" "finds-sized-select"
-                             "finds-settings-dialog" "finds-listed-box" "finds-size-one" "finds-size-zero"
-                             "finds-multiple-zero"])))
+           (select-keys (into {} (map (juxt :test :hint)) findings) ["finds-send-button" "finds-home-link"
+                                                                     "finds-edit-area" "finds-agree-box"
+                                                                     "finds-query-input" "finds-find-input"
+                                                                     "finds-pick-input" "finds-go-input"
+                                                                     "finds-country-select" "finds-tags-select"
+                                                                     "finds-sized-select"
+                                                                     "finds-settings-dialog" "finds-listed-box"
+                                                                     "finds-size-one" "finds-size-zero"
+                                                                     "finds-multiple-zero"]))
         "hint names the role a query finds the element by")
     (is (every? #(= :cleanup (:tier %)) findings)
         "carries the cleanup tier")))
 
 (deftest test-id-built-by-opaque-call-fixture-test
-  (is (empty? (:test-id-query-on-role
-               (-> (core/run (disk/typed-path "test-projects/react-testing-library-cljs-app/src/opaque")
-                             [react-testing-library-cljs/group])
-                   :group-results
-                   first)))
+  (is (empty? (-> (core/run (disk/typed-path "test-projects/react-testing-library-cljs-app/src/opaque")
+                            [react-testing-library-cljs/group]) :group-results first :test-id-query-on-role))
       "a test id built by a call with no literal part may be any id"))
 
 (deftest test-id-query-on-role-reads-what-a-test-may-render-test

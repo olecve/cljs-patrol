@@ -392,9 +392,7 @@
 (defn- migrate-binding-group [{:keys [new]
                                :as diff} [migration-key entries]]
   (let [slots (legacy-binding-slots entries)
-        current (->> new
-                     (filter #(= migration-key (binding-key %)))
-                     (sort-by (juxt #(not (contains? slots (:form %))) :form)))
+        current (sort-by (juxt #(not (contains? slots (:form %))) :form) (filter #(= migration-key (binding-key %)) new))
         covered (take (count slots) current)
         exact (into #{} (comp (map :form) (filter #(contains? slots %))) covered)
         remaining (remove exact (keys slots))

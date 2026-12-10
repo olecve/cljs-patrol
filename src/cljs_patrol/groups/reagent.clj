@@ -24,7 +24,7 @@
   [loc]
   (and loc
        (= :token (z/tag loc))
-       (or (-> loc parser/raw hiccup/parse-tag hiccup/html-tag?)
+       (or (hiccup/html-tag? (hiccup/parse-tag (parser/raw loc)))
            (some? (parser/sym-name loc)))))
 
 (defn- data-vector?
@@ -405,9 +405,7 @@
 (defn- discarded-hiccup-locs
   "Return the Hiccup elements written in a body before its last form, whose values are dropped."
   [loc ns-info]
-  (->> (returning-bodies loc ns-info)
-       (mapcat butlast)
-       (filter #(hiccup-element? (heads/unwrap-meta %)))))
+  (filter #(hiccup-element? (heads/unwrap-meta %)) (mapcat butlast (returning-bodies loc ns-info))))
 
 (defn- discarded-hiccup-finding [loc file]
   (let [[row col] (parser/position loc)]
@@ -829,10 +827,8 @@
      :discarded-hiccup (vec discarded-hiccup)
      :remounting-branch (vec remounting-branch)
      :controlled-input-dispatch (vec controlled-input-dispatch)
-     :inline-handler-logic (->> inline-handler-logic
-                                (parser/distinct-by (juxt :file :row :col :kw))
-                                (sort-by (juxt :file :row :col))
-                                vec)}))
+     :inline-handler-logic (vec (sort-by (juxt :file :row :col) (parser/distinct-by (juxt :file :row :col :kw)
+                                                                                    inline-handler-logic)))}))
 
 (defn- summary-lines* [{:keys [defclass-as-sole-attr
                                redundant-into-hiccup

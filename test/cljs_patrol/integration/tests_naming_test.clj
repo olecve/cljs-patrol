@@ -10,7 +10,7 @@
 (def ^:private fixture-dir "test-projects/tests-app/src/webapp")
 
 (defn- result []
-  (-> (core/run (disk/typed-path fixture-dir) [tests/group]) :group-results first))
+  (first (:group-results (core/run (disk/typed-path fixture-dir) [tests/group]))))
 
 (defn- findings []
   (:deftest-leading-article (result)))

@@ -132,12 +132,9 @@
   (let [all-rows (cons header rows)
         widths (apply map (fn [& column] (apply max (map count column))) all-rows)
         line (fn [cells]
-               (->> (map (fn [cell width index]
-                           (format (str "%" (when (zero? index) "-") width "s") cell))
-                         cells widths (range))
-                    (str/join "  ")
-                    str/trimr
-                    (str "  ")))]
+               (str "  " (str/trimr (str/join "  " (map (fn [cell width index]
+                                                          (format (str "%" (when (zero? index) "-") width "s") cell))
+                                                        cells widths (range))))))]
     (map line all-rows)))
 
 (defn report-lines

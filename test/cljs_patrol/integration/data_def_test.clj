@@ -23,12 +23,11 @@
 (defn- def-names-in
   "Name the fixture definition each finding in a file sits in, by the last def above its row."
   [file findings]
-  (let [def-rows (->> (str/split-lines (slurp file))
-                      (keep-indexed (fn [index line]
-                                      (when-let [[_ def-name]
-                                                 (re-find #"^(?:#\?\(:cljs )?\((?:defn-?|defonce|def) (?:\^\S+ )*(\S+)"
-                                                          line)]
-                                        [(inc index) def-name]))))]
+  (let [def-rows (keep-indexed (fn [index line]
+                                 (when-let [[_ def-name]
+                                            (re-find #"^(?:#\?\(:cljs )?\((?:defn-?|defonce|def) (?:\^\S+ )*(\S+)"
+                                                     line)]
+                                   [(inc index) def-name])) (str/split-lines (slurp file)))]
     (->> findings
          (filter #(= file (:file %)))
          (map (fn [{:keys [row]}]
@@ -39,7 +38,7 @@
          set)))
 
 (defn- result [rule-group]
-  (-> (core/run (disk/typed-path fixture-dir) [rule-group]) :group-results first))
+  (first (:group-results (core/run (disk/typed-path fixture-dir) [rule-group]))))
 
 (deftest data-def-a11y-fixture-test
   (let [{:keys [img-alt-missing label-not-associated]} (result a11y/group)]
@@ -136,7 +135,7 @@
 (def ^:private mixed-file (str mixed-fixture-dir "/views.cljs"))
 
 (defn- mixed-result [rule-group]
-  (-> (core/run (disk/typed-path mixed-fixture-dir) [rule-group]) :group-results first))
+  (first (:group-results (core/run (disk/typed-path mixed-fixture-dir) [rule-group]))))
 
 (defn- noted-defs
   "Name the fixture definitions whose findings carry the mixed schema note."
@@ -180,9 +179,7 @@
 
 (deftest mixed-schema-note-quotes-the-source
   (is (some #(some-> (:hint %) (str/includes? "[:> ui/button {:on-click identity} \"x\"]"))
-            (-> (a11y/make-group {:component-aliases {'datadefmixed.ui/button :button}})
-                mixed-result
-                :label-not-associated))
+            (:label-not-associated (mixed-result (a11y/make-group {:component-aliases {'datadefmixed.ui/button :button}}))))
       "component alias"))
 
 (deftest mixed-schema-note-leaves-schemas-with-more-parts-and-the-part-itself

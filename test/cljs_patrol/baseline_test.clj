@@ -1005,9 +1005,7 @@
   (is (= defaults
          (baseline/merge-config {} {}))
       "empty config and empty cli yields all defaults")
-  (is (= (-> defaults
-             (assoc :baseline-path "cli.edn")
-             (assoc :strict-baseline true))
+  (is (= (assoc (assoc defaults :baseline-path "cli.edn") :strict-baseline true)
          (baseline/merge-config {:baseline {:path "config.edn"
                                             :strict true}}
                                 {:baseline-path "cli.edn"}))

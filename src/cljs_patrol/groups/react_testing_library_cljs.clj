@@ -240,7 +240,7 @@
 (defn- normalize-test-id
   "Trim a test id and collapse its whitespace, as Testing Library's default normalizer does before matching."
   [id]
-  (-> id str/trim (str/replace #"\s+" " ")))
+  (str/replace (str/trim id) #"\s+" " "))
 
 (def ^:private input-type->role
   "Roles of an `<input>` by its type, for the types that have one.
@@ -724,9 +724,11 @@
         role-elements (by-type ::role-element)]
     {:id->mention-count (frequencies (map :id (by-type ::test-id-mention)))
      :id->elements (group-by :test-id (remove :hidden? role-elements))
-     :role+name->test-ids (->> role-elements
-                               (group-by (juxt :role :name))
-                               (into {} (map (fn [[k elements]] [k (set (map :test-id elements))]))))
+     :role+name->test-ids (into
+                           {}
+                           (map (fn [[k elements]] [k (set (map :test-id elements))]))
+                           (group-by (juxt
+                                      :role :name) role-elements))
      :built (vec (by-type ::built-test-id))}))
 
 (defn- merge-evidence
@@ -769,11 +771,10 @@
                                           (= 1 (count role+names))
                                           (= #{id} (get role+name->test-ids (first role+names)))
                                           (not (some #(may-build? % id) built)))
-                                 (-> lookup
-                                     (dissoc :type :id :deftest)
-                                     (assoc :type :test-id-query-on-role
-                                            :hint (str "Query it by role \"" role "\" and its name."))
-                                     (hiccup/add-note (schema-element-note elements))))))
+                                 (hiccup/add-note
+                                  (assoc (dissoc lookup :type :id :deftest) :type
+                                         :test-id-query-on-role :hint (str "Query it by role \"" role "\" and its name."))
+                                  (schema-element-note elements)))))
                            lookups))))
          (sort-by ::order)
          (mapv #(dissoc % ::order)))))

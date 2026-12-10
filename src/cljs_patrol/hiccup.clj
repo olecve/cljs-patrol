@@ -361,9 +361,8 @@
 (defn- parameters-bind? [params usage symbol-name]
   (let [cut (binding-cut params usage)]
     (or (default-binds? cut usage symbol-name)
-        (->> (parser/cljs-child-locs params)
-             (take-while #(not (same-site? % cut)))
-             (some #(contains? (cljs-binding-names %) symbol-name))))))
+        (some #(contains? (cljs-binding-names %) symbol-name) (take-while #(not (same-site? % cut))
+                                                                          (parser/cljs-child-locs params))))))
 
 (defn- binder-lookup
   "Look up symbol-name in the bindings one enclosing form makes.
@@ -664,9 +663,7 @@
                                            :final #{}))
 
                            (parser/kw-node? key-loc)
-                           (-> acc
-                               (assoc-in [:attrs (z/sexpr key-loc)] value-loc)
-                               (update :final conj (z/sexpr key-loc)))
+                           (update (assoc-in acc [:attrs (z/sexpr key-loc)] value-loc) :final conj (z/sexpr key-loc))
 
                            :else
                            (assoc acc

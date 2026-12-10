@@ -106,7 +106,7 @@
                         prefix (namespace written)
                         imports (keep #(parser/resolve-full-symbol (str written) % (into test-heads (keys lint-as)))
                                       [info (parser/macro-imports info)])
-                        namespaces (->> imports (map namespace) (filter namespace-name?))
+                        namespaces (filter namespace-name? (map namespace imports))
                         role (fn [full]
                                (some-> (or (get lint-as full) (test-heads full)) name))]
                     (when-let [resolved-role
@@ -790,7 +790,7 @@
 (defn- strip-to-name
   "Drop a token's leading colons and namespace, so `:label`, `::label` and `msgs/label` all read `label`."
   [token-text]
-  (-> token-text (str/replace #"^:+" "") (str/replace #"^[^/]+/(?=.)" "")))
+  (str/replace (str/replace token-text #"^:+" "") #"^[^/]+/(?=.)" ""))
 
 (defn- count-name-in-top-level-form [loc token-name]
   (->> (tree-seq n/inner? n/children (z/node (parser/top-level-loc loc)))
@@ -855,9 +855,11 @@
 (defn- find-literal-constant-assertions
   "Keep the assertions of `usages` whose literal is the one string their constant is defined as in `usages-in-run`."
   [usages usages-in-run]
-  (let [var->values (->> usages-in-run
-                         (filter #(= ::string-constant (:type %)))
-                         (reduce (fn [acc {:keys [var value]}] (update acc var (fnil conj #{}) value)) {}))]
+  (let [var->values (reduce
+                     (fn [acc {:keys [var value]}] (update acc var (fnil conj #{}) value))
+                     {}
+                     (filter
+                      #(= ::string-constant (:type %)) usages-in-run))]
     (->> usages
          (filter #(= ::literal-constant-assertion (:type %)))
          (filter #(= #{(:literal %)} (var->values (:var %))))

@@ -142,3 +142,14 @@
 (deftest run-cli-gives-2-with-no-path
   (is (= [2 ["Give the paths to check, such as src."]]
          (run-cli []))))
+
+(deftest lint-forces-analysis-options-before-calling-linter
+  (let [seen (atom nil)]
+    (with-redefs [clojure.core/requiring-resolve (fn [_] (fn [options] (reset! seen options)))]
+      (java-io-check/lint {:lint ["src"]
+                           :config {:analysis {:java-class-usages false
+                                               :instance-invocations false}}}))
+    (is (true? (get-in @seen [:config :analysis :java-class-usages]))
+        "class analysis stays enabled when caller disables it")
+    (is (true? (get-in @seen [:config :analysis :instance-invocations]))
+        "instance analysis stays enabled when caller disables it")))
