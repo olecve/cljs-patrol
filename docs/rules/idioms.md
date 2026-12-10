@@ -179,14 +179,49 @@ including initial calls, wrappers, literal starting values and the higher-order 
 rewrite stays below that rule's threshold. A reported nested chain's thread rewrite is left alone by this rule. Both use
 form-keyed baseline identities.
 
-Only literal `->` and `->>` heads, unqualified or qualified with `clojure.core` or `cljs.core`, qualify. The written
-name must resolve to core and have no binding or definition anywhere in the file. Each step must thread into the data
-slot followed by `nested-call-chain`. At least one step is required. Leave alone `as->`, `cond->`, `cond->>`, `some->`,
-`some->>`, `doto`, threads used as another thread's step, interop steps such as `.method` or `Class/static`, macro or
-special-form steps and initial calls, nested threading steps, unknown function heads, reader conditionals, discards,
-metadata and comments in the thread or its direct parent, namespaced maps, empty-list initial values, and quoted,
-discarded or `(comment ...)` forms. A thread passed to a macro, special form or uncertain head stays written, including
-renamed threading macros. Keyword steps are ordinary calls.
+Only literal `->` and `->>` heads, unqualified or qualified with `clojure.core` or `cljs.core`, qualify. Each step must
+be a known function and fill the data slot followed by `nested-call-chain`. At least one step is required. The count
+includes enclosing calls that would receive the nested rewrite, so `(inc (-> rows count inc))` stays written.
+
+Certainty comes from tokens, without trying to recognize every binding form. If an arrow symbol appears outside a list
+head anywhere in the file, including qualified destructuring entries, parameters, imports and quoted data, short threads
+stay written and higher-order bonuses are off. Multiple `ns` forms or any `in-ns` have the same effect. Excluded or
+renamed arrows and call names also stay written. A bare function step may name core only when no other token use or
+local binding makes that name uncertain. Scope checks also protect list-head bindings such as `letfn` names and the
+output arrow of a weighted hint. This gives up findings when the file cannot establish a safe rewrite.
+
+Every ancestor must establish an evaluated position. Core function calls qualify. These core forms qualify where they
+normally evaluate their arguments or bodies: `let`, `letfn`, `loop`, `if`, `if-not`, `when`, `when-not`, `when-let`,
+`if-let`, `when-some`, `if-some`, `do`, `cond`, `and`, `or`, `fn`, `defn`, `defn-`, `def`, `defonce`, result branches of
+`case`, bodies of `doseq` and `for`, and bodies of `try`, `catch` and `finally`. `clojure.test/is` and
+`clojure.test/testing` also qualify. Vectors, maps and sets inherit their ancestors' context. Project calls, unknown
+heads and all other macros stay written: a macro may treat an argument as data. Threads and other threading macros also
+stay written because they insert arguments.
+
+Reader conditionals and splices, metadata, namespaced maps, quoting, discards and comments in the thread or an enclosing
+form prevent a rewrite. Interop steps, macro steps, unknown initial calls, empty-list initial values and unsupported
+argument counts also stay written.
+
+```clojure
+;; flagged: binding initializer evaluates normally
+(let [size (-> rows count)] size)
+
+;; fix
+(let [size (count rows)] size)
+
+;; left alone: unknown call may interpret nested vectors as data
+(build-layout [(-> rows count)])
+
+;; left alone: enclosing call would reach the nested threshold
+(inc (-> rows count inc))
+
+;; left alone: matching direction has unsupported map arity
+(->> ys (map + xs))
+
+;; left alone: arrow token outside list head disables short threads throughout file
+(let [{:keys [lib/->]} row] nil)
+(-> rows count)
+```
 
 ```clojure
 ;; config {:idioms {:higher-order-weight 2}}
@@ -932,8 +967,12 @@ call contributes this weight toward `:min-calls`; other calls contribute 1. The 
 `filter`, `filterv`, `remove`, `keep`, `keep-indexed`, `map-indexed`, `mapcat`, `reduce`, `reduce-kv`, `some`, `every?`,
 `not-any?`, `sort-by`, `group-by`, `partition-by`, `take-while`, `drop-while` and `run!`. Eligibility still uses the
 nested-call rule's data slots and wrapper exclusions. Local functions and functions in other namespaces receive
-weight 1. The bonus requires certain core resolution and no binding or definition of the written head name anywhere in
-the file, including nested definitions and reader branches. `into` with a transducer receives weight 1 too.
+weight 1. A bonus requires the written symbol's name to occur only at list heads throughout the file. Binding tokens,
+function values, imports, renames and quoted uses make the name uncertain. The head must be unqualified, explicitly
+`clojure.core` / `cljs.core` qualified, or use an alias whose only target in the file is `clojure.core`. Calls with
+reader conditionals or splices anywhere in their arguments receive no bonus. The file-wide arrow and namespace
+restrictions under [Short thread](#short-thread) disable bonuses too; weight then acts as 1. Default counting stays
+unchanged. `into` with a transducer receives weight 1 too.
 
 ```clojure
 ;; config {:idioms {:higher-order-weight 2}}

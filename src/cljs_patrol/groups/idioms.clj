@@ -353,23 +353,81 @@
  vec-of-map-filter-hint
  vec-of-map-filter?)
 
-(declare file-bound-names)
+(def ^:private unsafe-thread-tags
+  #{:comment :uneval :reader-macro :meta :meta* :raw-meta :namespaced-map :quote :syntax-quote})
+
+(def ^:private arrow-names #{"->" "->>"})
+
+(defn- token-summary [root]
+  (let [nodes (java.util.IdentityHashMap.)
+        non-head (volatile! #{})
+        non-call (volatile! #{})
+        namespaces (volatile! 0)
+        switches (volatile! false)]
+    (letfn [(visit [node parent index quoted? parent-arrow?]
+              (let [children (when (n/inner? node) (vec (remove n/whitespace? (n/children node))))
+                    head (when (contains? #{:list :fn} (n/tag node))
+                           (some-> children first heads/token-value))
+                    quoted? (or quoted? (contains? #{:quote :syntax-quote :uneval} (n/tag node))
+                                (contains? #{'quote 'comment} head))
+                    value (heads/token-value node)
+                    head? (and (contains? #{:list :fn} (some-> parent n/tag)) (zero? index) (not quoted?))
+                    step? (and parent-arrow? (>= index 2) (not quoted?))
+                    arrow? (and (symbol? head) (contains? arrow-names (name head)))
+                    descendants (mapv #(visit %1 node %2 quoted? arrow?) children (range))]
+                (when (and (symbol? head) (= "ns" (name head))) (vswap! namespaces inc))
+                (when (and (symbol? head) (= "in-ns" (name head))) (vreset! switches true))
+                (when (symbol? value)
+                  (when-not head? (vswap! non-head conj (name value)))
+                  (when-not (or head? step?) (vswap! non-call conj (name value))))
+                (let [summary {:index index
+                               :children children
+                               :params-index (first (keep-indexed #(when (= :vector (n/tag %2)) %1) children))
+                               :unsafe? (boolean (or (contains? unsafe-thread-tags (n/tag node))
+                                                     (some :unsafe? descendants)))
+                               :reader? (boolean (or (= :reader-macro (n/tag node))
+                                                     (some :reader? descendants)))}]
+                  (.put nodes node summary)
+                  summary)))]
+      (visit root nil 0 false false))
+    {:nodes nodes
+     :non-head @non-head
+     :non-call @non-call
+     :arrows-unsafe? (boolean (or @switches (> @namespaces 1) (some @non-head arrow-names)))}))
+
+(defn- file-tokens [loc]
+  @(deref (parser/file-state ::tokens (delay (token-summary (z/root loc))))))
+
+(defn- node-summary [loc]
+  (.get ^java.util.IdentityHashMap (:nodes (file-tokens loc)) (z/node loc)))
 
 (defn- certain-head [loc ns-info]
-  (let [written (parser/raw loc)
-        head (describe-head loc ns-info)]
-    (if (contains? (file-bound-names loc ns-info) written)
-      {:kind :other}
-      (if (= :local (:kind head))
-        (if (every? #(not (heads/core-name-shadowed? % written)) (parser/ns-infos-at loc ns-info))
-          (assoc head :library :core :certain-core? true)
-          {:kind :other})
-        head))))
+  (when (= :token (some-> loc z/tag))
+    (let [written (parser/raw loc)
+          value (heads/token-value (z/node loc))
+          head (describe-head loc ns-info)]
+      (if (and (symbol? value)
+               (or (contains? (:non-call (file-tokens loc)) (name value))
+                   (and (nil? (namespace value)) (heads/locally-bound? loc (name value)))))
+        {:kind :other}
+        (if (= :local (:kind head))
+          (if (every? #(not (heads/core-name-shadowed? % written)) (parser/ns-infos-at loc ns-info))
+            (assoc head :library :core :certain-core? true)
+            {:kind :other})
+          head)))))
 
 (defn- bonus-head [loc ns-info higher-order-weight head]
-  (when (and (> higher-order-weight 1)
-             (contains? higher-order-fns (:name head)))
-    (certain-head loc ns-info)))
+  (when (and (> higher-order-weight 1) (contains? higher-order-fns (:name head)))
+    (let [tokens (file-tokens loc)
+          value (heads/token-value (z/node loc))
+          qualifier (when (symbol? value) (namespace value))
+          infos (if-let [platforms (:platform-ns-info ns-info)] (vals platforms) [ns-info])]
+      (when (and (not (:arrows-unsafe? tokens))
+                 (not (contains? (:non-head tokens) (name value)))
+                 (or (nil? qualifier) (contains? core-namespaces qualifier)
+                     (every? #(= "clojure.core" (get (:aliases %) qualifier)) infos))
+                 (not (:reader? (node-summary (z/up loc)))))
+        (certain-head loc ns-info)))))
 
 (defn- level [loc ns-info higher-order-weight [direction argument head]]
   (let [arguments (call-arguments loc)]
@@ -425,6 +483,12 @@
     (let [levels (chain-levels loc ns-info higher-order-weight)]
       (when (and (>= (*' higher-order-weight (count levels)) min-calls) (not (unevaluated? loc)))
         {:type ::chain
+         :output-arrows-safe? (when (> higher-order-weight 1)
+                                (into {} (map (fn [arrow]
+                                                [arrow (and (not (heads/locally-bound? loc arrow))
+                                                            (every? #(not (heads/core-name-shadowed? % arrow))
+                                                                    (parser/ns-infos-at loc ns-info)))])
+                                              arrow-names)))
          :levels levels
          :file file
          :test (parser/top-level-name loc)}))))
@@ -967,63 +1031,6 @@
                                (cons [fn-name nil f] (params arguments))))))
       (paired-binding-sites (first args)))))
 
-(def ^:private file-binding-heads
-  #{"let" "let*" "loop" "loop*" "binding" "with-redefs" "with-open" "with-let" "with-local-vars"
-    "when-let" "if-let" "when-some" "if-some" "when-first" "doseq" "for" "dotimes" "go-loop"
-    "letfn" "letfn*" "fn" "fn*" "defn" "defn-" "defmacro" "defmethod"})
-
-(def ^:private file-binding-aliases
-  {"fn*" "fn"
-   "let*" "let"
-   "loop*" "loop"
-   "letfn*" "let"
-   "defmacro" "defn"
-   "defmethod" "defn"})
-
-(defn- written-symbols [node]
-  (into #{} (keep (fn [node]
-                    (let [value (heads/token-value node)]
-                      (when (symbol? value) (str value)))))
-        (tree-seq n/inner? n/children node)))
-
-(defn- collect-file-bound-names [root ns-info]
-  (reduce
-   (fn [names loc]
-     (if (contains? #{:list :fn} (z/tag loc))
-       (let [children (parser/written-child-locs loc)
-             at (first children)
-             written (some-> at parser/raw)
-             imported (when written
-                        (some #(or (parser/resolve-full-symbol written %)
-                                   (parser/resolve-full-symbol written (parser/macro-imports %)))
-                              (parser/ns-infos-at loc ns-info)))
-             head (or (some-> imported name) (some-> at parser/sym-name))
-             defined (cond
-                       (= "declare" head) (mapcat #(written-symbols (z/node %)) (rest children))
-                       (and head (str/starts-with? head "def")) (some-> (second children) z/node written-symbols))
-             binding-head (when (contains? file-binding-heads head)
-                            (symbol (get file-binding-aliases head head)))
-             sites (when binding-head (form-binding-sites loc binding-head))
-             bindings (if (and binding-head (conditional-binding-form? loc binding-head))
-                        (written-symbols (z/node loc))
-                        (mapcat #(heads/binding-names (z/node (first %))) sites))
-             extra (case head
-                     ("as->" "catch") (some-> (nth children 2 nil) z/node heads/binding-names)
-                     nil)
-             method-params (when (or (contains? #{"defmethod" "defrecord" "deftype" "defrecord*" "deftype*"} head)
-                                     (heads/method-definition? loc))
-                             (mapcat #(heads/binding-names (z/node %)) (filter #(= :vector (z/tag %)) children)))]
-         (into names (concat defined bindings extra method-params)))
-       (if (contains? #{:raw-meta :meta*} (z/tag loc))
-         (into names (written-symbols (z/node loc)))
-         names)))
-   #{}
-   (tree-seq (constantly true) parser/written-child-locs root)))
-
-(defn- file-bound-names [loc ns-info]
-  @(deref (parser/file-state ::bound-names
-                             (delay (collect-file-bound-names (last (take-while some? (iterate z/up loc))) ns-info)))))
-
 (def ^:private ref-initializers
   "Heads whose value is a ref object, read by their bare name."
   #{"use-ref" "useRef" "create-ref" "createRef"})
@@ -1180,6 +1187,7 @@
 
 (defn- bang-binding-findings [loc ns-info file]
   (when-let [head (when (and (contains? #{:list :fn} (z/tag loc))
+                             (= :token (some-> loc z/down z/tag))
                              (not (case-constant? loc)))
                     (heads/resolve-head loc ns-info binding-form-heads))]
     (let [forms (binding-form-views loc head)
@@ -1210,20 +1218,81 @@
     (mapv z/string (parser/written-child-locs step))
     [(z/string step)]))
 
-(def ^:private unsafe-thread-tags
-  #{:comment :uneval :reader-macro :meta :meta* :raw-meta :namespaced-map})
-
 (defn- unsafe-thread-context? [loc]
-  (let [parent (z/up loc)
-        node (if (= :forms (some-> parent z/tag)) (z/node loc) (z/node (or parent loc)))
-        ^java.util.IdentityHashMap cache @(parser/file-state ::unsafe-thread-context (java.util.IdentityHashMap.))]
-    (or (contains? #{:reader-macro :namespaced-map} (some-> parent z/up z/tag))
-        (if (.containsKey cache node)
-          (.get cache node)
-          (let [unsafe? (boolean (some #(contains? unsafe-thread-tags (n/tag %))
-                                       (tree-seq n/inner? n/children node)))]
-            (.put cache node unsafe?)
-            unsafe?)))))
+  (:unsafe? (node-summary loc)))
+
+(def ^:private context-functions
+  (into core-fns (keep (fn [[sym v]]
+                         (when (and (fn? @v) (not (:macro (meta v)))) (name sym))))
+        (ns-publics 'clojure.core)))
+
+(defn- function-body-role [{:keys [children params-index]} index]
+  (let [params params-index]
+    (if params
+      (when (> index params) :eval)
+      (when (and (pos? index) (= :list (n/tag (nth children index)))) :arity))))
+
+(defn- evaluated-child-role [parent role index ns-info]
+  (let [{:keys [children]
+         :as summary} (node-summary parent)
+        tag (z/tag parent)]
+    (case role
+      :bindings (when (odd? index) :eval)
+      :letfn (when (= :list (n/tag (nth children index))) :arity)
+      :arity (function-body-role summary index)
+      :eval
+      (case tag
+        (:forms :vector :map :set) :eval
+        (:list :fn)
+        (let [at (z/down parent)
+              head (certain-head at ns-info)
+              core? (and (= :core (:library head))
+                         (or (= :core (:kind head)) (:certain-core? head)))
+              name (:name head)]
+          (when (pos? index)
+            (cond
+              (and core? (contains? context-functions name)) :eval
+              core?
+              (case name
+                ("let" "loop" "when-let" "if-let" "when-some" "if-some")
+                (if (= index 1) :bindings :eval)
+                "letfn" (if (= index 1) :letfn :eval)
+                ("if" "if-not" "when" "when-not" "do" "cond" "and" "or" "try") :eval
+                "case" (when (or (and (>= index 3) (odd? index))
+                                 (and (= index (dec (count children))) (even? index))) :eval)
+                ("fn" "defn" "defn-") (function-body-role summary index)
+                ("def" "defonce") (when (and (>= index 2) (= index (dec (count children)))) :eval)
+                ("doseq" "for") (when (>= index 2) :eval)
+                "catch" (when (>= index 3) :eval)
+                "finally" :eval
+                nil)
+              (and (= :var (:kind head))
+                   (contains? #{:clojure.test/is :clojure.test/testing} (:var head))) :eval)))
+        nil)
+      nil)))
+
+(defn- evaluated-context? [loc ns-info]
+  (let [^java.util.IdentityHashMap cache @(parser/file-state ::evaluated-context (java.util.IdentityHashMap.))]
+    (letfn [(role [current]
+              (let [node (z/node current)]
+                (if (.containsKey cache node)
+                  (.get cache node)
+                  (let [parent (z/up current)
+                        result (if parent
+                                 (when-not (and (not= :forms (z/tag parent)) (unsafe-thread-context? parent))
+                                   (evaluated-child-role parent (role parent) (:index (node-summary current)) ns-info))
+                                 :eval)]
+                    (.put cache node result)
+                    result))))]
+      (= :eval (role loc)))))
+
+(defn- enclosing-levels [loc ns-info higher-order-weight]
+  (loop [current loc found []]
+    (let [parent (z/up current)
+          slot (when (and parent (link-shaped? parent)) (data-slot parent ns-info higher-order-weight))]
+      (if (and slot (identical? (z/node current) (z/node (second slot))))
+        (recur parent (conj found (level parent ns-info higher-order-weight slot)))
+        (vec (reverse found))))))
 
 (defn- written-thread-level [direction step ns-info higher-order-weight]
   (let [list? (= :list (z/tag step))
@@ -1241,34 +1310,33 @@
 
 (defn- short-thread-candidate [higher-order-weight loc ns-info file]
   (let [at (z/down loc)
-        written (some-> at parser/raw)]
+        written (when (= :token (some-> at z/tag)) (parser/raw at))]
     (when (contains? #{"->" "->>" "clojure.core/->" "clojure.core/->>" "cljs.core/->" "cljs.core/->>"} written)
       (let [head (certain-head at ns-info)
             [initial & steps] (call-arguments loc)
-            direction (if (= "->" (:name head)) :first :last)
-            parent (z/up loc)]
-        (when (and (or (= :core (:kind head)) (:certain-core? head)) (= :core (:library head))
+            direction (if (= "->" (:name head)) :first :last)]
+        (when (and (not (:arrows-unsafe? (file-tokens loc)))
+                   (or (= :core (:kind head)) (:certain-core? head)) (= :core (:library head))
+                   (= (:name head) (name (symbol written)))
                    initial (seq steps)
                    (not (and (= :list (z/tag initial)) (nil? (z/down initial))))
                    (not (unsafe-thread-context? loc))
+                   (evaluated-context? loc ns-info)
                    (not (heads/method-definition? loc))
                    (not (member-position? loc))
                    (not (case-constant? loc)))
           (let [levels (mapv #(written-thread-level direction % ns-info higher-order-weight) steps)
                 initial-call? (= :list (z/tag initial))
                 initial-head (when initial-call? (certain-head (z/down initial) ns-info))
-                initial-levels (when initial-call? (chain-levels initial ns-info higher-order-weight))
-                parent-head (when (contains? #{:list :fn} (some-> parent z/tag))
-                              (certain-head (z/down parent) ns-info))]
+                initial-levels (when initial-call? (chain-levels initial ns-info higher-order-weight))]
             (when (every? some? levels)
               {:type ::short-thread
-               :levels (into (vec (reverse levels)) initial-levels)
+               :levels (into (into (enclosing-levels loc ns-info higher-order-weight) (reverse levels)) initial-levels)
                :file file
                :test (parser/top-level-name loc)
                :head head
                :call-heads (cond-> (mapv :head levels)
-                             initial-call? (conj initial-head)
-                             parent-head (conj parent-head))
+                             initial-call? (conj initial-head))
                :form-text (z/string loc)
                :position (parser/position loc)
                :nesting {:direction direction
@@ -1278,7 +1346,10 @@
 
 (defn- handle [min-calls higher-order-weight loc ns-info file]
   (when-not (unevaluated? loc)
-    (let [found (concat
+    (let [higher-order-weight (if (and (> higher-order-weight 1) (:arrows-unsafe? (file-tokens loc)))
+                                1
+                                higher-order-weight)
+          found (concat
                  (when (= :list (z/tag loc)) (definition loc ns-info file))
                  (keep identity [(chain-candidate min-calls higher-order-weight loc ns-info file)
                                  (short-thread-candidate higher-order-weight loc ns-info file)
@@ -1740,9 +1811,11 @@
      (->> declarations
           (filter #(= ::chain (:type %)))
           (keep (fn [candidate]
-                  (some->> (runs (:levels candidate) definitions higher-order-weight)
-                           (longest-run min-calls definitions higher-order-weight)
-                           (finding candidate))))
+                  (when-let [run (longest-run min-calls definitions higher-order-weight
+                                              (runs (:levels candidate) definitions higher-order-weight))]
+                    (when (or (nil? (:output-arrows-safe? candidate))
+                              (get (:output-arrows-safe? candidate) (operator run)))
+                      (finding candidate run)))))
           vec)
      :short-thread
      (->> declarations

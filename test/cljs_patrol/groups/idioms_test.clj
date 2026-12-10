@@ -3033,7 +3033,7 @@
         "shared thread requires agreeing namespace views")))
 
 (deftest higher-order-weight-reader-conditional-namespace-views
-  (let [source "(ns sample.core (:require #?(:clj [clojure.core :as c] :cljs [cljs.core :as c]))) (distinct (c/map :id rows))"
+  (let [source "(ns sample.core (:require #?(:clj [clojure.core :as c] :cljs [clojure.core :as c]))) (distinct (c/map :id rows))"
         info (parser/find-ns-info (z/of-string source))]
     (is (= 1 (count (:nested-call-chain (parse (idioms/make-group {:higher-order-weight 2}) info "sample.cljc" [source]))))
         "weighted core aliases agree across platforms")))
@@ -3088,8 +3088,8 @@
       "weighted data calls receive their bonus"))
 
 (deftest short-thread-count-is-independent-of-surrounding-call
-  (is (= ["(inc (count rows))"] (short-rewrites ["(inc (-> rows count inc))"]))
-      "outer call does not hide short thread")
+  (is (empty? (short-rewrites ["(inc (-> rows count inc))"]))
+      "enclosing call keeps rewrite at nested threshold")
   (is (empty? (short-rewrites ["(inc (-> rows distinct count inc))"]))
       "outer call does not shorten long thread"))
 
@@ -3145,7 +3145,7 @@
 
 (deftest short-thread-renamed-enclosing-thread
   (doseq [source ["(ns sample (:require [clojure.core :refer [->] :rename {-> pipe}])) (pipe [] (-> count inc))"
-                  "(delay (-> [] count))" "(if (-> [] count) 1 2)" "(unknown (-> [] count))"
+                  "(delay (-> [] count))" "(unknown (-> [] count))"
                   "(some-> [] (-> count inc))" "(cond-> [] true (-> count inc))"]]
     (is (empty? (:short-thread (source-result 1 source)))
         "macro special form and uncertain parents retain thread")))
@@ -3174,8 +3174,8 @@
                   "(let [xf identity] nil) (distinct (xf inc rows))"]]
       (is (empty? (:nested-call-chain (source-result 2 (str prefix body))))
           "written renamed head bound anywhere receives weight one"))
-    (is (= 1 (count (:nested-call-chain (source-result 2 (str prefix "(distinct (xf inc rows))")))))
-        "unbound renamed core head receives bonus")))
+    (is (empty? (:nested-call-chain (source-result 2 (str prefix "(distinct (xf inc rows))"))))
+        "renamed names receive no bonus")))
 
 (deftest higher-order-weight-nested-definition
   (doseq [definition ["(do (defn map [_ xs] xs))" "(when ready (defn map [_ xs] xs))"
@@ -3198,7 +3198,7 @@
         children n/children
         local? heads/locally-bound?
         cached-scopes (var-get #'heads/cached-form-scopes)
-        scan (var-get #'idioms/collect-file-bound-names)
+        scan (var-get #'idioms/token-summary)
         render (var-get #'idioms/thread-nesting)
         describe (var-get #'idioms/describe-head)
         result (with-redefs-fn
@@ -3207,7 +3207,7 @@
                                                     (apply cached-scopes args)))
                   #'n/children (fn [node] (swap! visits inc) (children node))
                   #'heads/locally-bound? (fn [& args] (swap! scopes inc) (apply local? args))
-                  #'idioms/collect-file-bound-names (fn [& args] (swap! scans inc) (apply scan args))
+                  #'idioms/token-summary (fn [& args] (swap! scans inc) (apply scan args))
                   #'idioms/thread-nesting (fn [& args] (swap! renders inc) (apply render args))
                   #'idioms/describe-head (fn [& args]
                                            (when-not parser/*file-memo* (swap! late-heads inc))
@@ -3255,7 +3255,7 @@
     (is (= threads (count (:short-thread result)))
         "sibling threads produce findings")
     (is (= 1 scans)
-        "file bindings are indexed once per view")
+        "token positions are summarized once per view")
     (is (= threads renders)
         "only actual findings render nested forms")
     (is (zero? late-heads)
@@ -3269,8 +3269,7 @@
         "both metadata reader spellings retain thread")))
 
 (deftest higher-order-weight-file-wide-binding-families
-  (doseq [binding ["(letfn [(map [f xs] xs)] nil)"
-                   "(letfn* [map (fn [f xs] xs)] nil)"
+  (doseq [binding ["(letfn* [map (fn [f xs] xs)] nil)"
                    "(fn map [x] x)" "(fn [map] nil)"
                    "(let [#^Object map identity] nil)"
                    "(defrecord Box [map])"
@@ -3302,3 +3301,247 @@
           "calls remain below configured threshold")
       (is (zero? @queries)
           "scope work is limited to heads eligible for extra weight"))))
+
+(deftest token-certainty-quoted-malformed-binding
+  (let [result (source-result 1 "(ns demo) '(letfn [x]) (vec (sort (distinct xs))) (-> xs count)")]
+    (is (= ["(-> xs distinct sort vec)"] (mapv :rewrite (:nested-call-chain result)))
+        "quoted binding data cannot abort default analysis")))
+
+(deftest short-thread-reader-splice-branch
+  (is (empty? (:short-thread (source-result 1 "(cond-> [] #?@(:clj [true (-> count inc)]))")))
+      "splice branch retains implicit threaded argument"))
+
+(deftest short-thread-macro-vector-data
+  (is (empty? (:short-thread (source-result 1 "(defmacro as-data [x] (list 'quote x)) (as-data [(-> xs count)])")))
+      "macro argument vector does not establish evaluation"))
+
+(deftest short-thread-arrow-renamed-from-vector
+  (is (empty? (:short-thread
+               (source-result 1 (str "(ns demo (:refer-clojure :exclude [->]) "
+                                     "(:require [clojure.core :refer [vector] :rename {vector ->}])) (-> 1 inc)"))))
+      "written arrow cannot resolve to different core var"))
+
+(deftest token-certainty-qualified-binding-targets
+  (is (empty? (:short-thread (source-result 1 "(let [{:keys [lib/->]} {:lib/-> vector}] [(-> 1 inc)])")))
+      "qualified destructuring token reserves bare arrow name")
+  (is (empty? (:nested-call-chain
+               (source-result 2 "(with-redefs [clojure.core/map vector] (distinct (clojure.core/map inc rows)))")))
+      "qualified var target prevents higher-order bonus"))
+
+(deftest token-certainty-additional-binding-forms
+  (doseq [source ["(areduce (int-array [0]) i -> vector (first [(-> 1 inc)]))"
+                  "(-> vector (as-> -> vector [(-> 1 inc)]))"
+                  "(defmethod choose :value ([->] [(-> 1 inc)]) ([-> x] [(-> x inc)]))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "non-head arrow token disables short thread regardless of binder shape")))
+
+(deftest token-certainty-reader-selected-binder
+  (doseq [source ["(#?(:clj let :cljs loop) [-> vector] [(-> 1 inc)])"
+                  (str "(ns demo (:require #?(:clj [clojure.core :refer [let] :rename {let bind}] "
+                       ":cljs [other :refer [bind]]))) (bind [-> vector] [(-> 1 inc)])")]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "reader-selected binders need no binder analysis")))
+
+(deftest higher-order-weight-namespace-switch
+  (doseq [source [(str "(ns a (:require [clojure.core :as c])) (ns b (:require [other :as c])) "
+                       "(distinct (c/map inc rows))")
+                  "(ns a) (in-ns 'b) (distinct (map inc rows))"]]
+    (is (empty? (:nested-call-chain (source-result 2 source)))
+        "namespace switches disable bonuses")
+    (is (empty? (:short-thread (source-result 1 (str source " (-> rows count)"))))
+        "namespace switches disable short thread")))
+
+(deftest higher-order-weight-rebound-output-arrow
+  (is (empty? (:nested-call-chain (source-result 2 "(let [->> vector] (distinct (map inc [1 2])))")))
+      "rebound output arrow disables weight-driven hint"))
+
+(deftest higher-order-weight-reader-spliced-map-arguments
+  (doseq [source ["(distinct (map + #?@(:clj [xs] :cljs [xs ys])))"
+                  "(distinct (map + [#?(:clj x :cljs y)]))"]]
+    (is (empty? (:nested-call-chain (source-result 2 source)))
+        "reader arguments prevent bonus without choosing platform arity")))
+
+(deftest short-thread-nested-vectors-linear-work
+  (let [threads 120
+        source (str (apply str (repeat threads "[(-> x inc) ")) "nil" (apply str (repeat threads "]")))
+        {:keys [result visits scans]} (thread-work source)]
+    (is (= threads (count (:short-thread result)))
+        "nested vectors retain evaluated threads")
+    (is (= 1 scans)
+        "overlapping subtrees share token and reader summaries")
+    (is (<= visits (* 250 threads))
+        "node visits stay linear for overlapping vectors")))
+
+(deftest token-certainty-nested-redefinition-initializers-linear-work
+  (let [bindings 120
+        source (str "(-> x inc) " (apply str (repeat bindings "(with-redefs [v ")) "nil"
+                    (apply str (repeat bindings "] v)")))
+        {:keys [result visits scans]} (thread-work source)]
+    (is (= 1 (count (:short-thread result)))
+        "unrelated redefinitions preserve top-level thread")
+    (is (= 1 scans)
+        "nested initializers share token summary")
+    (is (<= visits (* 250 bindings))
+        "node visits stay linear for nested initializers")))
+
+(deftest short-thread-computed-callees-linear-work
+  (let [calls 120
+        source (str (apply str (repeat calls "(")) "identity" (apply str (repeat calls " identity)")))
+        rendered (atom 0)
+        raw parser/raw
+        {:keys [result visits scans]}
+        (with-redefs [parser/raw (fn [loc]
+                                   (when-not (= :token (z/tag loc))
+                                     (swap! rendered + (count (z/string loc))))
+                                   (raw loc))]
+          (thread-work source))]
+    (is (empty? (:short-thread result))
+        "computed callees cannot name arrows")
+    (is (zero? @rendered)
+        "computed heads are never rendered for name comparison")
+    (is (zero? scans)
+        "files without eligible heads need no token summary")
+    (is (<= visits (* 250 calls))
+        "node visits stay linear for computed callees")))
+
+(deftest short-thread-matching-direction-unsupported-arity
+  (is (empty? (:short-thread (source-result 1 "(->> ys (map + xs))")))
+      "two-collection map cannot follow nested chain data slot"))
+
+(deftest short-thread-evaluated-context-allow-list
+  (doseq [source ["(let [n (-> rows count)] n)" "(loop [n (-> rows count)] n)"
+                  "(letfn [(size [xs] (-> xs count))] (size rows))"
+                  "(if ready (-> rows count) 0)" "(if-not ready 0 (-> rows count))"
+                  "(when ready (-> rows count))" "(when-not ready (-> rows count))"
+                  "(when-let [xs rows] (-> xs count))" "(if-let [xs rows] (-> xs count) 0)"
+                  "(when-some [xs rows] (-> xs count))" "(if-some [xs rows] (-> xs count) 0)"
+                  "(do (-> rows count))" "(cond ready (-> rows count))"
+                  "(case kind :one (-> rows count) 0)" "(case kind :one 0 (-> rows count))"
+                  "(and ready (-> rows count))" "(or ready (-> rows count))"
+                  "(fn [xs] (-> xs count))" "(fn size ([xs] (-> xs count)))"
+                  "(defn size [xs] (-> xs count))" "(defn- size [xs] (-> xs count))"
+                  "(def n (-> rows count))" "(defonce n (-> rows count))"
+                  "(doseq [xs rows] (-> xs count))" "(for [xs rows] (-> xs count))"
+                  "(clojure.test/is (-> rows count))" "(clojure.test/testing \"size\" (-> rows count))"
+                  "(try (-> rows count) (catch Exception e 0))"
+                  "(try nil (catch Exception e (-> rows count)))"
+                  "(try nil (finally (-> rows count)))"
+                  "(vector {:size #{(-> rows count)}})"]]
+    (is (= 1 (count (:short-thread (source-result 1 source))))
+        (str "evaluated position permits rewrite: " source))))
+
+(deftest short-thread-uncertain-ancestor-context
+  (doseq [source ["(defn wrap [x] x) (wrap [(-> rows count)])"
+                  "(unknown {:size [(-> rows count)]})"
+                  "(delay [[(-> rows count)]])" "(-> rows (vector [(-> xs count)]))"
+                  "(case kind (-> rows count) :one :other)"
+                  "#?(:clj [[(-> rows count)]])" "#?@(:clj [[(-> rows count)]])"
+                  "`[[(-> rows count)]]" "'[[ (-> rows count)]]"
+                  "^Object [[(-> rows count)]]" "#:demo{:size [(-> rows count)]}"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        (str "uncertain ancestor retains written data: " source))))
+
+(deftest token-certainty-list-head-binding-still-uses-scope
+  (is (empty? (:short-thread (source-result 1 "(letfn [(-> [x f] x)] (-> rows count))")))
+      "list-head binding cannot masquerade as core arrow")
+  (is (empty? (:nested-call-chain
+               (source-result 2 "(letfn [(->> [x f] x)] (distinct (map inc rows)))")))
+      "weighted output arrow must remain core in its scope")
+  (is (= 1 (count (:nested-call-chain
+                   (source-result 2 "(letfn [(map [f xs] xs)] nil) (distinct (map inc rows))"))))
+      "unrelated list-head binding needs no file-wide binder index"))
+
+(deftest token-certainty-arrow-data-disables-file
+  (doseq [prefix ["'->" "'(-> x inc)" "(ns sample (:refer-clojure :exclude [->>]))"]]
+    (is (empty? (:short-thread (source-result 1 (str prefix " (-> rows count)"))))
+        "arrow data disables short thread throughout file")
+    (is (empty? (:nested-call-chain (source-result 2 (str prefix " (distinct (map inc rows))"))))
+        "arrow data disables higher-order bonuses throughout file")))
+
+(deftest higher-order-weight-alias-target-must-only-be-clojure-core
+  (doseq [source [(str "(ns sample (:require #?(:clj [clojure.core :as c] :cljs [cljs.core :as c]))) "
+                       "(distinct (c/map inc rows))")
+                  "(ns sample (:require [cljs.core :as c])) (distinct (c/map inc rows))"
+                  (str "(ns sample (:require #?(:clj [clojure.core :as c] :cljs [other :as c]))) "
+                       "#?(:clj (distinct (c/map inc rows)))")]]
+    (is (empty? (:nested-call-chain (source-result 2 source)))
+        "alias with any other target receives weight one")))
+
+(deftest short-thread-shorthand-function-call-context
+  (is (empty? (:short-thread (source-result 1 "#(as-data [(-> % count)])")))
+      "shorthand function still requires evaluated call arguments")
+  (is (= 1 (count (:short-thread (source-result 1 "#(vector [(-> % count)])"))))
+      "known shorthand function call evaluates its arguments"))
+
+(deftest short-thread-name-token-outside-call
+  (is (empty? (:short-thread (source-result 1 "(let [count identity] nil) (-> rows count)")))
+      "non-call name token prevents short step certainty"))
+
+(deftest short-thread-qualified-arrow-after-namespace-change
+  (doseq [prefix ["(ns sample) (ns other)" "(ns sample) (in-ns 'other)"]]
+    (is (empty? (:short-thread (source-result 1 (str prefix " (clojure.core/-> rows clojure.core/count)"))))
+        "qualified arrow cannot bypass file namespace uncertainty")))
+
+(deftest short-thread-head-requires-all-namespace-views
+  (is (empty? (:short-thread
+               (source-result 1 (str "(ns sample #?(:clj (:require [other :refer :all]))) "
+                                     "(clojure.core/-> rows count)"))))
+      "bare step must be certain on every active namespace view"))
+
+(deftest higher-order-weight-output-arrow-requires-all-views
+  (is (empty? (:nested-call-chain
+               (source-result 2 (str "(ns sample #?(:clj (:require [other :refer :all]))) "
+                                     "(distinct (clojure.core/map inc rows))"))))
+      "weighted output arrow must be certain on every namespace view"))
+
+(deftest higher-order-weight-default-chain-skips-output-certainty
+  (let [source (str "(ns sample (:require [other :refer :all])) "
+                    "(clojure.core/inc (clojure.core/count (clojure.core/distinct rows)))")]
+    (is (= 1 (count (:nested-call-chain (source-result 1 source))))
+        "default nested eligibility remains unchanged by weighted output checks")))
+
+(deftest short-thread-function-parameter-context
+  (is (empty? (:short-thread
+               (source-result 1 "(fn [{:keys [size] :or {size (-> rows count)}}] size)")))
+      "parameter declarations stay outside body allow-list"))
+
+(deftest short-thread-function-header-context
+  (is (empty? (:short-thread
+               (source-result 1 "(defn size {:example (fn [x] (-> x count))} ([xs] xs))")))
+      "function header map stays outside body allow-list"))
+
+(deftest short-thread-core-qualified-function-context
+  (is (= 1 (count (:short-thread (source-result 1 "(clojure.core/vector [(-> rows count)])"))))
+      "qualified core function establishes evaluated context"))
+
+(deftest short-thread-string-library-context
+  (is (empty? (:short-thread
+               (source-result 1 "(clojure.string/replace text #\"x\" (-> rows str))")))
+      "context allow-list requires core namespace"))
+
+(deftest short-thread-binding-pattern-context
+  (is (empty? (:short-thread
+               (source-result 1 "(let [{:keys [size] :or {size (-> rows count)}} value] size)")))
+      "binding patterns stay outside initializer allow-list"))
+
+(deftest short-thread-case-subject-context
+  (doseq [source ["(case (-> rows count) 0 :empty :full)" "(case (-> rows count))"]]
+    (is (empty? (:short-thread (source-result 1 source)))
+        "case permits only result positions")))
+
+(deftest short-thread-qualified-unknown-ancestor
+  (is (empty? (:short-thread (source-result 1 "(other/as-data [(-> rows count)])")))
+      "qualified unknown head cannot establish evaluation"))
+
+(deftest short-thread-enclosing-call-data-slot
+  (is (= 1 (count (:short-thread (source-result 1 "(inc (get (inc (count rows)) (-> key name)))"))))
+      "enclosing calls count only through replaced data slot")
+  (is (= 1 (count (:short-thread (source-result 1 "(first [:size (-> rows count inc)])"))))
+      "vector elements never become enclosing call levels"))
+
+(deftest higher-order-weight-disabled-file-keeps-default-chain
+  (let [source "'-> (vec (sort (distinct rows)))"]
+    (is (= (:nested-call-chain (source-result 1 source)) (:nested-call-chain (source-result 2 source)))
+        "disabled bonuses still count ordinary calls as one")
+    (is (= 1 (count (:nested-call-chain (source-result 2 source))))
+        "disabled bonuses preserve existing default chain")))
