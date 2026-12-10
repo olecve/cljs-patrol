@@ -3617,6 +3617,34 @@
                    (project-result 1 {"source.clj" "(ns sample) (vector [(-> xs count)])"}))))
       "absent project definition permits core ancestor"))
 
+(deftest short-thread-loaded-nested-definitions
+  (doseq [wrap ["(do %s)" "(when ready %s)" "(let [] %s)" "#?(:clj %s)" "(do (when ready [%s]))"]
+          [definition source] [["(defmacro first [x] (list 'quote x))" "(first #(-> % count inc))"]
+                               ["(def -> identity)" "(clojure.core/-> xs count)"]]]
+    (is (empty? (:short-thread
+                 (project-result 1 {"defs.clj" (str "(ns sample) " (format wrap definition))
+                                    "source.clj" (str "(ns sample) (load-file \"defs.clj\") " source)})))
+        "nested project definition prevents core assumption")))
+
+(deftest short-thread-loaded-arrow
+  (is (empty? (:short-thread
+               (project-result 1 {"defs.clj" "(ns sample) (def -> identity)"
+                                  "source.clj" "(ns sample) (clojure.core/-> xs count)"})))
+      "project arrow definition prevents qualified input hint"))
+
+(deftest short-thread-project-definition-boundaries
+  (doseq [defs ["(ns sample) (defmethod -> :tag [x] x)"
+                "(ns elsewhere) (def -> identity)"
+                "(ns sample) '(def -> identity)"]]
+    (is (= 1 (count (:short-thread
+                     (project-result 1 {"defs.clj" defs
+                                        "source.clj" "(ns sample) (clojure.core/-> xs count)"}))))
+        "nondefinitions and other namespaces preserve qualified thread hint"))
+  (is (= 1 (count (:nested-call-chain
+                   (project-result 1 {"defs.clj" "(ns sample) (do (defmacro first [x] (list 'quote x)))"
+                                      "source.clj" "(ns sample) (first (vec (sort xs)))"}))))
+      "nested definition leaves default chain index unchanged"))
+
 (deftest higher-order-weight-loaded-arrow
   (is (empty? (:nested-call-chain
                (project-result 2 {"defs.clj" "(ns sample) (defn ->> [& args] :changed)"
@@ -3631,15 +3659,16 @@
 
 (deftest short-thread-bindings-and-bare-steps-linear-work
   (let [size 120
-        bindings (->> size range (map #(str "x" % " 0")) (str/join " "))
-        {:keys [result scope-visits visits]} (thread-work (str "(let [" bindings "] (-> 0 "
-                                                               (str/join " " (repeat size "inc")) "))"))]
-    (is (empty? (:short-thread result))
-        "long bound thread stays written")
-    (is (<= scope-visits (* 10 size))
-        "binding membership is read once per enclosing form")
-    (is (<= visits (* 150 size))
-        "node visits stay linear with bindings and bare steps")))
+        bindings (->> size range (map #(str "x" % " 0")) (str/join " "))]
+    (doseq [[body findings] [[(str "(-> 0 " (str/join " " (repeat size "inc")) ")") 0]
+                             [(str "[" (str/join " " (repeat size "(-> x0 inc)")) "]") size]]]
+      (let [{:keys [result scope-visits visits]} (thread-work (str "(let [" bindings "] " body ")"))]
+        (is (= findings (count (:short-thread result)))
+            "thread length determines eligible findings")
+        (is (<= scope-visits (* 10 size))
+            "binding membership is read once per enclosing form")
+        (is (<= visits (* 150 size))
+            "node visits stay linear with bindings and bare steps")))))
 
 (deftest short-thread-shorthand-siblings-linear-work
   (doseq [form ["#(-> % inc)" "(fn [x] (-> x inc))" "(-> x inc)"]]

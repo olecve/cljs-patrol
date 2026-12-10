@@ -291,6 +291,8 @@
                (not (contains? #{"quote" "comment"} (parser/sym-name (z/down loc)))))
       (->> loc z/down parser/right-siblings vec))))
 
+(declare locally-bound?)
+
 (defn- uncached-data-slot
   "Return [direction argument-loc head] for the argument loc threads, or nil when it threads none.
 
@@ -309,7 +311,7 @@
       (if (= 1 (count arguments))
         [:either (first arguments) head]
         (let [[direction] (when (and (contains? #{:core :local} kind)
-                                     (not (and (= :local kind) (heads/locally-bound? loc name))))
+                                     (not (and (= :local kind) (locally-bound? loc name))))
                             (function-data-slot (or library :core) name higher-order-weight))]
           (cond
             direction [direction (if (= :last direction) (last arguments) (first arguments)) head]
@@ -545,6 +547,13 @@
            :var (keyword (:ns-name info) defined)
            :kind (get def-kinds head :other)
            :file file})))))
+
+(defn- short-thread-definition [loc ns-info]
+  (let [head (some-> loc z/down parser/sym-name)]
+    (when (and head (str/starts-with? head "def") (not= "defmethod" head))
+      (when-let [defined (some-> (parser/declared-name-loc loc) parser/sym-name)]
+        {:type ::short-thread-definition
+         :vars (namespace-vars loc ns-info defined)}))))
 
 (defn- always-true?
   "True when node is a test no value can fail: a keyword or `true`."
@@ -1396,6 +1405,8 @@
                                 higher-order-weight)
           found (concat
                  (when (= :list (z/tag loc)) (definition loc ns-info file))
+                 (when (= :list (z/tag loc))
+                   (when-let [defined (short-thread-definition loc ns-info)] [defined]))
                  (keep identity [(chain-candidate min-calls higher-order-weight loc ns-info file)
                                  (short-thread-candidate higher-order-weight loc ns-info file)
                                  (else-nil-candidate loc ns-info file)
@@ -1833,11 +1844,22 @@
                  (contains? data-slots [library name])
                  (and (= :core library) (contains? higher-order-fns name)))))))
 
-(defn- short-thread-finding [min-calls higher-order-weight definitions candidate]
+(defn- short-thread-definitions [declarations]
+  (->> declarations
+       (filter #(= ::short-thread-definition (:type %)))
+       (mapcat :vars)
+       (reduce (fn [index var]
+                 (update index (namespace var) (fnil conj #{}) (name var)))
+               {})))
+
+(defn- project-defined? [namespace-definitions vars]
+  (some #(contains? (get namespace-definitions (namespace %)) (name %)) vars))
+
+(defn- short-thread-finding [min-calls higher-order-weight definitions namespace-definitions candidate]
   (let [{:keys [head call-heads levels position form-text nesting file test]} candidate]
     (when (and (core-named? head definitions (:name head))
-               (not-any? definitions (:namespace-vars head))
-               (not-any? definitions (:context-vars candidate))
+               (not (project-defined? namespace-definitions (:namespace-vars head)))
+               (not (project-defined? namespace-definitions (:context-vars candidate)))
                (every? #(known-thread-function? % definitions) call-heads)
                (not (longest-run min-calls definitions higher-order-weight (runs levels definitions higher-order-weight))))
       (let [[row col] position
@@ -1854,7 +1876,9 @@
           test (assoc :test test))))))
 
 (defn- analyze* [min-calls higher-order-weight {:keys [declarations declarations-in-run]}]
-  (let [definitions (function-definitions (or declarations-in-run declarations))]
+  (let [evidence (or declarations-in-run declarations)
+        definitions (function-definitions evidence)
+        namespace-definitions (delay (short-thread-definitions evidence))]
     {:nested-call-chain
      (->> declarations
           (filter #(= ::chain (:type %)))
@@ -1869,7 +1893,7 @@
      :short-thread
      (->> declarations
           (filter #(= ::short-thread (:type %)))
-          (keep #(short-thread-finding min-calls higher-order-weight definitions %))
+          (keep #(short-thread-finding min-calls higher-order-weight definitions @namespace-definitions %))
           vec)
      :cond-else-nil
      (mapv else-nil-finding (filter #(and (= ::else-nil (:type %)) (core-named? (:head %) definitions "cond")) declarations))
