@@ -74,37 +74,17 @@
        (get rules (keyword (name group) "*")
             (get rules (when tier (keyword "tier" (name tier))) default))))
 
-(defn removed-setting! [catalog setting input cli?]
-  (let [tokens (if (string? input)
-                 (->> (str/split input #",") (map str/trim) (remove str/blank?))
-                 (filter #(or (keyword? %) (string? %)) (if (coll? input) input [input])))
-        bare (into {} (map (fn [[k data]] [(:rule data) k])) catalog)
-        rules (into (sorted-map)
-                    (mapcat (fn [token]
-                              (let [k (keyword token)]
-                                (cond
-                                  (= :disabled-rules setting) [[(get bare k k) :off]]
-                                  (= :all k) (for [tier tiers] [(keyword "tier" (name tier)) :error])
-                                  (contains? tiers k) [[(keyword "tier" (name k)) :error]]
-                                  :else [[(get bare k k) :error]]))))
-                    tokens)
-        replacement (cond-> {:rules rules}
-                      (= :fail-on setting) (assoc :fail-level :error))
-        setting-name (if cli? (if (= :fail-on setting) "--fail-on" "--disable-rules") (str setting))]
-    (binding [*print-namespace-maps* false]
-      (throw (ex-info (str setting-name " was removed in 0.0.70; use "
-                           (if cli?
-                             (str "--rules '" (pr-str rules) "'"
-                                  (when (= :fail-on setting) " --fail-level error"))
-                             (pr-str replacement))) {})))))
+(defn removed-setting! [setting replacement]
+  (throw (ex-info (str setting " was removed in 0.0.70; use " replacement
+                       " instead. See docs/severity.md#changed-in-0070.") {})))
 
 (defn policy
   "Resolve both maps before merging, then apply specificity across the merged keys."
   [groups config options baseline?]
   (let [catalog (rule-catalog groups)]
-    (doseq [setting [:fail-on :disabled-rules]
+    (doseq [[setting replacement] [[:fail-on ":rules and :fail-level"] [:disabled-rules ":rules"]]
             :when (contains? config setting)]
-      (removed-setting! catalog setting (get config setting) false))
+      (removed-setting! setting replacement))
     (doseq [[settings cli?] [[config false] [options true]]
             :when (contains? settings :fail-level)]
       (when-not (contains? fail-levels (:fail-level settings))

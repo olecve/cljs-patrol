@@ -3,6 +3,7 @@
    [cljs-patrol.baseline :as baseline]
    [cljs-patrol.core :as core]
    [cljs-patrol.disk :as disk]
+   [cljs-patrol.fs :as fs]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.a11y :as a11y]
    [cljs-patrol.groups.re-frame :as re-frame]
@@ -1055,43 +1056,45 @@
                                            :run-results results}))
           "one failing source blocks regardless of other source"))))
 
-(deftest removed-disabled-rules-config-names-replacement
-  (doseq [baseline? [false true]
-          selector ["--only" "--disable"]]
-    (let [{:keys [exit out]} (with-redefs [baseline/read-config (constantly {:disabled-rules #{:unused-styles}})]
-                               (apply run-main (concat [selector "a11y" "--list-rules"]
-                                                       (when baseline? ["--baseline"]))))]
+(deftest removed-disabled-rules-config-points-to-docs
+  (doseq [input [#{:unused-styles} #{} nil true #{:missing/check}]]
+    (let [{:keys [exit out]} (with-redefs [baseline/read-config (constantly {:disabled-rules input})]
+                               (run-main "--only" "a11y" "--list-rules"))]
       (is (= 1 exit)
           "removed config key fails before analysis")
-      (is (= "Error: :disabled-rules was removed in 0.0.70; use {:rules {:spade/unused-styles :off}}\n" out)
-          "replacement depends only on configured selection"))))
+      (is (= (str "Error: :disabled-rules was removed in 0.0.70; use :rules instead. "
+                  "See docs/severity.md#changed-in-0070.\n") out)
+          "error names removed key and documentation"))))
 
-(deftest removed-fail-on-config-names-replacement
-  (doseq [[input expected] [[[:deprecations] "{:rules {:tier/deprecations :error}, :fail-level :error}"]
-                            [[:unused-styles] "{:rules {:spade/unused-styles :error}, :fail-level :error}"]
-                            [[] "{:rules {}, :fail-level :error}"]]
-          :let [{:keys [exit out]} (with-redefs [baseline/read-config (constantly {:fail-on input})]
-                                     (run-main "--only" "a11y" "--list-rules"))]]
-    (is (= 1 exit)
-        "removed fail-on key is rejected")
-    (is (= (str "Error: :fail-on was removed in 0.0.70; use " expected "\n") out)
-        "error names replacement without enabled-group defaults")))
+(deftest removed-fail-on-config-points-to-docs
+  (doseq [input [[:deprecations] [:unused-styles] [] nil [:all] [:missing/check]]]
+    (let [{:keys [exit out]} (with-redefs [baseline/read-config (constantly {:fail-on input})]
+                               (run-main "--only" "a11y" "--baseline" "--list-rules"))]
+      (is (= 1 exit)
+          "removed fail-on key is rejected")
+      (is (= (str "Error: :fail-on was removed in 0.0.70; use :rules and :fail-level instead. "
+                  "See docs/severity.md#changed-in-0070.\n") out)
+          "error names removed key and documentation"))))
 
-(deftest removed-disable-rules-flag-names-replacement
-  (doseq [args [["--disable-rules" "unused-styles"] ["--disable-rules=unused-styles"]]]
+(deftest removed-disable-rules-flag-points-to-docs
+  (doseq [args [["--disable-rules" "unused-styles"] ["--disable-rules=unused-styles"]
+                ["--disable-rules" ""] ["--disable-rules="] ["--disable-rules=missing/check=extra"]]]
     (let [{:keys [exit out]} (apply run-main (concat args ["--list-rules"]))]
       (is (= 1 exit)
           "removed flag is rejected")
-      (is (= "Error: --disable-rules was removed in 0.0.70; use --rules '{:spade/unused-styles :off}'\n" out)
-          "error gives replacement flag with selected rule"))))
+      (is (= (str "Error: --disable-rules was removed in 0.0.70; use --rules instead. "
+                  "See docs/severity.md#changed-in-0070.\n") out)
+          "error names removed flag and documentation"))))
 
-(deftest removed-fail-on-flag-names-replacement
-  (doseq [args [["--fail-on" "bugs"] ["--fail-on=bugs"]]]
-    (let [{:keys [exit out]} (apply run-main (concat args ["--list-rules"]))]
+(deftest removed-fail-on-flag-points-to-docs
+  (doseq [args [["--fail-on" "bugs"] ["--fail-on=bugs"] ["--fail-on" ""] ["--fail-on="]
+                ["--fail-on=missing/check"]]]
+    (let [{:keys [exit out]} (apply run-main (concat args ["--only" "spade" "--baseline" "--list-rules"]))]
       (is (= 1 exit)
           "removed fail-on flag is rejected")
-      (is (= "Error: --fail-on was removed in 0.0.70; use --rules '{:tier/bugs :error}' --fail-level error\n" out)
-          "error names both replacement flags"))))
+      (is (= (str "Error: --fail-on was removed in 0.0.70; use --rules and --fail-level instead. "
+                  "See docs/severity.md#changed-in-0070.\n") out)
+          "error names removed flag and documentation"))))
 
 (deftest baseline-write-refusal-shows-only-added-findings
   (with-review-project "(ns view) (defn mark [] [:img])"
@@ -1107,9 +1110,49 @@
         (is (not (re-find #"(?m)^.*baseline.*img-alt-missing.*$" out))
             "present finding stays hidden")))))
 
-(deftest removed-flag-error-keeps-entire-inline-value
-  (let [{:keys [exit out]} (run-main "--disable-rules=missing/check=extra" "--list-rules")]
-    (is (= 1 exit)
-        "removed flag is rejected before validating its value")
-    (is (= "Error: --disable-rules was removed in 0.0.70; use --rules '{:missing/check=extra :off}'\n" out)
-        "replacement keeps equals sign in supplied token")))
+(deftest baseline-write-refusal-labels-new-warning-as-error
+  (with-review-project "(ns view) (defn choose [x] (cond x :chosen :else nil))"
+    (fn [src _]
+      (baseline/write-baseline (disk/path src ".cljs-patrol/baseline.edn") #{})
+      (let [{:keys [exit out]} (run-main "--only" "idioms" "--baseline-write" src)]
+        (is (= 1 exit)
+            "new finding refuses baseline write")
+        (is (re-find #"error.*cond-else-nil" out)
+            "added warning is labeled error because it prevents writing")
+        (is (str/includes? out "1 error, 0 warnings")
+            "refusal counts added warning as error")))))
+
+(deftest removed-flag-name-after-end-of-options-is-source-path
+  (with-review-project "(ns view) (def view [:div])"
+    (fn [src _]
+      (doseq [flag ["--fail-on" "--disable-rules"]]
+        (with-redefs [fs/parse-path (fn [_ text]
+                                      (is (= flag text)
+                                          "positional flag name reaches path parsing")
+                                      (disk/path src))]
+          (let [{:keys [exit out]} (run-main "--only" "idioms" "--" flag)]
+            (is (= 0 exit)
+                "clean positional source is analyzed successfully")
+            (is (str/includes? out "No problems")
+                "positional flag name reaches clean report")))))))
+
+(deftest removed-flag-name-consumed-by-option-is-value
+  (with-review-project "(ns view) (def view [:div])"
+    (fn [src _]
+      (doseq [flag ["--fail-on" "--disable-rules"]]
+        (let [{:keys [exit out]} (run-main "--only" "idioms" "--files" flag src)]
+          (is (= 0 exit)
+              "removed flag name is accepted as files value")
+          (is (str/includes? out "No problems")
+              "consumed value reaches clean report"))))))
+
+(deftest help-shows-current-options-only
+  (let [{:keys [exit out]} (run-main "--help")]
+    (is (= 0 exit)
+        "help exits successfully")
+    (doseq [flag ["--only" "--rules" "--fail-level"]]
+      (is (str/includes? out flag)
+          "help lists current option"))
+    (doseq [flag ["--fail-on" "--disable-rules"]]
+      (is (not (str/includes? out flag))
+          "help omits removed option"))))

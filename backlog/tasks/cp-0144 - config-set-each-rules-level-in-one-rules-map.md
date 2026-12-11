@@ -41,18 +41,25 @@ sets levels for a rule, a group or a tier, and `:fail-level` decides which level
   rules with a tier, `:info` for `dynamic-sites`.
 - Baseline writes keep every finding that is not `:off`. `--strict-baseline` fails on fixed entries of rules that run
   and are not `:off`, whatever the fail level.
-- A finding that fails the run is labeled `error` and counts as blocking in the EDN and HTML output; any other finding
-  is labeled with its level and counts as a warning. With no new settings, the labels stay as today.
+- Console output labels blocking findings `error` and others `info` or `warning`, with separate totals. Present baseline
+  findings are labeled `baseline` and counted separately. Refused baseline writes label and count all added findings as
+  errors, regardless of level and fail level.
+- EDN adds no per-finding level label. `:blocking-count` counts blocking findings, and `:warning-count` counts all other
+  reported findings, including info. Baseline counts cover only new findings.
+- HTML adds no per-finding `info` or `warning` label. Sections containing blocking findings have a `BLOCKING` badge;
+  section counts include all findings. Baseline badges require a new blocking finding. The baseline summary counts new
+  blocking findings and warnings, with nonblocking info included in warnings.
 - Rule ids are unique across groups, enforced by a test over the real catalog. Bare keys resolve to qualified keys. A
   bare and qualified key for one rule, an unknown key, level or fail level are errors listing valid values. A key for a
   rule of a group that does not run is valid and has no effect.
 - `--rules '{...}'` and `--fail-level` apply for one run: bare keys resolve first, a flag key replaces the config's
   value for the same key, and the most specific key still wins.
-- `:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` are removed in 0.0.70. Each is an error naming its
-  replacement, built from the supplied selection without run-specific defaults. Configs and CI commands using them must
-  change in the same release.
+- `:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` are removed in 0.0.70. Each is an error naming the
+  setting and replacement and pointing to `docs/severity.md#changed-in-0070`, with no computed config. Empty values and
+  flags in `=` form also fail. Option parsing respects `--` and values consumed by other options. Configs and CI
+  commands using removed settings must change in the same release.
 - `--only` and `--disable` select groups as before. Reports and baseline entries keep the bare rule id.
-- `--list-rules` and each rule page show the key, default level and current level.
+- Each rule page shows the key and default level. `--list-rules` also shows the current level.
 - Change this repository's own CI command from `--fail-on` to `--rules`.
 - Update the README, `docs/rules.md`, `docs/severity.md`, `docs/baseline.md` and the rule pages that use `--fail-on` or
   `:disabled-rules`. Fix `docs/severity.md`, which says `reagent` only reports: its check fails on `discarded-hiccup`.
@@ -75,8 +82,8 @@ test.
 - [x] #1 Every rule declares a valid default that reproduces its group's previous check.
 - [x] #2 Rule, group, tier and unique bare keys resolve with the specified precedence and flag merge.
 - [x] #3 Fail levels control labels, counts and exit status; baseline writes and strict scope follow levels.
-- [x] #4 Removed keys and flags fail with replacement errors; invalid values fail clearly.
-- [x] #5 Listings and rule pages show levels; documentation examples run as tests.
+- [x] #4 Removed keys and flags fail with documentation pointers; invalid values fail clearly.
+- [x] #5 Rule pages show keys and defaults; listings also show current levels; documentation examples run as tests.
 - [x] #6 Repository CI uses an equivalent `--rules` command; required checks and mutation passes are recorded.
 
 <!-- AC:END -->

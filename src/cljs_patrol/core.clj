@@ -325,7 +325,8 @@
   (System/exit code))
 
 (defn- refuse-baseline-write! [enabled-groups run-results baseline-text added opts]
-  (console/print-report (:findings (baseline-console-rows enabled-groups run-results added (:policy opts) true))
+  (console/print-report (:findings (baseline-console-rows enabled-groups run-results added
+                                                          (assoc (:policy opts) :fail-level :info) true))
                         {:docs (docs-by-rule enabled-groups)})
   (println (str "\nRefusing to write " baseline-text ": the findings above are not in it."
                 " Fix them, or pass --allow-new to add them."))
@@ -427,19 +428,20 @@
     (update config :idioms #(assoc (if (map? %) % {}) :higher-order-weight weight))
     config))
 
+(def ^:private removed-cli-options
+  [[nil "--fail-on"
+    :assoc-fn (fn [_ _ _] (severity/removed-setting! "--fail-on" "--rules and --fail-level"))]
+   [nil "--disable-rules"
+    :assoc-fn (fn [_ _ _] (severity/removed-setting! "--disable-rules" "--rules"))]])
+
 (defn -main [& args]
-  (doseq [[flag value] (map vector args (concat (rest args) [nil]))
-          :let [[option inline] (str/split flag #"=" 2)
-                setting ({"--fail-on" :fail-on
-                          "--disable-rules" :disabled-rules}
-                         option)]
-          :when setting]
-    (try
-      (severity/removed-setting! (severity/rule-catalog (assemble-groups {} false)) setting (or inline value "") true)
-      (catch clojure.lang.ExceptionInfo e
-        (println (str "Error: " (ex-message e)))
-        (exit! nil 1))))
-  (let [{:keys [options arguments errors summary]} (cli/parse-opts args cli-options)
+  (let [{:keys [options arguments errors summary]}
+        (try
+          (cli/parse-opts args (into cli-options removed-cli-options)
+                          :summary-fn #(cli/summarize (remove (comp #{:fail-on :disable-rules} :id) %)))
+          (catch clojure.lang.ExceptionInfo e
+            (println (str "Error: " (ex-message e)))
+            (exit! nil 1)))
         recorder (when (:timings options) (timings/recorder))]
     (when (or (:help options) (empty? args))
       (println "Usage: cljs-patrol [options] <source-dir> [<source-dir> ...]")

@@ -75,10 +75,15 @@ screen-reader user cannot reach, name or tell apart, and a Spade selector that m
 
 ## Output
 
-A blocking finding is labeled `error`; other findings retain their level, `info` or `warning`. EDN `:blocking-count`
-counts blocking findings, and `:warning-count` counts every other reported finding, including info. In baseline mode,
-these counts apply only to new findings. HTML marks blocking sections and shows "New: N blocking" in baseline mode.
-Baselined findings retain the console label `baseline`.
+The console labels blocking findings `error` and other findings `info` or `warning`, with separate totals for each.
+Baselined findings retain the label `baseline` and are counted separately.
+
+EDN adds no per-finding level label. `:blocking-count` counts blocking findings, and `:warning-count` counts every other
+reported finding, including info. In baseline mode, these counts apply only to new findings.
+
+HTML marks sections containing blocking findings with a `BLOCKING` badge; it adds no per-finding `info` or `warning`
+label. Section counts include all reported findings. In baseline mode, the badge requires a new blocking finding, and
+"New: N blocking, M warnings" counts only new findings, with nonblocking info included in warnings.
 
 ## Listing rules
 
@@ -102,14 +107,26 @@ baseline write records every finding except `:off`, so changing a level does not
 
 ## Changed in 0.0.70
 
-`:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` were removed. They are errors whose message names the
-replacement. Update configs and CI commands in the same release:
+`:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` were removed. Each error names the setting and points
+here. Update configs and CI commands in the same release:
 
-| Old                                   | New                                                                                                  |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `{:disabled-rules #{:unused-styles}}` | `{:rules {:spade/unused-styles :off}}`                                                               |
-| `{:fail-on [:bugs]}`                  | `{:rules {:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning} :fail-level :error}` |
+| Old                                             | New                                                                                                   |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `{:disabled-rules #{:unused-styles}}`           | `{:rules {:spade/unused-styles :off}}`                                                                |
+| `--disable-rules unused-styles`                 | `--rules '{:spade/unused-styles :off}'`                                                               |
+| `{:fail-on [:bugs]}`                            | `{:rules {:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning} :fail-level :error}`  |
+| `--fail-on bugs`                                | `--rules '{:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning}' --fail-level error` |
+| `{:fail-on []}` or `--fail-on ''`               | Remove the setting to keep the plain and baseline fail-level defaults.                                |
+| `{:disabled-rules #{}}` or `--disable-rules ''` | Remove the setting if no configured disabled rules need restoring.                                    |
 
-Use `--rules` and `--fail-level` for flags. Rule ids are unique across groups; bare keys name one rule. The new settings
-select levels directly. An empty old selection or a tier with no enabled rules previously used the run's default checks;
-choose the intended levels explicitly when updating such a config.
+The new settings select levels directly. Tiers not named stay at their default level unless a group or rule setting
+changes it. Setting only `:tier/bugs :error` therefore does not reproduce the old `fail-on bugs` selection: cleanup
+rules such as `unused-styles` still default to `:error`. The table explicitly lowers the other tiers. A selected tier
+with no enabled rules previously fell back to the run's default checks; choose the intended levels explicitly for that
+case. Rule ids are unique across groups, and bare keys name one rule.
+
+The old `--disable-rules` replaced the configured set, including when its value was empty. `--rules` merges per key:
+configured entries omitted by the flag stay in effect. Restore any configured rules that the old flag left enabled. For
+example, with `{:rules {:spade/unused-styles :off}}`, a run that should turn off only `defattrs-as-data` needs
+`--rules '{:spade/unused-styles :error :spade/defattrs-as-data :off}'`. Use the same normalized keys as the config when
+restoring levels; group and rule keys still take precedence over tier keys.

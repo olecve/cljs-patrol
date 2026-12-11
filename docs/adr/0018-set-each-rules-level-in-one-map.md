@@ -8,10 +8,14 @@ Accepted, 2026-12-11 (proposed 2026-12-11)
 
 2026-12-11: Built explicit rule defaults, rule/group/tier level selection, fail levels, EDN flags, level-based reporting
 and baseline scope, and rule listings and documentation. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and
-`--disable-rules` are removed in 0.0.70; each is an error naming its replacement, built from the supplied selection. The
-repository's CI uses `--rules`. Rule ids are unique across groups, enforced by a test over the real catalog.
-Documentation examples apply the configured rule policy. Baseline identities and the format version stay unchanged. Both
-configured and CLI fail levels are validated; `--rules` accepts exactly one EDN map.
+`--disable-rules` are removed in 0.0.70; each error names the setting and replacement and points to
+`docs/severity.md#changed-in-0070`, without a computed config. Removed flags are detected during option parsing, so
+positional paths after `--` and values consumed by another option remain valid. Refused baseline writes label and count
+every added finding as an error. Console labels and totals, EDN counts and HTML badges follow the separate contracts
+below. Rule pages show keys and defaults; `--list-rules` also shows current levels. The repository's CI uses `--rules`.
+Rule ids are unique across groups, enforced by a test over the real catalog. Documentation examples apply the configured
+rule policy. Baseline identities and the format version stay unchanged. Both configured and CLI fail levels are
+validated; `--rules` accepts exactly one EDN map.
 
 ## Context
 
@@ -63,7 +67,7 @@ How should a config say, for each rule, whether it runs and whether it blocks?
 
 Each rule has one level, set in a `:rules` map for a rule, a group or a tier, and `:fail-level` decides which levels
 fail the run. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` are removed in 0.0.70. Old
-keys and flags are errors naming the replacement.
+keys and flags are errors naming the replacement and pointing to the migration docs.
 
 ```clojure
 {:rules {:tier/bugs :error
@@ -87,11 +91,18 @@ keys and flags are errors naming the replacement.
 - **Default levels.** Each rule has a default level that keeps today's plain run: `:error` for a rule that its group's
   check names today, `:warning` for the other rules with a tier, and `:info` for `dynamic-sites`. The rule docs and
   `--list-rules` show the default.
-- **Baseline.** A baseline write keeps every finding that is not `:off`. `--strict-baseline` fails on a fixed entry of a
+- **Baseline.** A baseline write keeps every finding that is not `:off`. When added findings refuse a write, each is
+  labeled and counted as an error, regardless of level and fail level. `--strict-baseline` fails on a fixed entry of a
   rule that runs and is not `:off`, whatever its level and the fail level, as today.
-- **Output.** A finding that fails the run is labeled `error` and counts in the EDN `:blocking-count` and the HTML
-  blocking badge. Any other finding is labeled with its level, `info` or `warning`, and counts in `:warning-count`.
-  These labels are the same as today's for every rule when no new setting is used.
+- **Console output.** Blocking findings are labeled `error`; other findings retain their level, `info` or `warning`.
+  Totals count errors, warnings and info separately. In baseline comparisons, present findings are labeled `baseline`
+  and counted separately. These labels preserve today's defaults.
+- **EDN output.** Findings have no per-finding level label. `:blocking-count` counts blocking findings, and
+  `:warning-count` counts all other reported findings, including info. In baseline comparisons, both counts cover only
+  new findings.
+- **HTML output.** Sections containing blocking findings have a `BLOCKING` badge; findings have no `info` or `warning`
+  label. Section counts include every reported finding. In baseline comparisons, badges require a new blocking finding;
+  "New: N blocking, M warnings" counts only new findings, with nonblocking info included in warnings.
 - **Bare keys.** Rule ids are unique across groups, enforced by a catalog test. A bare key such as `:cond-else-nil`
   resolves to its qualified key. A bare key and a qualified key for the same rule in one map are an error.
 - **Checks.** A key for a rule of a group that does not run is valid and has no effect. An unknown key, level or fail
@@ -102,10 +113,10 @@ keys and flags are errors naming the replacement.
   change a rule that the config covers with a rule key or a group key, such as `:idioms/* :off`. To change such a rule,
   the flag names the same key.
 - **Removed settings.** `:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` are errors, including empty
-  selections. The error says what was removed and when, and names `:rules` and `:fail-level` or their flags as the
-  replacement. Its example uses only the supplied selection, with no run-specific defaults. For example,
-  `:disabled-rules #{:unused-styles}` gives
-  `:disabled-rules was removed in 0.0.70; use {:rules {:spade/unused-styles :off}}`.
+  selections. The error says what was removed and when, names `:rules` and `:fail-level` or their flags as the
+  replacement, and points to `docs/severity.md#changed-in-0070`. It computes no replacement config. For example:
+  `:fail-on was removed in 0.0.70; use :rules and :fail-level instead. See docs/severity.md#changed-in-0070.` Option
+  parsing detects removed flags, respecting `--` and values consumed by other options.
 - **Groups.** `--only` and `--disable` still select groups. A rule of a group that does not run gives no findings,
   whatever its level.
 - **Unchanged.** Reports, the EDN findings and baseline entries keep the bare rule id, so no baseline needs a migration.
@@ -176,7 +187,7 @@ outputs change, because the counts now follow the same rule as the exit status:
   `:info` fail level, every new finding fails the run, so both appear.
 
 This is a breaking change: configs and CI commands using the old settings must change in the same release. The error
-says how, using the supplied selection. This repository's own CI command uses `--rules`.
+names the replacement and points to the migration docs. This repository's own CI command uses `--rules`.
 
 The README, `docs/rules.md`, `docs/severity.md`, `docs/baseline.md` and each rule page show `:rules`, `:fail-level` and
 the rule's default level. A short "Changed in 0.0.70" note in `docs/severity.md` shows old → new forms. The deprecated
@@ -193,24 +204,32 @@ sections are removed. `docs/severity.md` also stops saying that `reagent` only r
   or in a group that does not run.
 - Bare keys resolve before the merge. A flag key replaces the config's value for the same key, and the most specific key
   wins after that: a flag tier key does not change a rule that a config group key covers.
-- Each removed config key and flag is an error naming the replacement, including an empty selection. Error examples
-  depend only on the supplied settings, including when a group does not run.
+- Each removed config key and flag is an error naming the setting and replacement and pointing to the migration docs,
+  including an empty selection and flags in `=` form. Errors compute no config. Paths after `--` and values consumed by
+  another option are not detected as removed flags.
 - Rule ids are unique across the real catalog. Bare keys resolve to their qualified keys. A bare and qualified key for
   one rule, an unknown key, an unknown level and an unknown fail level are errors that list valid values.
-- A finding that fails the run is labeled `error` and counts as blocking; any other finding is labeled `info` or
-  `warning` and counts as a warning, in the console, EDN and HTML output.
+- The console labels blocking findings `error` and others `info` or `warning`, with separate totals for each. Present
+  baseline findings are labeled `baseline` and counted separately. A refused baseline write labels and counts every
+  added finding as an error, including a default-level `cond-else-nil` finding.
+- EDN has no per-finding level label. `:blocking-count` counts blocking findings, and `:warning-count` counts all other
+  reported findings, including info; baseline counts cover only new findings.
+- HTML shows a `BLOCKING` section badge when the section contains a blocking finding, with no per-finding `info` or
+  `warning` label. Section counts include all findings. Baseline badges require a new blocking finding, and the "New: N
+  blocking, M warnings" summary counts only new findings, including nonblocking info in warnings.
 - A baseline written for the same findings is the same before and after the change.
-- `--list-rules` and the rule pages show each rule's key, default level and current level.
+- Each rule page shows the rule's key and default level. `--list-rules` also shows its current level.
 - The examples in the rule docs and the README run as tests, as ADR 0004 asks. A `;; config` line applies its `:rules`
   policy: an `:off` rule gives no findings, so an example labeled `flagged` fails the docs check.
 
 ## Implementation
 
 1. Give each rule its default level. Read and check `:rules`, `:fail-level`, `--rules` and `--fail-level`. Reject the
-   removed settings with errors naming their replacements. Enforce unique rule ids in the catalog test. Decide labels,
-   counts, the exit status and baseline writes by level and fail level. Show levels in `--list-rules` and the rule
-   pages. Keep the own-source CI command on `--rules`. Update the README, `docs/rules.md`, `docs/severity.md`,
-   `docs/baseline.md` and the rule pages, and apply rule policy in executable examples
+   removed settings with errors naming their replacements and pointing to the migration docs. Enforce unique rule ids in
+   the catalog test. Decide labels, counts and the exit status by level and fail level; refused baseline writes count
+   every added finding as an error. Show keys and defaults on rule pages and current levels in `--list-rules`. Keep the
+   own-source CI command on `--rules`. Update the README, `docs/rules.md`, `docs/severity.md`, `docs/baseline.md` and
+   the rule pages, and apply rule policy in executable examples
    ([CP-0144](../../backlog/tasks/cp-0144%20-%20config-set-each-rules-level-in-one-rules-map.md)).
 
 ## Revisit when
