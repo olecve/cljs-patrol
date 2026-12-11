@@ -2,7 +2,20 @@
 
 ## Status
 
-Proposed, 2026-12-11
+Accepted, 2026-12-11 (proposed 2026-12-11)
+
+## Outcome
+
+2026-12-11: Built explicit rule defaults, rule/group/tier level selection, fail levels, EDN flags, level-based reporting
+and baseline scope, and rule listings and documentation. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and
+`--disable-rules` are removed in 0.0.70; each error names the setting and replacement and points to
+`docs/severity.md#changed-in-0070`, without a computed config. Removed flags are detected during option parsing, so
+positional paths after `--` and values consumed by another option remain valid. Refused baseline writes label and count
+every added finding as an error. Console labels and totals, EDN counts and HTML badges follow the separate contracts
+below. Rule pages show keys and defaults; `--list-rules` also shows current levels. The repository's CI uses `--rules`.
+Rule ids are unique across groups, enforced by a test over the real catalog. Documentation examples apply the configured
+rule policy. Baseline identities and the format version stay unchanged. Both configured and CLI fail levels are
+validated; `--rules` accepts exactly one EDN map.
 
 ## Context
 
@@ -53,7 +66,8 @@ How should a config say, for each rule, whether it runs and whether it blocks?
 ## Decision
 
 Each rule has one level, set in a `:rules` map for a rule, a group or a tier, and `:fail-level` decides which levels
-fail the run. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` are deprecated.
+fail the run. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` are removed in 0.0.70. Old
+keys and flags are errors naming the replacement and pointing to the migration docs.
 
 ```clojure
 {:rules {:tier/bugs :error
@@ -77,14 +91,20 @@ fail the run. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and `--dis
 - **Default levels.** Each rule has a default level that keeps today's plain run: `:error` for a rule that its group's
   check names today, `:warning` for the other rules with a tier, and `:info` for `dynamic-sites`. The rule docs and
   `--list-rules` show the default.
-- **Baseline.** A baseline write keeps every finding that is not `:off`. `--strict-baseline` fails on a fixed entry of a
+- **Baseline.** A baseline write keeps every finding that is not `:off`. When added findings refuse a write, each is
+  labeled and counted as an error, regardless of level and fail level. `--strict-baseline` fails on a fixed entry of a
   rule that runs and is not `:off`, whatever its level and the fail level, as today.
-- **Output.** A finding that fails the run is labeled `error` and counts in the EDN `:blocking-count` and the HTML
-  blocking badge. Any other finding is labeled with its level, `info` or `warning`, and counts in `:warning-count`.
-  These labels are the same as today's for every rule when no new setting is used.
-- **Bare keys.** `:cond-else-nil` is valid while the id is unique, and resolves to its qualified key. If a later release
-  adds a second rule with that id, the bare key is an error when the config loads. A bare key and a qualified key for
-  the same rule in one map are an error.
+- **Console output.** Blocking findings are labeled `error`; other findings retain their level, `info` or `warning`.
+  Totals count errors, warnings and info separately. In baseline comparisons, present findings are labeled `baseline`
+  and counted separately. These labels preserve today's defaults.
+- **EDN output.** Findings have no per-finding level label. `:blocking-count` counts blocking findings, and
+  `:warning-count` counts all other reported findings, including info. In baseline comparisons, both counts cover only
+  new findings.
+- **HTML output.** Sections containing blocking findings have a `BLOCKING` badge; findings have no `info` or `warning`
+  label. Section counts include every reported finding. In baseline comparisons, badges require a new blocking finding;
+  "New: N blocking, M warnings" counts only new findings, with nonblocking info included in warnings.
+- **Bare keys.** Rule ids are unique across groups, enforced by a catalog test. A bare key such as `:cond-else-nil`
+  resolves to its qualified key. A bare key and a qualified key for the same rule in one map are an error.
 - **Checks.** A key for a rule of a group that does not run is valid and has no effect. An unknown key, level or fail
   level is an error that lists the valid values.
 - **Flags.** `--rules` takes an EDN map in the same form, such as `--rules '{:tier/cleanup :error}'`, and `--fail-level`
@@ -92,12 +112,11 @@ fail the run. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and `--dis
   config's value for the same key, and the most specific key still wins. So `--rules '{:tier/cleanup :error}'` does not
   change a rule that the config covers with a rule key or a group key, such as `:idioms/* :off`. To change such a rule,
   the flag names the same key.
-- **Deprecated settings.** Until their removal, they still work and print a warning that shows the new form.
-  `:disabled-rules #{:x}` means `:off` for `x`. `:fail-on` means `:error` for the tiers and rules it names, `:warning`
-  for every other rule with a tier, and `:fail-level :error`. `dynamic-sites` keeps its default. A rule in both
-  `:disabled-rules` and `:fail-on` is `:off`, as today. An empty `:fail-on` or `--fail-on ""` is the same as no
-  `:fail-on`, as today. A run that mixes a deprecated setting with `:rules`, `:fail-level`, `--rules` or `--fail-level`,
-  in the config or as a flag, is an error.
+- **Removed settings.** `:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` are errors, including empty
+  selections. The error says what was removed and when, names `:rules` and `:fail-level` or their flags as the
+  replacement, and points to `docs/severity.md#changed-in-0070`. It computes no replacement config. For example:
+  `:fail-on was removed in 0.0.70; use :rules and :fail-level instead. See docs/severity.md#changed-in-0070.` Option
+  parsing detects removed flags, respecting `--` and values consumed by other options.
 - **Groups.** `--only` and `--disable` still select groups. A rule of a group that does not run gives no findings,
   whatever its level.
 - **Unchanged.** Reports, the EDN findings and baseline entries keep the bare rule id, so no baseline needs a migration.
@@ -109,10 +128,10 @@ fail the run. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and `--dis
 
 - Good, because one map answers "does this rule run", and one setting answers "which levels block".
 - Good, because a group or tier key states the intent, and covers a rule that a later release adds too.
-- Good, because the defaults keep today's results for a plain run and a baseline run, so no config has to change.
+- Good, because the defaults keep today's results for a plain run and a baseline run, when no old setting is used.
 - Good, because the model is close to clj-kondo, which many Clojure users run. Only the `:info` fail level is new.
 - Bad, because the fail level has a different default in a plain run and in a baseline run, and a reader must know it.
-- Bad, because every config and CI command that uses a deprecated setting must change before the removal.
+- Bad, because every config and CI command that uses an old setting must change in the same release.
 
 ### Levels in one `:rules` map, and only `:error` fails (rejected)
 
@@ -135,12 +154,12 @@ fail the run. The settings `:fail-on`, `--fail-on`, `:disabled-rules` and `--dis
 - Bad, because whether a rule runs and whether it blocks stay two settings, and a rule's behavior still depends on its
   group's check and on the kind of run.
 
-### Levels in `:rules`, with `:fail-on` and `:disabled-rules` kept as permanent aliases (rejected)
+### Levels in `:rules`, with deprecated aliases for `:fail-on` and `:disabled-rules` (rejected)
 
-- Good, because no config has to change.
-- Bad, because the same intent has two forms for good, and the docs, the errors and the tests must cover both. A run
-  that mixes them must stay an error, because `--fail-on bugs` means "only bugs block" and a config key
-  `:idioms/cond-else-nil :error` means "this rule blocks".
+- Good, because existing configs and commands can keep working for a transition period.
+- Bad, because aliases add combinations to keep consistent in execution, errors, documentation and tests.
+- Rejected because configs and CI commands can be updated with the release. Clear errors name the replacement, so a
+  transition period adds maintenance without a needed benefit.
 
 ### clj-kondo's nested shape, `{:linters {:rule {:level :off}}}` (deferred)
 
@@ -167,58 +186,66 @@ outputs change, because the counts now follow the same rule as the exit status:
 - Today a baseline run with no `--fail-on` shows no blocking badge and no "New: N blocking" line in HTML. With the
   `:info` fail level, every new finding fails the run, so both appear.
 
-This repository's own CI command passes `--fail-on` with a list of rules, and changes to `--rules` in the same release.
+This is a breaking change: configs and CI commands using the old settings must change in the same release. The error
+names the replacement and points to the migration docs. This repository's own CI command uses `--rules`.
 
 The README, `docs/rules.md`, `docs/severity.md`, `docs/baseline.md` and each rule page show `:rules`, `:fail-level` and
-the rule's default level, and replace the uses of `--fail-on` and `:disabled-rules` in their examples. The deprecated
-settings move to a short section that a later release removes. `docs/severity.md` also stops saying that `reagent` only
-reports: its check fails on `discarded-hiccup`.
+the rule's default level. A short "Changed in 0.0.70" note in `docs/severity.md` shows old → new forms. The deprecated
+sections are removed. `docs/severity.md` also stops saying that `reagent` only reports: its check fails on
+`discarded-hiccup`.
 
 ## Confirmation
 
 - Tests show the precedence: a rule key over a group key over a tier key over the default level, for each level.
-- With no `:rules` and no `:fail-level`, a plain run and a baseline run give the same labels and exit status as today,
-  for every rule.
+- With no `:rules` and no `:fail-level`, plain, baseline and strict-baseline runs give the same labels, exit status and
+  baseline writes as today, for every rule.
 - A finding fails the run exactly when its level is at or above the fail level, and under `--baseline` only when it is
   new. `--strict-baseline` fails on a fixed entry of a rule that runs and is not `:off`, and not on one that is `:off`
   or in a group that does not run.
 - Bare keys resolve before the merge. A flag key replaces the config's value for the same key, and the most specific key
   wins after that: a flag tier key does not change a rule that a config group key covers.
-- Each deprecated setting gives the levels described above and prints the warning. A rule in both `:disabled-rules` and
-  `:fail-on` is `:off`. An empty `:fail-on` is the same as none. A run that mixes a deprecated setting with the new
-  settings is an error.
-- A bare key that names two rules, a bare key and a qualified key for one rule, an unknown key, an unknown level and an
-  unknown fail level are errors that list the valid values.
-- A finding that fails the run is labeled `error` and counts as blocking; any other finding is labeled `info` or
-  `warning` and counts as a warning, in the console, EDN and HTML output.
+- Each removed config key and flag is an error naming the setting and replacement and pointing to the migration docs,
+  including an empty selection and flags in `=` form. Errors compute no config. Paths after `--` and values consumed by
+  another option are not detected as removed flags.
+- Rule ids are unique across the real catalog. Bare keys resolve to their qualified keys. A bare and qualified key for
+  one rule, an unknown key, an unknown level and an unknown fail level are errors that list valid values.
+- The console labels blocking findings `error` and others `info` or `warning`, with separate totals for each. Present
+  baseline findings are labeled `baseline` and counted separately. A refused baseline write labels and counts every
+  added finding as an error, including a default-level `cond-else-nil` finding.
+- EDN has no per-finding level label. `:blocking-count` counts blocking findings, and `:warning-count` counts all other
+  reported findings, including info; baseline counts cover only new findings.
+- HTML shows a `BLOCKING` section badge when the section contains a blocking finding, with no per-finding `info` or
+  `warning` label. Section counts include all findings. Baseline badges require a new blocking finding, and the "New: N
+  blocking, M warnings" summary counts only new findings, including nonblocking info in warnings.
 - A baseline written for the same findings is the same before and after the change.
-- `--list-rules` and the rule pages show each rule's key, default level and current level.
-- The examples in the rule docs and the README run as tests, as ADR 0004 asks.
+- Each rule page shows the rule's key and default level. `--list-rules` also shows its current level.
+- The examples in the rule docs and the README run as tests, as ADR 0004 asks. A `;; config` line applies its `:rules`
+  policy: an `:off` rule gives no findings, so an example labeled `flagged` fails the docs check.
 
 ## Implementation
 
-1. Give each rule its default level. Read and check `:rules`, `:fail-level`, `--rules` and `--fail-level`. Map the
-   deprecated settings onto levels with a warning. Decide labels, counts, the exit status and baseline writes by level
-   and fail level. Show levels in `--list-rules` and the rule pages. Change this repository's CI command to `--rules`.
-   Update the README, `docs/rules.md`, `docs/severity.md`, `docs/baseline.md` and the rule pages
+1. Give each rule its default level. Read and check `:rules`, `:fail-level`, `--rules` and `--fail-level`. Reject the
+   removed settings with errors naming their replacements and pointing to the migration docs. Enforce unique rule ids in
+   the catalog test. Decide labels, counts and the exit status by level and fail level; refused baseline writes count
+   every added finding as an error. Show keys and defaults on rule pages and current levels in `--list-rules`. Keep the
+   own-source CI command on `--rules`. Update the README, `docs/rules.md`, `docs/severity.md`, `docs/baseline.md` and
+   the rule pages, and apply rule policy in executable examples
    ([CP-0144](../../backlog/tasks/cp-0144%20-%20config-set-each-rules-level-in-one-rules-map.md)).
-2. In a later release, after the release notes said so, remove the deprecated settings.
 
 ## Revisit when
 
 - A rule needs options of its own that do not fit under its group key. The level then becomes a map, `{:level :error}`.
-- Two groups need the same rule id, so a bare key can no longer name one rule.
+- A proposed rule cannot use a unique id without losing its meaning; revisit the catalog invariant before adding it.
 - Users ask for levels per path, as ESLint's `files` entries give.
 - Users ask to fail a run on a number of warnings, as ESLint's `--max-warnings` does.
 
 ## More Information
 
-- [Severity tiers](../severity.md): tiers, `--fail-on` and the exit status today.
-- [Rule selection](../rules.md#rule-selection): `--only`, `--disable` and `:disabled-rules` today.
-- [`src/cljs_patrol/severity.clj`](../../src/cljs_patrol/severity.clj): `parse-fail-on`, `count-by-fail-on` and the tier
-  helpers.
-- [`src/cljs_patrol/core.clj`](../../src/cljs_patrol/core.clj): `standalone-failed?`, `baseline-failed?`,
-  `standalone-severity` and the `:disabled-rules` check.
+- [Severity tiers](../severity.md): levels, fail levels and the 0.0.70 change.
+- [Rule selection](../rules.md#rule-selection): group selection and rule keys.
+- [`src/cljs_patrol/severity.clj`](../../src/cljs_patrol/severity.clj): policy resolution, validation and level counts.
+- [`src/cljs_patrol/core.clj`](../../src/cljs_patrol/core.clj): CLI errors, filtering, reporting and baseline
+  comparison.
 - [ADR 0017](0017-tag-each-rule-with-its-platforms.md): the same pattern of a group default with a rule override, for
   platforms.
 - [ADR 0004](0004-rule-docs-examples-are-tests.md): the docs examples run as tests.

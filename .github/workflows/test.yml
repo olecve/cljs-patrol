@@ -75,7 +75,7 @@ jobs:
       - name: Patrol our own sources
         # The experimental .clj mode reads this repo, so the rules the tool
         # enforces on a consumer hold for the tool itself. A group's failed? is
-        # false for a cleanup rule, so --fail-on is what makes this a check
+        # false for a cleanup rule, so --rules is what makes this a check
         # rather than a printout. The rules are named one by one instead of by
         # tier because two of them do not hold on .clj: js-hint-in-test is about
         # externs inference, and var-deref-in-test flags @#'private-fn, which
@@ -83,8 +83,28 @@ jobs:
         # these groups has to be added here, or it will not gate.
         # Set the higher-order weight for this run so CLI tests use their own settings.
         run: |
-          clojure -M:run --experimental-clj --higher-order-weight 2 --only docstrings,tests,layout,idioms,comments --fail-on \
-            docstring-summary,docstring-indentation,docstring-leading-trailing-whitespace,docstring-repeats-name,deftest-leading-article,assertion-message-inline,conditional-assertion,form-after-split-map,split-map-after-sibling,nested-call-chain,short-thread,cond-else-nil,negated-test,into-empty,plus-minus-one,negated-equality,unconditional-cond-threading,vec-of-map-filter,bang-prefixed-binding,commented-out-code,restating-comment \
+          clojure -M:run --experimental-clj --higher-order-weight 2 --only docstrings,tests,layout,idioms,comments --rules \
+            '{:docstring-summary :error
+              :docstring-indentation :error
+              :docstring-leading-trailing-whitespace :error
+              :docstring-repeats-name :error
+              :deftest-leading-article :error
+              :assertion-message-inline :error
+              :conditional-assertion :error
+              :form-after-split-map :error
+              :split-map-after-sibling :error
+              :nested-call-chain :error
+              :short-thread :error
+              :cond-else-nil :error
+              :negated-test :error
+              :into-empty :error
+              :plus-minus-one :error
+              :negated-equality :error
+              :unconditional-cond-threading :error
+              :vec-of-map-filter :error
+              :bang-prefixed-binding :error
+              :commented-out-code :error
+              :restating-comment :error}' \
             src test dev build.clj
 
   native-verify:

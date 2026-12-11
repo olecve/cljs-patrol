@@ -4,8 +4,8 @@
 
 ## Color literal
 
-`color-literal` · cleanup · config [`:allowed-namespaces`](#colors-options): a color written as a literal outside the
-design-token namespaces.
+`color-literal` · default `:warning` · key `:colors/color-literal` · cleanup · config
+[`:allowed-namespaces`](#colors-options): a color written as a literal outside the design-token namespaces.
 
 ```clojure
 ;; config {:colors {:allowed-namespaces #{app.tokens}}}
@@ -93,3 +93,6 @@ In `.cljc` files, the rule reads only the ClojureScript view. Custom reader feat
 Use `--baseline-write` to record current findings. Then use `--baseline` to block new literals. A baseline identity uses
 the file, top-level name, and literal text. Equal literals in one top-level form share an identity. A literal that must
 stay needs `--baseline-write --allow-new`. See [Baseline](../baseline.md#setup).
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.

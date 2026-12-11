@@ -27,9 +27,9 @@
   "Return {:blocking-count n :warning-count m} for the merged issues.
   The EDN report names these counts differently from the rest of the tool, so the keys are
   renamed here rather than in the severity namespace every other reporter reads."
-  [merged fail-on-rules]
+  [merged policy]
   (set/rename-keys
-   (severity/count-by-fail-on (vals merged) fail-on-rules)
+   (severity/count-by-level (vals merged) policy)
    {:blocking :blocking-count
     :warning :warning-count}))
 
@@ -37,11 +37,10 @@
   "Print analysis results as EDN to stdout.
 
   File paths are absolute for direct use with editor/tooling integrations.
-  The output always includes :blocking-count and :warning-count. When
-  fail-on-rules is empty, all issues are counted as blocking."
+  Counts follow the resolved policy."
   ([enabled-groups sources run-results]
-   (print-report enabled-groups sources run-results nil))
-  ([enabled-groups sources run-results fail-on-rules]
+   (print-report enabled-groups sources run-results (severity/policy enabled-groups {} {} false)))
+  ([enabled-groups sources run-results policy]
    (let [file-system (-> sources first :path fs/file-system-of)
          merged (->> enabled-groups
                      (map-indexed (fn [g-idx g]
@@ -62,7 +61,7 @@
                         :results merged
                         :suggestions suggestions
                         :docs docs}
-                       (count-by-tier merged fail-on-rules))]
+                       (count-by-tier merged policy))]
      (println (pr-str output)))))
 
 (defn- with-tier [identities rule->tier]
@@ -73,11 +72,14 @@
 
   Always includes :new-issues, :baseline-issues, :fixed-issues, :exit-code,
   :blocking-count, and :warning-count (counts apply to the new-issues
-  partition; when fail-on-rules is empty, all new issues count as blocking).
+  partition, according to the policy).
   When rule->tier is provided, issues are annotated with :tier."
   ([sources new-issues baseline-issues fixed-issues exit-code]
-   (print-baseline-report sources new-issues baseline-issues fixed-issues exit-code nil nil))
-  ([sources new-issues baseline-issues fixed-issues exit-code fail-on-rules rule->tier]
+   (print-baseline-report sources new-issues baseline-issues fixed-issues exit-code
+                          {:levels (zipmap (map :rule new-issues) (repeat :info))
+                           :fail-level :info}
+                          nil))
+  ([sources new-issues baseline-issues fixed-issues exit-code policy rule->tier]
    (let [abs-dirs (absolute-dirs sources)
          new-sorted (->> new-issues
                          (sort-by str)
@@ -89,9 +91,7 @@
                            (sort-by str)
                            vec)
          tier? (boolean rule->tier)
-         blocking-pred (if (seq fail-on-rules)
-                         #(contains? fail-on-rules (:rule %))
-                         (constantly true))
+         blocking-pred #(severity/blocking? policy (:rule %))
          output {:source-dirs abs-dirs
                  :new-issues (if tier? (with-tier new-sorted rule->tier) new-sorted)
                  :baseline-issues (if tier? (with-tier baseline-sorted rule->tier) baseline-sorted)

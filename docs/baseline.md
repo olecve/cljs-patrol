@@ -99,18 +99,18 @@ or a file that does not parse, stops the write with the read error unless `--all
 `--baseline-write` is an error.
 
 A write records only enabled rules in the groups it runs. Use the same `--only`, `--disable` and
-[`--disable-rules`](rules.md#rule-selection) settings as the `--baseline` check. A narrower write drops the excluded
-entries, and a later write that enables them again needs `--allow-new` to put them back.
+[`:rules`](rules.md#rule-selection) settings as the `--baseline` check. A narrower write drops the excluded entries, and
+a later write that enables them again needs `--allow-new` to put them back.
 
 </details>
 
 ## Output with baseline
 
 Entries for disabled rules and groups that did not run are outside the comparison scope: they count as neither new,
-present nor fixed, and cannot fail `--strict-baseline`. This applies to both `:disabled-rules` in the config and
-`--disable-rules` on the CLI.
+present nor fixed, and cannot fail `--strict-baseline`. Set a rule to `:off` in `:rules` or `--rules` to exclude it.
 
-Console output labels a new issue `error`, or `warning` when it is outside `--fail-on`, and a baselined one `baseline`.
+Set levels with `:rules`; `:fail-level` defaults to `:info` in a baseline run, so every new finding blocks. Console
+output labels a blocking new issue `error`, a nonblocking one with its level, and a baselined one `baseline`.
 `--quiet-baseline` leaves the baselined ones out. The totals count new issues, then the baseline:
 
 ```
@@ -161,3 +161,9 @@ Note: `--baseline-write` cannot be combined with `--files` (would write a partia
 
 Baseline settings live in `.cljs-patrol/config.edn` alongside every other setting — see
 [Configuration file](../README.md#configuration-file). A CLI flag overrides what the file says.
+
+## Rule levels
+
+`--rules '{:idioms/* :off :idioms/cond-else-nil :error}' --fail-level error` keeps one idioms rule and blocks on its new
+findings. A baseline write records all levels except `:off`. `--strict-baseline` fails on fixed entries of active rules
+whatever the fail level. See [levels](severity.md#levels-and-fail-level).

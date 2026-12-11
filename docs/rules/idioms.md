@@ -1,7 +1,7 @@
 # Idioms rules
 
 The rules of the `idioms` group: what each one flags and what it deliberately leaves alone. Each rule carries the key
-that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -15,8 +15,8 @@ Rules apply to Clojure and ClojureScript. Reading `.clj` requires
 
 ### Nested call chain
 
-`nested-call-chain` · cleanup · config [`:min-calls`, `:higher-order-weight`](#idioms-options) — Nested calls a thread
-would read top to bottom.
+`nested-call-chain` · default `:warning` · key `:idioms/nested-call-chain` · cleanup · config
+[`:min-calls`, `:higher-order-weight`](#idioms-options) — Nested calls a thread would read top to bottom.
 
 ```clojure
 ;; flagged
@@ -120,8 +120,8 @@ above `(request-to "/qa")` rather than three, unless it is the collection of a `
 
 ### Short thread
 
-`short-thread` · cleanup · config [`:min-calls`, `:higher-order-weight`](#idioms-options) — A thread below the
-nested-call threshold.
+`short-thread` · default `:warning` · key `:idioms/short-thread` · cleanup · config
+[`:min-calls`, `:higher-order-weight`](#idioms-options) — A thread below the nested-call threshold.
 
 ```clojure
 ;; flagged
@@ -241,7 +241,8 @@ because moving that name into a call head can change the other rule's count.
 
 ### Cond else nil
 
-`cond-else-nil` · cleanup — A `cond` closing on an `:else nil` it returns anyway.
+`cond-else-nil` · default `:warning` · key `:idioms/cond-else-nil` · cleanup — A `cond` closing on an `:else nil` it
+returns anyway.
 
 ```clojure
 ;; flagged
@@ -316,7 +317,7 @@ Left alone, since the scan cannot vouch that it is core's `cond` or that it is c
 
 ### Negated test
 
-`negated-test` · cleanup — An `if` or `when` whose test is a `not`.
+`negated-test` · default `:warning` · key `:idioms/negated-test` · cleanup — An `if` or `when` whose test is a `not`.
 
 ```clojure
 ;; flagged
@@ -394,7 +395,8 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 
 ### Into empty
 
-`into-empty` · cleanup — An `into` an empty vector or set literal, which `vec` or `set` builds by name.
+`into-empty` · default `:warning` · key `:idioms/into-empty` · cleanup — An `into` an empty vector or set literal, which
+`vec` or `set` builds by name.
 
 ```clojure
 ;; flagged
@@ -473,7 +475,8 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 
 ### Plus or minus one
 
-`plus-minus-one` · cleanup — A `+` or `-` of a literal `1`, which `inc` or `dec` names.
+`plus-minus-one` · default `:warning` · key `:idioms/plus-minus-one` · cleanup — A `+` or `-` of a literal `1`, which
+`inc` or `dec` names.
 
 ```clojure
 ;; flagged
@@ -566,7 +569,8 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 
 ### Negated equality
 
-`negated-equality` · cleanup — A `not` of an `=`, which `not=` names.
+`negated-equality` · default `:warning` · key `:idioms/negated-equality` · cleanup — A `not` of an `=`, which `not=`
+names.
 
 ```clojure
 ;; flagged
@@ -634,7 +638,8 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 
 ### Unconditional cond threading
 
-`unconditional-cond-threading` · cleanup — A `cond->` or `cond->>` clause whose test is `true`, so its step always runs.
+`unconditional-cond-threading` · default `:warning` · key `:idioms/unconditional-cond-threading` · cleanup — A `cond->`
+or `cond->>` clause whose test is `true`, so its step always runs.
 
 ```clojure
 ;; flagged
@@ -722,7 +727,8 @@ Left alone, since the scan cannot vouch that the clause always runs or that the 
 
 ### Vec of map or filter
 
-`vec-of-map-filter` · cleanup — A `vec` of a `map` or `filter` call, which `mapv` or `filterv` builds at once.
+`vec-of-map-filter` · default `:warning` · key `:idioms/vec-of-map-filter` · cleanup — A `vec` of a `map` or `filter`
+call, which `mapv` or `filterv` builds at once.
 
 ```clojure
 ;; flagged
@@ -817,7 +823,8 @@ Left alone, since the scan cannot vouch that the rewrite means the same:
 
 ### Bang-prefixed binding
 
-`bang-prefixed-binding` · cleanup — Name a binding without a leading `!`.
+`bang-prefixed-binding` · default `:warning` · key `:idioms/bang-prefixed-binding` · cleanup — Name a binding without a
+leading `!`.
 
 ```clojure
 ;; flagged
@@ -937,9 +944,9 @@ without suggesting a suffix.
 
 There is no general per-rule off-by-default mechanism. This rule runs in the cleanup tier and does not fail a normal
 run. Codebases that use the prefix on purpose can [baseline](../baseline.md) existing findings or choose which rules
-block with [`--fail-on`](../severity.md#fail-on). Its baseline identity uses the binding pair (name and initializer), or
-the entry itself for parameters and destructuring, plus file, top-level name and binding name. Body edits and edits to
-other bindings leave it unchanged. Baselines from 0.0.67 or earlier migrate on the next write; see
+block with [`:rules`](../severity.md#levels-and-fail-level). Its baseline identity uses the binding pair (name and
+initializer), or the entry itself for parameters and destructuring, plus file, top-level name and binding name. Body
+edits and edits to other bindings leave it unchanged. Baselines from 0.0.67 or earlier migrate on the next write; see
 [baseline identities and migration](../baseline.md#why-baselines-survive-refactors-and-reformats).
 
 ```clojure clj
@@ -993,3 +1000,6 @@ clojure -M:run --higher-order-weight 2 src
 ;; left alone: two ordinary calls
 (inc (count rows))
 ```
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.

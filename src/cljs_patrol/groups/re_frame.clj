@@ -585,6 +585,21 @@
      :unused-events :cleanup
      :phantom-subs :cleanup
      :phantom-events :cleanup})
+  (default-levels [_]
+    {:duplicate-subs :error
+     :duplicate-events :error
+     :reg-event-fx-empty :warning
+     :reg-event-db-empty :warning
+     :reg-event-db-returning-effects :error
+     :deprecated-effects :error
+     :reg-sub-=>-1-arity :warning
+     :reg-event-fx-db-only :warning
+     :reg-fx-public-fn :warning
+     :unused-subs :error
+     :unused-events :error
+     :phantom-subs :warning
+     :phantom-events :warning
+     :dynamic-sites :info})
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 

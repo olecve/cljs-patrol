@@ -4,6 +4,7 @@
    [cljs-patrol.baseline :as baseline]
    [cljs-patrol.fs :as fs]
    [cljs-patrol.group :as group]
+   [cljs-patrol.severity :as severity]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [hiccup.page :refer [html5]]
@@ -58,9 +59,6 @@
     :form "Form"
     :hint "Fix"))
 
-(defn- blocking-rule? [fail-on-rules rule-key]
-  (and (seq fail-on-rules) (contains? fail-on-rules rule-key)))
-
 (def ^:private url-pattern #"https?://\S+")
 
 (defn- linkify
@@ -90,9 +88,9 @@
    (when (seq description)
      [:span.desc (linkify description)])])
 
-(defn- render-details [file-system {:keys [title description columns items rule-key]} fail-on-rules]
+(defn- render-details [file-system {:keys [title description columns items rule-key]} policy]
   (let [cnt (count items)
-        blocking? (blocking-rule? fail-on-rules rule-key)]
+        blocking? (and (pos? cnt) (severity/blocking? policy rule-key))]
     [:details (if (pos? cnt) {:open true} {})
      (render-summary {:title title
                       :cnt cnt
@@ -128,7 +126,9 @@
         display-keys (keep (fn [[k v]] (when (sequential? v) k)) first-result)]
     (mapv (fn [k]
             (let [all-items (->> run-results
-                                 (mapcat #(-> % :group-results (nth g-idx) (get k)))
+                                 (mapcat (fn [{:keys [source-dir group-results]}]
+                                           (map #(with-meta % (assoc (meta %) ::source-dir (fs/absolute source-dir)))
+                                                (get (nth group-results g-idx) k))))
                                  vec)]
               {:title (key->title k)
                :description (let [{:keys [text docs]} (get guides k)]
@@ -174,13 +174,13 @@
    [:button {:type "button"
              :data-action "collapse-all"} "Collapse all"]])
 
-(defn- render-group-section [file-system g g-idx run-results fail-on-rules]
+(defn- render-group-section [file-system g g-idx run-results policy]
   [:section
    [:h2 (group/group-name g)]
-   (map #(render-details file-system % fail-on-rules)
+   (map #(render-details file-system % policy)
         (aggregate-sections g g-idx run-results))])
 
-(defn- render-html [file-system enabled-groups run-results fail-on-rules]
+(defn- render-html [file-system enabled-groups run-results policy]
   (let [dirs (->> run-results
                   (map :source-text)
                   (str/join ", "))
@@ -196,7 +196,7 @@
             [:h2 "Summary"]
             (render-summary-table enabled-groups run-results)
             details-toolbar
-            (map-indexed (fn [i g] (render-group-section file-system g i run-results fail-on-rules))
+            (map-indexed (fn [i g] (render-group-section file-system g i run-results policy))
                          enabled-groups)
             [:script (raw-string js)]])))
 
@@ -206,14 +206,15 @@
 
 (defn write-report
   ([enabled-groups run-results output-path]
-   (write-report enabled-groups run-results output-path nil))
-  ([enabled-groups run-results ^Path output-path fail-on-rules]
-   (write-html output-path (render-html (fs/file-system-of output-path) enabled-groups run-results fail-on-rules))))
+   (write-report enabled-groups run-results output-path (severity/policy enabled-groups {} {} false)))
+  ([enabled-groups run-results ^Path output-path policy]
+   (write-html output-path (render-html (fs/file-system-of output-path) enabled-groups run-results policy))))
 
-(defn- render-baseline-details [file-system {:keys [title description columns items rule-key]} new-identities source-dir
-                                fail-on-rules]
+(defn- render-baseline-details [file-system {:keys [title description columns items rule-key]} new-identities
+                                policy]
   (let [cnt (count items)
-        blocking? (blocking-rule? fail-on-rules rule-key)]
+        blocking? (and (severity/blocking? policy rule-key)
+                       (some #(contains? new-identities (baseline/issue->identity rule-key % (::source-dir (meta %)))) items))]
     [:details (if (pos? cnt) {:open true} {})
      (render-summary {:title title
                       :cnt cnt
@@ -224,7 +225,7 @@
        [:tr (map #(vector :th {:data-sort ""} (col-header %)) columns)]]
       [:tbody
        (map (fn [item]
-              (let [id (baseline/issue->identity rule-key item source-dir)
+              (let [id (baseline/issue->identity rule-key item (::source-dir (meta item)))
                     row-class (if (contains? new-identities id)
                                 "new-issue" "baseline-issue")]
                 [:tr {:class row-class}
@@ -232,14 +233,12 @@
             items)]]]))
 
 (defn- render-baseline-html
-  [file-system enabled-groups run-results new-identities fixed-count fail-on-rules
+  [file-system enabled-groups run-results new-identities fixed-count policy
    blocking-count warning-count]
   (let [dirs (->> run-results
                   (map :source-text)
                   (str/join ", "))
-        timestamp (str (java.time.LocalDateTime/now))
-        source-dir (when (seq run-results)
-                     (-> run-results first :source-dir fs/absolute))]
+        timestamp (str (java.time.LocalDateTime/now))]
     (html5 {:lang "en"}
            [:head
             [:meta {:charset "UTF-8"}]
@@ -248,7 +247,7 @@
            [:body
             [:h1 "cljs-patrol report (baseline)"]
             [:p "Generated: " timestamp " | Analyzed: " dirs]
-            (when (seq fail-on-rules)
+            (when (seq policy)
               [:div.tier-summary
                (str "New: " blocking-count " blocking, " warning-count " warnings.")])
             (when (pos? fixed-count)
@@ -261,7 +260,7 @@
              (fn [i g]
                [:section
                 [:h2 (group/group-name g)]
-                (map #(render-baseline-details file-system % new-identities source-dir fail-on-rules)
+                (map #(render-baseline-details file-system % new-identities policy)
                      (aggregate-sections g i run-results))])
              enabled-groups)
             [:script (raw-string js)]])))
@@ -269,9 +268,19 @@
 (defn write-baseline-report
   ([enabled-groups run-results output-path new-identities fixed-count]
    (write-baseline-report enabled-groups run-results output-path
-                          new-identities fixed-count nil 0 0))
-  ([enabled-groups run-results ^Path output-path new-identities fixed-count
-    fail-on-rules blocking-count warning-count]
-   (write-html output-path
-               (render-baseline-html (fs/file-system-of output-path) enabled-groups run-results new-identities fixed-count
-                                     fail-on-rules blocking-count warning-count))))
+                          new-identities fixed-count (severity/policy enabled-groups {} {} true)))
+  ([enabled-groups run-results ^Path output-path new-identities fixed-count policy]
+   (let [new-rows (for [{:keys [source-dir group-results]} run-results
+                        result group-results
+                        [rule items] result
+                        :when (sequential? items)
+                        item items
+                        :when (contains? new-identities (baseline/issue->identity rule item (fs/absolute source-dir)))]
+                    rule)
+         blocking-count (->> new-rows
+                             (filter #(severity/blocking? policy %))
+                             count)
+         warning-count (- (count new-rows) blocking-count)]
+     (write-html output-path
+                 (render-baseline-html (fs/file-system-of output-path) enabled-groups run-results new-identities fixed-count
+                                       policy blocking-count warning-count)))))

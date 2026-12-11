@@ -2047,6 +2047,17 @@
                    :unconditional-cond-threading :cleanup
                    :vec-of-map-filter :cleanup
                    :bang-prefixed-binding :cleanup})
+  (default-levels [_]
+    {:nested-call-chain :warning
+     :short-thread :warning
+     :cond-else-nil :warning
+     :negated-test :warning
+     :into-empty :warning
+     :plus-minus-one :warning
+     :negated-equality :warning
+     :unconditional-cond-threading :warning
+     :vec-of-map-filter :warning
+     :bang-prefixed-binding :warning})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 

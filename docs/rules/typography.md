@@ -1,7 +1,7 @@
 # Typography rules
 
 The rules of the `typography` group: what each one flags and what it deliberately leaves alone. Each rule carries the
-key that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+key that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -11,7 +11,8 @@ Run this group alone with `--only typography`.
 
 ### Mixed typography token groups
 
-`mixed-token-groups` · deprecations — Typography tokens from two Figma token groups in one style.
+`mixed-token-groups` · default `:error` · key `:typography/mixed-token-groups` · deprecations — Typography tokens from
+two Figma token groups in one style.
 
 ```clojure
 ;; flagged
@@ -43,3 +44,6 @@ declaration takes its tokens from a single group, the one prefix they share: `ac
 - `code-reg-{small,medium,large}`
 
 </details>
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.

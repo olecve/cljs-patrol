@@ -1,14 +1,38 @@
-# Severity tiers
+# Rule levels and severity tiers
 
-Which rules block CI and which only report, and how to choose per tier or per rule with `--fail-on`.
+A tier describes the kind of problem. A level controls how a finding is reported; the fail level sets when it blocks.
 
 [← back to the README](../README.md)
 
-Without `--fail-on`, what fails depends on the run. A plain run fails when a group's own default check trips:
-`re-frame`, `spade`, `typography`, `focus-ring`, `forbid-props` and `a11y` block on most of their findings, unused
-registrations and styles included, while `reagent`, `docstrings`, `tests`, `css-order`, `layout` and `idioms` only
-report. With `--baseline`, every new finding fails, whatever its tier. `--fail-on` replaces both with the rules you
-name. Every issue is still reported regardless; only the exit code is gated.
+## Levels and fail level
+
+```edn
+{:rules {:tier/bugs :error
+         :idioms/* :off
+         :idioms/cond-else-nil :error}
+ :fail-level :warning}
+```
+
+`:off` omits findings, including baseline writes. `:info`, `:warning` and `:error` report them. A finding blocks at or
+above `:fail-level`, in that order. The fail level accepts `:info`, `:warning` or `:error`; it defaults to `:error` for
+a plain run and `:info` for `--baseline`. Baseline comparison only blocks on new findings.
+
+Defaults preserve the previous checks: `:error` for rules their group's check names, `:warning` for other rules with a
+tier, and `:info` for `dynamic-sites`. In particular, `reagent` fails on `discarded-hiccup`; its other rules default to
+`:warning`. Every rule page and `--list-rules` shows the defaults.
+
+Rule keys (`:idioms/cond-else-nil`) override group keys (`:idioms/*`), which override tier keys (`:tier/cleanup`), which
+override defaults. Rule ids are unique across groups, and bare rule keys name one rule. Unknown keys, levels and fail
+levels list valid values. A rule of a group that does not run is valid and has no effect.
+
+```bash
+clojure -M:run --rules '{:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning}' --fail-level error src
+clojure -M:run --rules '{:idioms/* :off :idioms/cond-else-nil :error}' src
+```
+
+`--rules` takes an EDN map. Bare keys resolve in both config and flag maps before merging. A flag replaces the same
+config key; specificity applies after merging. A flag tier key therefore does not override a config group key.
+`--fail-level` replaces the configured threshold.
 
 ## Tiers
 
@@ -47,78 +71,75 @@ screen-reader user cannot reach, name or tell apart, and a Spade selector that m
   `vec-of-map-filter`, `bang-prefixed-binding`
 - `commented-out-code`, `restating-comment`, `color-literal`
 
-`dynamic-sites` is info-only — it never affects the exit code.
+`dynamic-sites` has no tier and defaults to `:info`. It can block when the fail level is `:info`.
 
-## Usage
+## Output
 
-```bash
-clojure -M:run --fail-on bugs src/cljs/myapp
-clojure -M:run --fail-on bugs,deprecations src/cljs/myapp
-clojure -M:run --fail-on phantom-subs,duplicate-subs src/cljs/myapp
-clojure -M:run --fail-on all src/cljs/myapp     # every classified rule blocks
-```
+The console labels blocking findings `error` and other findings `info` or `warning`, with separate totals for each.
+Baselined findings retain the label `baseline` and are counted separately.
 
-Tier names, individual rule keys, and the meta value `all` can be mixed. Unknown tokens error with a hint.
+EDN adds no per-finding level label. `:blocking-count` counts blocking findings, and `:warning-count` counts every other
+reported finding, including info. In baseline mode, these counts apply only to new findings.
 
-## Output with --fail-on
-
-Console output labels each finding `error` when its rule is in the failing set and `warning` otherwise, and the totals
-count both:
-
-```
-src/app/subs.cljs
-   5  error    :app.subs/users  duplicate-subs
-  12  warning  :app.subs/old    unused-subs
-  ...
-
-✖ 4 problems (1 error, 3 warnings)
-```
-
-In a plain run without `--fail-on`, a finding is an `error` when it fails its group's own check. An info-only rule,
-`dynamic-sites`, is labeled `info`. With `--baseline`, every new finding fails the run, so a new dynamic site is an
-`error` there.
-
-EDN output adds `:blocking-count`, `:warning-count`, and (for baseline mode) `:tier` on each issue. HTML output shows a
-blocking badge and a tier-summary panel at the top.
+HTML marks sections containing blocking findings with a `BLOCKING` badge; it adds no per-finding `info` or `warning`
+label. Section counts include all reported findings. In baseline mode, the badge requires a new blocking finding, and
+"New: N blocking, M warnings" counts only new findings, with nonblocking info included in warnings.
 
 ## Listing rules
 
-To see every rule and its tier (handy when picking what to put in `--fail-on`):
-
 ```bash
 clojure -M:run --list-rules
-clojure -M:run --only re-frame --list-rules    # scope to one group
+clojure -M:run --only re-frame --rules '{:tier/cleanup :off}' --list-rules
 ```
+
+Each entry shows its key, default level, current level, tier and platforms.
 
 ## Composing with --baseline
 
-This is the headline combo. With both `--baseline` and `--fail-on`, an issue causes exit 1 only if it is **both new (not
-in baseline) and in a failing tier**:
-
 ```bash
-# Adopting on a messy codebase: snapshot once, then block only new bugs in CI.
-clojure -M:run --baseline-write src/cljs/myapp
-clojure -M:run --baseline --fail-on bugs src/cljs/myapp
+clojure -M:run --baseline-write src
+clojure -M:run --baseline --rules '{:tier/bugs :error}' --fail-level error src
 ```
 
-What this means for CI:
+Only new findings at or above the fail level block. `--strict-baseline` also blocks on fixed entries of active rules,
+regardless of level and fail level. Entries of `:off` rules and groups that did not run are outside the comparison. A
+baseline write records every finding except `:off`, so changing a level does not change identities.
 
-- Old issues already in the baseline: never block, regardless of tier.
-- New issues in failing tiers (here, `bugs`): block CI immediately.
-- New issues in non-failing tiers (deprecations, cleanup): printed as `warning` but don't block.
+## Changed in 0.0.70
 
-`--strict-baseline` still applies on top: fixed baseline issues always block when set, regardless of tier (forces
-baseline regeneration).
+`:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` were removed. Each error names the setting and points
+here. Update configs and CI commands in the same release:
 
-## Greenfield project
+| Old                                             | New                                                                                                   |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `{:disabled-rules #{:unused-styles}}`           | `{:rules {:spade/unused-styles :off}}`                                                                |
+| `--disable-rules unused-styles`                 | `--rules '{:spade/unused-styles :off}'`                                                               |
+| `{:fail-on [:bugs]}`                            | `{:rules {:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning} :fail-level :error}`  |
+| `--fail-on bugs`                                | `--rules '{:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning}' --fail-level error` |
+| `{:fail-on []}`                                 | Remove the setting to keep the plain and baseline fail-level defaults.                                |
+| `{:disabled-rules #{}}` or `--disable-rules ''` | Remove the setting if no configured disabled rules need restoring.                                    |
 
-For a project starting fresh, no baseline is needed:
+The new settings select levels directly. Tiers not named stay at their default level unless a group or rule setting
+changes it. Setting only `:tier/bugs :error` therefore does not reproduce the old `fail-on bugs` selection: cleanup
+rules such as `unused-styles` still default to `:error`. The table explicitly lowers the other tiers. A selected tier
+with no enabled rules previously fell back to the run's default checks; choose the intended levels explicitly for that
+case. Rule ids are unique across groups, and bare keys name one rule.
 
-```bash
-clojure -M:run --fail-on bugs,deprecations src/cljs/myapp
-```
+An empty old `--fail-on ''` flag also replaced a nonempty configured `:fail-on` and restored the run's default checks.
+Deleting that flag after migrating the config leaves the configured levels in effect and can change the exit status. For
+that invocation, remove only the `:rules` entries migrated from `:fail-on` and its migrated `:fail-level` setting to use
+the defaults. Keep the `:off` entries migrated from `:disabled-rules`. For example, with the old config
+`{:fail-on [:bugs] :disabled-rules #{:unused-styles}}`, the invocation with `--fail-on ''` becomes a run with
+`{:rules {:spade/unused-styles :off}}`: an unused style stays unreported and a plain run exits 0. If the migrated config
+must stay, override the affected rules with their documented default levels, retain the disabled rules and pass
+`--fail-level error` for a plain run or `--fail-level info` for a baseline run. For the `:fail-on [:bugs]` config in the
+table, restore individual rules to their documented defaults rather than using tier keys, because defaults differ within
+each tier. For example, to keep a plain run blocking on an unused Spade style with that migrated config, write
+`--rules '{:spade/unused-styles :error}' --fail-level error`; restore other affected rules too if they run. An empty
+flag with no configured selection can simply be removed.
 
-This blocks on real problems while leaving cleanup items as visible warnings.
-
-`--fail-on` can also be set in `.cljs-patrol/config.edn` — see [Configuration file](../README.md#configuration-file). A
-CLI flag overrides what the file says.
+The old `--disable-rules` replaced the configured set, including when its value was empty. `--rules` merges per key:
+configured entries omitted by the flag stay in effect. Restore any configured rules that the old flag left enabled. For
+example, with `{:rules {:spade/unused-styles :off}}`, a run that should turn off only `defattrs-as-data` needs
+`--rules '{:spade/unused-styles :error :spade/defattrs-as-data :off}'`. Use the same normalized keys as the config when
+restoring levels; group and rule keys still take precedence over tier keys.

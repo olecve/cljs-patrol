@@ -1,7 +1,7 @@
 # Forbid props rules
 
 The rules of the `forbid-props` group: what each one flags and what it deliberately leaves alone. Each rule carries the
-key that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+key that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -15,8 +15,9 @@ The group reads the value of a [data `def`](../rules.md#data-defs), such as a Ma
 
 ### Forbidden prop
 
-`forbidden-prop` · deprecations · config [`:forbid-props`](#forbid-props-options) — A prop the config forbids on this
-element or component. The finding gives the entry's message.
+`forbidden-prop` · default `:error` · key `:forbid-props/forbidden-prop` · deprecations · config
+[`:forbid-props`](#forbid-props-options) — A prop the config forbids on this element or component. The finding gives the
+entry's message.
 
 ```clojure
 ;; flagged
@@ -178,3 +179,6 @@ The shape follows ESLint's
 and
 [`react/forbid-component-props`](https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/forbid-component-props.md),
 as one rule: Hiccup writes a tag and a component the same way.
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.

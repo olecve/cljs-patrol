@@ -1,7 +1,7 @@
 # Spade rules
 
 The rules of the `spade` group: what each one flags and what it deliberately leaves alone. Each rule carries the key
-that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -14,7 +14,7 @@ Run this group alone with `--only spade`.
 
 ### Unused styles
 
-`unused-styles` · cleanup — A `defclass` or `defattrs` nothing calls.
+`unused-styles` · default `:error` · key `:spade/unused-styles` · cleanup — A `defclass` or `defattrs` nothing calls.
 
 ```clojure
 ;; flagged
@@ -30,8 +30,8 @@ Run this group alone with `--only spade`.
 
 ### `defattrs` as data
 
-`defattrs-as-data` · deprecations — A `defattrs` whose result is changed or read as a map, which hides the other
-attributes.
+`defattrs-as-data` · default `:warning` · key `:spade/defattrs-as-data` · deprecations — A `defattrs` whose result is
+changed or read as a map, which hides the other attributes.
 
 ```clojure
 ;; flagged
@@ -139,7 +139,8 @@ neither rule reports it.
 
 ### Pseudo-selector in Spade main map
 
-`pseudo-in-main-map` · bugs — A `:&:hover`-style key inside a style map, which Spade drops.
+`pseudo-in-main-map` · default `:error` · key `:spade/pseudo-in-main-map` · bugs — A `:&:hover`-style key inside a style
+map, which Spade drops.
 
 ```clojure
 ;; flagged
@@ -164,7 +165,8 @@ base map and in the map of every nested selector block, at any depth.
 
 ### Consecutive self-selectors
 
-`consecutive-self-selectors` · bugs — Two `:&` selectors in one vector, which compile to a descendant selector.
+`consecutive-self-selectors` · default `:error` · key `:spade/consecutive-self-selectors` · bugs — Two `:&` selectors in
+one vector, which compile to a descendant selector.
 
 ```clojure
 ;; flagged
@@ -188,7 +190,8 @@ sibling vectors. Checked at every nesting depth, not only on the declaration's o
 
 ### Ampersand not at start
 
-`spade-ampersand-not-at-start` · bugs — A `&` past the front of a string selector, which Garden leaves in as text.
+`spade-ampersand-not-at-start` · default `:error` · key `:spade/spade-ampersand-not-at-start` · bugs — A `&` past the
+front of a string selector, which Garden leaves in as text.
 
 ```clojure
 ;; flagged
@@ -212,7 +215,8 @@ and `"&[data-x]"` are correct.
 
 ### Keyword combinator selector
 
-`spade-keyword-combinator-selector` · bugs — A combinator written as a keyword, which Garden reads as a selector.
+`spade-keyword-combinator-selector` · default `:error` · key `:spade/spade-keyword-combinator-selector` · bugs — A
+combinator written as a keyword, which Garden reads as a selector.
 
 ```clojure
 ;; flagged
@@ -241,3 +245,6 @@ half invalid, the second matching every descendant. Use the string form, `["> sp
 (`[:&:hover {…}]`), string selectors and plain descendant chains (`[:svg :path {…}]`) are left alone.
 
 </details>
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.

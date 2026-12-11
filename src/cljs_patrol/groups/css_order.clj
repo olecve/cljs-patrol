@@ -125,6 +125,8 @@
     {:css-property-order-outside-in "css-property-order-outside-in"})
   (rule->tier [_]
     {:css-property-order-outside-in :cleanup})
+  (default-levels [_]
+    {:css-property-order-outside-in :warning})
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 

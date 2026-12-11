@@ -356,7 +356,7 @@
                        :handle-vector (fn [loc ns-info file] (handle symbol-sibling? loc ns-info file))})
   (analyze [_ data] (analyze* data))
   (summary-lines [_ result] (summary-lines* result))
-  ;; Layout has no runtime effect. A project that wants it enforced opts in with --fail-on.
+  ;; Layout has no runtime effect. A project that wants it enforced opts in with --rules.
   (failed? [_ _] false)
   (suggestions [_]
     {:form-after-split-map
@@ -372,6 +372,9 @@
   (rule->tier [_]
     {:form-after-split-map :cleanup
      :split-map-after-sibling :cleanup})
+  (default-levels [_]
+    {:form-after-split-map :warning
+     :split-map-after-sibling :warning})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 

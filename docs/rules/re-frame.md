@@ -1,7 +1,7 @@
 # Re-frame rules
 
 The rules of the `re-frame` group: what each one flags and what it deliberately leaves alone. Each rule carries the key
-that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -20,7 +20,7 @@ contribute each file once to the evidence, while a finding in a shared file appe
 
 ### Unused subscriptions
 
-`unused-subs` · cleanup — A subscription nothing subscribes to.
+`unused-subs` · default `:error` · key `:re-frame/unused-subs` · cleanup — A subscription nothing subscribes to.
 
 ```clojure
 ;; flagged
@@ -37,7 +37,7 @@ contribute each file once to the evidence, while a finding in a shared file appe
 
 ### Unused events
 
-`unused-events` · cleanup — An event nothing dispatches.
+`unused-events` · default `:error` · key `:re-frame/unused-events` · cleanup — An event nothing dispatches.
 
 ```clojure
 ;; flagged
@@ -54,7 +54,8 @@ contribute each file once to the evidence, while a finding in a shared file appe
 
 ### Phantom subscriptions
 
-`phantom-subs` · cleanup — A subscription to something never registered, usually a typo.
+`phantom-subs` · default `:warning` · key `:re-frame/phantom-subs` · cleanup — A subscription to something never
+registered, usually a typo.
 
 ```clojure
 ;; flagged
@@ -69,7 +70,8 @@ contribute each file once to the evidence, while a finding in a shared file appe
 
 ### Phantom events
 
-`phantom-events` · cleanup — A dispatch of an event never registered.
+`phantom-events` · default `:warning` · key `:re-frame/phantom-events` · cleanup — A dispatch of an event never
+registered.
 
 ```clojure
 ;; flagged
@@ -84,7 +86,8 @@ contribute each file once to the evidence, while a finding in a shared file appe
 
 ### Duplicate subscriptions
 
-`duplicate-subs` · bugs — Two subscriptions with one keyword, where the second silently replaces the first.
+`duplicate-subs` · default `:error` · key `:re-frame/duplicate-subs` · bugs — Two subscriptions with one keyword, where
+the second silently replaces the first.
 
 ```clojure
 ;; flagged
@@ -105,7 +108,8 @@ contribute each file once to the evidence, while a finding in a shared file appe
 
 ### Duplicate events
 
-`duplicate-events` · bugs — Two event handlers with one keyword, where the second silently replaces the first.
+`duplicate-events` · default `:error` · key `:re-frame/duplicate-events` · bugs — Two event handlers with one keyword,
+where the second silently replaces the first.
 
 ```clojure
 ;; flagged
@@ -126,7 +130,8 @@ contribute each file once to the evidence, while a finding in a shared file appe
 
 ### `reg-event-db` returning effects
 
-`reg-event-db-returning-effects` · bugs — A `reg-event-db` handler returning an effects map, which becomes app-db.
+`reg-event-db-returning-effects` · default `:error` · key `:re-frame/reg-event-db-returning-effects` · bugs — A
+`reg-event-db` handler returning an effects map, which becomes app-db.
 
 ```clojure
 ;; flagged
@@ -154,7 +159,8 @@ and the extra effects are dropped; use `reg-event-fx` instead.
 
 ### `reg-event-db` empty
 
-`reg-event-db-empty` · bugs — A `reg-event-db` handler returning `nil` or `{}`, which wipes app-db.
+`reg-event-db-empty` · default `:warning` · key `:re-frame/reg-event-db-empty` · bugs — A `reg-event-db` handler
+returning `nil` or `{}`, which wipes app-db.
 
 ```clojure
 ;; flagged
@@ -178,7 +184,8 @@ deliberate reset reads better as `(assoc db …)` or a named initial value.
 
 ### `reg-event-fx` empty
 
-`reg-event-fx-empty` · bugs — A `reg-event-fx` handler returning no effects, so it does nothing.
+`reg-event-fx-empty` · default `:warning` · key `:re-frame/reg-event-fx-empty` · bugs — A `reg-event-fx` handler
+returning no effects, so it does nothing.
 
 ```clojure
 ;; flagged
@@ -202,7 +209,8 @@ was meant to.
 
 ### `reg-event-fx` db only
 
-`reg-event-fx-db-only` · cleanup — A `reg-event-fx` handler returning only `:db`, which `reg-event-db` says simply.
+`reg-event-fx-db-only` · default `:warning` · key `:re-frame/reg-event-fx-db-only` · cleanup — A `reg-event-fx` handler
+returning only `:db`, which `reg-event-db` says simply.
 
 ```clojure
 ;; flagged
@@ -228,7 +236,8 @@ the same with less.
 
 ### `reg-sub` `:=>` with a 1-arity fn
 
-`reg-sub-=>-1-arity` · cleanup — `:=>` with a one-argument fn, which never sees the query parameters.
+`reg-sub-=>-1-arity` · default `:warning` · key `:re-frame/reg-sub-=>-1-arity` · cleanup — `:=>` with a one-argument fn,
+which never sees the query parameters.
 
 ```clojure
 ;; flagged
@@ -254,8 +263,8 @@ parameters, so in ClojureScript a one-argument fn silently drops them. Use `:->`
 
 ### `reg-fx` with a public fn
 
-`reg-fx-public-fn` · cleanup — A `reg-fx` registering a public fn of its own file, so code can call the fn and skip the
-fx.
+`reg-fx-public-fn` · default `:warning` · key `:re-frame/reg-fx-public-fn` · cleanup — A `reg-fx` registering a public
+fn of its own file, so code can call the fn and skip the fx.
 
 ```clojure
 ;; flagged
@@ -317,7 +326,8 @@ design choice the rule cannot make. The rule targets app code; a library may exp
 
 ### Deprecated effects
 
-`deprecated-effects` · deprecations — A deprecated `:dispatch-n` effect.
+`deprecated-effects` · default `:error` · key `:re-frame/deprecated-effects` · deprecations — A deprecated `:dispatch-n`
+effect.
 
 ```clojure
 ;; flagged
@@ -333,7 +343,8 @@ design choice the rule cannot make. The rule targets app code; a library may exp
 
 ### Dynamic dispatch/subscribe sites
 
-`dynamic-sites` · info-only — A dispatch or subscribe with a computed keyword, listed for review and never blocking.
+`dynamic-sites` · default `:info` · key `:re-frame/dynamic-sites` · no tier — A dispatch or subscribe with a computed
+keyword, listed for review at `:info` by default.
 
 ```clojure
 ;; flagged
@@ -346,3 +357,6 @@ design choice the rule cannot make. The rule targets app code; a library may exp
 ;; a literal keyword
 (defn open! [] (rf/dispatch [::open-panel]))
 ```
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.

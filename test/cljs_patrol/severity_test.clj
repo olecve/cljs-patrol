@@ -1,5 +1,6 @@
 (ns cljs-patrol.severity-test
   (:require
+   [cljs-patrol.core :as core]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.a11y :as a11y]
    [cljs-patrol.groups.comments :as comments]
@@ -106,111 +107,6 @@
     (is (= :deprecations (-> (group/rule->tier reagent/group) :defclass-as-sole-attr)))
     (is (= :deprecations (-> (group/rule->tier typography/group) :mixed-token-groups)))))
 
-(deftest tier->rules-test
-  (is (= #{:duplicate-subs :duplicate-events
-           :reg-event-fx-empty :reg-event-db-empty
-           :reg-event-db-returning-effects
-           :img-alt-missing :invalid-tabindex :invalid-role :on-click-on-non-interactive
-           :empty-interactive-element
-           :pseudo-in-main-map
-           :consecutive-self-selectors
-           :spade-ampersand-not-at-start
-           :spade-keyword-combinator-selector
-           :missing-accessible-name :repeated-accessible-name
-           :aria-live-contradicts-role
-           :aria-hidden-focusable :nested-interactive-element :non-focusable-tooltip-trigger
-           :label-not-associated :aria-label-beside-visible-label :button-missing-type
-           :discarded-hiccup :remounting-branch :controlled-input-dispatch}
-         (severity/tier->rules rule->tier :bugs)))
-  (is (= #{:deprecated-effects :defclass-as-sole-attr
-           :defattrs-as-data :mixed-token-groups}
-         (severity/tier->rules rule->tier :deprecations)))
-  (is (= #{:unused-subs :unused-events :unused-styles
-           :phantom-subs :phantom-events :role-value-spelling
-           :reg-sub-=>-1-arity :reg-event-fx-db-only :reg-fx-public-fn
-           :redundant-into-hiccup :empty-fragment-props :redundant-fragment
-           :inline-component :inline-handler-logic
-           :docstring-summary :docstring-indentation
-           :docstring-leading-trailing-whitespace :docstring-repeats-name
-           :css-property-order-outside-in
-           :deftest-leading-article :assertion-message-inline :conditional-assertion :get-by-presence-check :lookup-helper-name
-           :test-id-query-on-role
-           :var-deref-in-test :js-hint-in-test :literal-constant-assertion
-           :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain :cond-else-nil
-           :negated-test :into-empty :plus-minus-one :negated-equality
-           :unconditional-cond-threading :vec-of-map-filter :bang-prefixed-binding
-           :commented-out-code :restating-comment}
-         (severity/tier->rules rule->tier :cleanup)))
-  (is (= #{} (severity/tier->rules rule->tier :unknown))
-      "unknown tier returns empty set"))
-
-(deftest parse-fail-on-test
-  (testing "tier names"
-    (is (= {:ok #{:duplicate-subs :duplicate-events
-                  :reg-event-fx-empty :reg-event-db-empty
-                  :reg-event-db-returning-effects
-                  :img-alt-missing :invalid-tabindex :invalid-role :on-click-on-non-interactive
-                  :empty-interactive-element
-                  :pseudo-in-main-map
-                  :consecutive-self-selectors
-                  :spade-ampersand-not-at-start
-                  :spade-keyword-combinator-selector
-                  :missing-accessible-name :repeated-accessible-name
-                  :aria-live-contradicts-role
-                  :aria-hidden-focusable :nested-interactive-element :non-focusable-tooltip-trigger
-                  :label-not-associated :aria-label-beside-visible-label :button-missing-type
-                  :discarded-hiccup :remounting-branch :controlled-input-dispatch}}
-           (severity/parse-fail-on "bugs" rule->tier)))
-    (is (= {:ok (severity/tier->rules rule->tier :deprecations)}
-           (severity/parse-fail-on "deprecations" rule->tier)))
-    (is (= {:ok (severity/tier->rules rule->tier :cleanup)}
-           (severity/parse-fail-on "cleanup" rule->tier))))
-
-  (testing "individual rule IDs"
-    (is (= {:ok #{:phantom-subs}}
-           (severity/parse-fail-on "phantom-subs" rule->tier)))
-    (is (= {:ok #{:phantom-subs :phantom-events}}
-           (severity/parse-fail-on "phantom-subs,phantom-events" rule->tier))))
-
-  (testing "all expands to every classified rule"
-    (is (= {:ok (set (keys rule->tier))}
-           (severity/parse-fail-on "all" rule->tier))))
-
-  (testing "mixed tiers and rules"
-    (is (= {:ok (into (severity/tier->rules rule->tier :bugs)
-                      [:deprecated-effects])}
-           (severity/parse-fail-on "bugs,deprecated-effects" rule->tier))))
-
-  (testing "whitespace is trimmed"
-    (is (= {:ok #{:phantom-subs :phantom-events}}
-           (severity/parse-fail-on " phantom-subs , phantom-events " rule->tier))))
-
-  (testing "empty and blank input"
-    (is (= {:ok #{}} (severity/parse-fail-on nil rule->tier)))
-    (is (= {:ok #{}} (severity/parse-fail-on "" rule->tier)))
-    (is (= {:ok #{}} (severity/parse-fail-on "   " rule->tier))))
-
-  (testing "unknown tokens return error"
-    (let [{:keys [error]} (severity/parse-fail-on "bogus" rule->tier)]
-      (is (some? error))
-      (is (re-find #"bogus" error)))
-    (let [{:keys [error]} (severity/parse-fail-on "bugs,bogus,phantom-subs" rule->tier)]
-      (is (some? error)
-          "error returned even when some tokens are valid")
-      (is (re-find #"bogus" error)))
-    (let [{:keys [error]} (severity/parse-fail-on "bad-one,bad-two" rule->tier)]
-      (is (re-find #"bad-one" error))
-      (is (re-find #"bad-two" error)
-          "both unknown tokens listed")))
-
-  (testing "accepts vector input (from config file)"
-    (is (= {:ok (severity/tier->rules rule->tier :bugs)}
-           (severity/parse-fail-on [:bugs] rule->tier))
-        "vector of keywords parsed as if comma-joined")
-    (is (= {:ok #{:phantom-subs :phantom-events}}
-           (severity/parse-fail-on [:phantom-subs :phantom-events] rule->tier))
-        "vector of rule keywords parsed")))
-
 (deftest list-rules-test
   (let [tiered (severity/list-rules all-groups)]
     (testing "groups every rule by tier"
@@ -240,7 +136,8 @@
                :docstring-summary :docstring-indentation
                :docstring-leading-trailing-whitespace :docstring-repeats-name
                :css-property-order-outside-in
-               :deftest-leading-article :assertion-message-inline :conditional-assertion :get-by-presence-check :lookup-helper-name
+               :deftest-leading-article :assertion-message-inline :conditional-assertion :get-by-presence-check
+               :lookup-helper-name
                :test-id-query-on-role
                :var-deref-in-test :js-hint-in-test :literal-constant-assertion
                :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain :cond-else-nil
@@ -259,7 +156,7 @@
             (str "entry under " tier " missing keys"))))))
 
 (deftest list-rules-preserves-disabled-state
-  (let [entries (->> (severity/list-rules [spade/group] #{:unused-styles})
+  (let [entries (->> (severity/list-rules [spade/group] (severity/policy [spade/group] {:rules {:unused-styles :off}} {} false))
                      (mapcat val)
                      (into {} (map (juxt :rule identity))))]
     (is (true? (:disabled? (get entries :unused-styles)))
@@ -285,7 +182,7 @@
     (is (re-find #"bugs:" output))
     (is (re-find #"deprecations:" output))
     (is (re-find #"cleanup:" output))
-    (is (re-find #"info-only" output))
+    (is (re-find #"no tier:" output))
     (is (re-find #":duplicate-subs" output))
     (is (re-find #":dynamic-sites" output))))
 
@@ -301,40 +198,158 @@
            (severity/format-rules tiered))
         "platform column preserves tier layout, suggestion limit and docs link")))
 
-(deftest count-by-fail-on-test
-  (let [results [{:duplicate-subs [{:kw :app/a}]
-                  :unused-subs [{:kw :app/b} {:kw :app/c}]
-                  :dynamic-sites []}]]
-    (testing "splits issues by rule-key membership in fail-on-rules"
-      (is (= {:blocking 1
-              :warning 2}
-             (severity/count-by-fail-on results #{:duplicate-subs}))))
+(def ^:private complete-groups (#'core/assemble-groups {} false))
 
-    (testing "empty fail-on-rules counts everything as blocking"
-      (is (= {:blocking 3
-              :warning 0}
-             (severity/count-by-fail-on results #{})))
-      (is (= {:blocking 3
-              :warning 0}
-             (severity/count-by-fail-on results nil))))
+(defn- resolved
+  ([config] (resolved config {} false))
+  ([config options baseline?]
+   (binding [*err* (java.io.StringWriter.)]
+     (severity/policy complete-groups config options baseline?))))
 
-    (testing "empty results returns zero counts"
-      (is (= {:blocking 0
-              :warning 0}
-             (severity/count-by-fail-on [] #{:duplicate-subs}))))
+(deftest defaults-reproduce-every-groups-check
+  (doseq [g complete-groups
+          :let [defaults (group/default-levels g)]]
+    (is (= (set (keys (group/suggestions g))) (set (keys defaults)))
+        "every rule declares its default beside its tier")
+    (is (every? severity/fail-levels (vals defaults))
+        "every default is a valid reporting level")
+    (is (not (group/failed? g {}))
+        "empty group result does not fail")
+    (doseq [[rule level] defaults]
+      (is (= (= :error level) (boolean (group/failed? g {rule [{}]})))
+          (str "default reproduces group check for " (group/group-id g) "/" (name rule))))))
 
-    (testing "non-sequential values are skipped"
-      (is (= {:blocking 0
-              :warning 0}
-             (severity/count-by-fail-on [{:meta 42}] #{:meta})))))
+(deftest confirmation-level-precedence
+  (doseq [level [:off :info :warning :error]
+          [rules expected] [[{} :warning]
+                            [{:tier/cleanup level} level]
+                            [{:tier/cleanup :error
+                              :idioms/* level} level]
+                            [{:tier/cleanup :error
+                              :idioms/* :off
+                              :idioms/cond-else-nil level} level]]]
+    (is (= expected (get-in (resolved {:rules rules}) [:levels :cond-else-nil]))
+        "rule overrides group which overrides tier which overrides default")))
 
-  (testing "sums counts across multiple result maps"
-    (let [results [{:duplicate-subs [{:kw :a/x}]
-                    :unused-subs [{:kw :a/y}]}
-                   {:duplicate-subs [{:kw :b/x} {:kw :b/y}]
-                    :unused-subs []}
-                   {:unused-styles [{:kw :c/z}]}]]
-      (is (= {:blocking 3
-              :warning 2}
-             (severity/count-by-fail-on results #{:duplicate-subs}))
-          "3 duplicate-subs across 2 maps block; 1 unused-sub + 1 unused-style warn"))))
+(deftest confirmation-flags-resolve-before-merge
+  (doseq [[config options expected] [[{:rules {:cond-else-nil :off}} {:rules {:idioms/cond-else-nil :error}} :error]
+                                     [{:rules {:idioms/cond-else-nil :error}} {:rules {:cond-else-nil :off}} :off]
+                                     [{:rules {:idioms/* :off}} {:rules {:tier/cleanup :error}} :off]
+                                     [{:rules {:idioms/* :off}} {:rules {:idioms/* :info}} :info]
+                                     [{:rules {:idioms/cond-else-nil :off}} {:rules {:idioms/* :error}} :off]]]
+    (is (= expected (get-in (resolved config options false) [:levels :cond-else-nil]))
+        "same canonical key is replaced before specificity is applied"))
+  (is (= :info (:fail-level (resolved {:fail-level :warning} {:fail-level :info} false)))
+      "flag fail level replaces configured fail level"))
+
+(deftest confirmation-invalid-settings
+  (doseq [[config valid] [[{:rules {:missing :error}} [":idioms/cond-else-nil" ":idioms/*" ":tier/bugs"]]
+                          [{:rules {:tier/other :error}} [":tier/bugs" ":tier/deprecations" ":tier/cleanup"]]
+                          [{:rules {:cond-else-nil :warn}} [":off" ":info" ":warning" ":error"]]
+                          [{:fail-level :off} [":info" ":warning" ":error"]]
+                          [{:rules nil} [":idioms/cond-else-nil"]]
+                          [{:rules {:cond-else-nil :off
+                                    :idioms/cond-else-nil :error}} [":idioms/cond-else-nil"]]]]
+    (let [message (try (resolved config) nil (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+      (is (and message (str/includes? message "Valid values:") (every? #(str/includes? message %) valid))
+          "invalid setting lists valid values")))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":tier is reserved"
+                        (severity/rule-catalog [(reify group/RuleGroup
+                                                  (group-id [_] :tier)
+                                                  (group-name [_] "Reserved")
+                                                  (parse-handlers [_] {})
+                                                  (analyze [_ _] {})
+                                                  (summary-lines [_ _] [])
+                                                  (failed? [_ _] false)
+                                                  (suggestions [_] {})
+                                                  (docs-anchors [_] {})
+                                                  (rule->tier [_] {})
+                                                  (default-levels [_] {})
+                                                  (platforms [_] #{:cljs})
+                                                  (file-extensions [_] #{".cljs"}))]))
+      "tier cannot be used as group id"))
+
+(deftest resolved-levels-drive-labels-and-counts
+  (doseq [[level fail-level blocking label errors warnings]
+          [[:info :info true "error" 2 0]
+           [:info :warning false "info" 0 2]
+           [:info :error false "info" 0 2]
+           [:warning :info true "error" 2 0]
+           [:warning :warning true "error" 2 0]
+           [:warning :error false "warning" 0 2]
+           [:error :info true "error" 2 0]
+           [:error :warning true "error" 2 0]
+           [:error :error true "error" 2 0]]
+          :let [policy (resolved {:rules {:idioms/cond-else-nil level}
+                                  :fail-level fail-level})]]
+    (is (= blocking (severity/blocking? policy :cond-else-nil))
+        "threshold comparison includes equal levels")
+    (is (= label (severity/label policy :cond-else-nil))
+        "nonblocking label retains level")
+    (is (= {:blocking errors
+            :warning warnings}
+           (severity/count-by-level [{:cond-else-nil [{} {}]
+                                      :metadata true
+                                      :empty []}] policy))
+        "counts use policy even when blocking set is empty"))
+  (let [policy (resolved {:rules {:idioms/* :off
+                                  :idioms/cond-else-nil :info}})
+        entries (mapcat val (severity/list-rules complete-groups policy))
+        rule (->> entries (filter #(= :cond-else-nil (:rule %))) first)]
+    (is (= :info (:level rule))
+        "list rules shows configured level")
+    (is (= :warning (:default-level rule))
+        "list rules keeps original default")
+    (is (not (:disabled? rule))
+        "info rule remains enabled")
+    (is (= :idioms/cond-else-nil (:key rule))
+        "list rules shows canonical key")
+    (is (contains? (severity/off-rules policy) :plus-minus-one)
+        "group off omits sibling rule")
+    (is (not (contains? (severity/off-rules policy) :cond-else-nil))
+        "specific info overrides group off")))
+
+(deftest configured-fail-level-cannot-be-hidden
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":warn.*:warning"
+                        (resolved {:fail-level :warn} {:fail-level :error} false))
+      "invalid configured fail level is checked before valid override"))
+
+(deftest invalid-fail-level-hints-match-input-source
+  (doseq [[config options expected unknown] [[{:fail-level :warn} {} ":error, :info, :warning" ":warn"]
+                                             [{} {:fail-level :warn} "error, info, warning" "warn"]]]
+    (let [message (try (resolved config options false)
+                       nil
+                       (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+      (is (str/includes? message (str "Unknown fail level: " unknown "."))
+          "invalid value matches config or cli syntax")
+      (is (= expected (second (str/split message #"Valid values: ")))
+          "fail-level alternatives match config or cli syntax"))))
+
+(deftest rule-ids-are-unique-across-real-groups
+  (let [owners (for [g complete-groups rule (keys (group/suggestions g))] [rule (group/group-id g)])
+        duplicates (->> owners
+                        (group-by first)
+                        (into {} (filter (fn [[_ entries]] (> (count entries) 1)))))]
+    (is (= {} duplicates)
+        "rule ids belong to exactly one group")))
+
+(deftest policy-defaults-and-info-label
+  (doseq [[config baseline? fail-level label] [[{} false :error "info"]
+                                               [{} true :info "error"]
+                                               [{:fail-level :error} true :error "info"]]]
+    (let [policy (resolved config {} baseline?)]
+      (is (= fail-level (:fail-level policy))
+          "mode selects default fail level")
+      (is (= label (severity/label policy :dynamic-sites))
+          "info label follows threshold"))))
+
+(deftest untiered-listing-allows-every-current-level
+  (doseq [level [:off :info :warning :error]
+          :let [policy (severity/policy [re-frame/group] {:rules {:dynamic-sites level}} {} false)
+                output (severity/format-rules (severity/list-rules [re-frame/group] policy))]]
+    (is (str/includes? output "no tier:")
+        "untiered section states absence of tier")
+    (is (str/includes? output (str ":re-frame/dynamic-sites default :info current " level))
+        "listing distinguishes default from current level")
+    (is (not (str/includes? output "info-only"))
+        "listing makes no info-only claim")))

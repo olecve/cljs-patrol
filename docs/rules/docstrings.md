@@ -1,7 +1,7 @@
 # Docstrings rules
 
 The rules of the `docstrings` group: what each one flags and what it deliberately leaves alone. Each rule carries the
-key that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+key that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -14,7 +14,8 @@ Rules apply to Clojure and ClojureScript. Reading `.clj` requires
 
 ### Docstring summary
 
-`docstring-summary` · cleanup — A multi-line docstring whose first line is not a sentence of its own.
+`docstring-summary` · default `:warning` · key `:docstrings/docstring-summary` · cleanup — A multi-line docstring whose
+first line is not a sentence of its own.
 
 ```clojure
 ;; flagged
@@ -60,7 +61,8 @@ further prose on the lines after it. See the
 
 ### Docstring indentation
 
-`docstring-indentation` · cleanup — A docstring line indented less than its opening quote.
+`docstring-indentation` · default `:warning` · key `:docstrings/docstring-indentation` · cleanup — A docstring line
+indented less than its opening quote.
 
 ```clojure
 ;; flagged
@@ -106,7 +108,8 @@ No lazy sequence escapes."
 
 ### Docstring leading/trailing whitespace
 
-`docstring-leading-trailing-whitespace` · cleanup — A docstring starting or ending with whitespace.
+`docstring-leading-trailing-whitespace` · default `:warning` · key `:docstrings/docstring-leading-trailing-whitespace` ·
+cleanup — A docstring starting or ending with whitespace.
 
 ```clojure
 ;; flagged
@@ -146,7 +149,8 @@ A docstring that starts or ends with whitespace. See the
 
 ### Docstring repeats name
 
-`docstring-repeats-name` · cleanup — A docstring that says nothing its var's name does not.
+`docstring-repeats-name` · default `:warning` · key `:docstrings/docstring-repeats-name` · cleanup — A docstring that
+says nothing its var's name does not.
 
 ```clojure
 ;; flagged
@@ -206,3 +210,6 @@ way.
 ```
 
 </details>
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.

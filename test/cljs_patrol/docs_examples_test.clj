@@ -238,9 +238,10 @@
 
 (defn- findings
   "Analyze code as the only file of a project, and return the finding count of `rules` and what the run warned."
-  [rule-groups rules {:keys [code file-type page-name]}]
+  [rule-groups rules {:keys [code file-type page-name config]}]
   (let [extension (str "." file-type)
-        applicable (filter #(contains? (group/file-extensions %) extension) rule-groups)]
+        applicable (filter #(contains? (group/file-extensions %) extension) rule-groups)
+        policy (severity/policy (assemble-groups {} false) config {} false)]
     (when (empty? applicable)
       (throw (ex-info (str page-name ": " extension " example has no group that reads " extension ":\n" code)
                       {:file-type file-type
@@ -255,6 +256,7 @@
                                                      rule-group
                                                      {(str (if test-ns? "core_test" "core") extension) source})]]
                  {:count (->> rules
+                              (remove (severity/off-rules policy))
                               (map #(count (get results %)))
                               (reduce +))
                   :warnings (str/replace errors #"(?m)^Analyzing .*\n?" "")})]
@@ -265,7 +267,7 @@
 
 (def ^:private top-level-config-keys
   "Config keys that name no group."
-  #{:baseline :disabled-rules :experimental-clj :fail-on})
+  #{:baseline :experimental-clj :rules :fail-level})
 
 (def ^:private page-groups
   "The groups the labeled examples of a page run under, for a page not named after one group."
@@ -306,7 +308,7 @@
                     examples)))
 
 (defn- config-problems
-  "Return what is wrong with a config: an unknown key, a `:fail-on` that names nothing, or a group that refuses it.
+  "Return what is wrong with a config: an unknown key, an invalid rule policy, or a group that refuses it.
 
   The checks cannot see an option a group ignores, such as a misspelled key inside a group's map."
   [config]
@@ -314,20 +316,18 @@
         config-keys (->> default-groups
                          (map group/group-id)
                          (into top-level-config-keys))
-        rule->tier (severity/collect-rule->tier default-groups)
         unknown-keys (->> config
                           keys
                           (remove config-keys))
-        fail-on-error (when (contains? config :fail-on)
-                        (:error (severity/parse-fail-on (:fail-on config) rule->tier)))
         group-error (try
                       (assemble-groups config false)
+                      (binding [*err* (java.io.StringWriter.)]
+                        (severity/policy default-groups config {} false))
                       nil
                       (catch Exception e
                         (ex-message e)))]
     (cond-> []
       (seq unknown-keys) (conj (str "keys that name no group: " (vec unknown-keys)))
-      fail-on-error (conj fail-on-error)
       group-error (conj group-error))))
 
 (defn- declared-rules
@@ -538,57 +538,74 @@
   (is (empty? (unrelated-parts "(defn- face [] [:span \"x\"])\n\n(defn button [] [:button [face]])"))
       "part that uses a name defined above belongs to the example"))
 
+(defn- check-rule-sections [page-name text rule-group]
+  (let [group-id (group/group-id rule-group)
+        sections (rule-sections text)]
+    (testing page-name
+      (is (= (declared-rules rule-group) (->> sections
+                                              (map :rule)
+                                              set))
+          "every rule the group declares has a section with its key line, and no section names another")
+      (doseq [{:keys [config rule flagged fix left-alone links]} sections
+              :let [problems (config-problems config)
+                    rule-group (if (and config (empty? problems))
+                                 (->> (assemble-groups (merge-configs docs-config config) true)
+                                      (filter #(= group-id (group/group-id %)))
+                                      first)
+                                 rule-group)]]
+        (testing (name rule)
+          (is (empty? problems)
+              (str "config line fails the config checks: " problems))
+          (is (seq flagged)
+              "every rule shows code it flags")
+          (doseq [anchor links]
+            (is (contains? (anchors text) anchor)
+                (str "key-line link points at no heading: #" anchor)))
+          (doseq [{:keys [code]} (concat flagged fix left-alone)]
+            (is (empty? (unrelated-parts code))
+                (str "example spans a blank line, but a part uses nothing defined above it; "
+                     "give that part its own comment:\n" code)))
+          (doseq [{:keys [code]
+                   :as example} flagged
+                  :let [{:keys [count warnings]} (findings [rule-group] #{rule}
+                                                           (assoc example :page-name page-name :config config))]]
+            (is (str/blank? warnings)
+                (str "flagged example does not parse:\n" code "\n" warnings))
+            (is (pos? count)
+                (str "flagged example is not flagged:\n" code)))
+          (doseq [{:keys [code]
+                   :as example} (concat fix left-alone)
+                  :let [{:keys [count warnings]} (findings [rule-group] #{rule}
+                                                           (assoc example :page-name page-name :config config))]]
+            (is (str/blank? warnings)
+                (str "fix or left-alone example does not parse:\n" code "\n" warnings))
+            (is (zero? count)
+                (str "fix or left-alone example is flagged:\n" code))))))))
+
+(defn- check-rule-page [page-name text rule-group]
+  (testing page-name
+    (is (some? rule-group)
+        "every page is named after a group"))
+  (when rule-group
+    (check-rule-sections page-name text rule-group)))
+
+(deftest misnamed-rule-page-reports-missing-group
+  (let [reports (atom [])]
+    (binding [clojure.test/report #(swap! reports conj (assoc % :contexts clojure.test/*testing-contexts*))]
+      (check-rule-page "a11yy.md" (slurp "docs/rules/a11y.md") nil))
+    (is (= [{:type :fail
+             :message "every page is named after a group"
+             :contexts '("a11yy.md")}]
+           (mapv #(select-keys % [:type :message :contexts]) @reports))
+        "misnamed page reports its name and skips group checks")))
+
 (deftest rule-examples-match-the-tool
   (let [groups (into {} (map (juxt group/group-id identity)) (assemble-groups docs-config true))
         pages (->> (io/file "docs/rules") .listFiles (filter #(str/ends-with? (.getName ^File %) ".md")))]
     (is (seq pages))
     (doseq [^File page pages
-            :let [group-id (-> page .getName (str/replace #"\.md$" "") keyword)
-                  rule-group (get groups group-id)
-                  text (slurp page)
-                  sections (rule-sections text)]]
-      (testing (.getName page)
-        (is (some? rule-group)
-            "every page is named after a group")
-        (is (= (declared-rules rule-group) (->> sections
-                                                (map :rule)
-                                                set))
-            "every rule the group declares has a section with its key line, and no section names another")
-        (doseq [{:keys [config rule flagged fix left-alone links]} sections
-                :let [problems (config-problems config)
-                      rule-group (if (and config (empty? problems))
-                                   (->> (assemble-groups (merge-configs docs-config config) true)
-                                        (filter #(= group-id (group/group-id %)))
-                                        first)
-                                   rule-group)]]
-          (testing (name rule)
-            (is (empty? problems)
-                (str "config line fails the config checks: " problems))
-            (is (seq flagged)
-                "every rule shows code it flags")
-            (doseq [anchor links]
-              (is (contains? (anchors text) anchor)
-                  (str "a link in the key line points at no heading: #" anchor)))
-            (doseq [{:keys [code]} (concat flagged fix left-alone)]
-              (is (empty? (unrelated-parts code))
-                  (str "example spans a blank line, but a part uses nothing defined above it; "
-                       "give that part its own comment:\n" code)))
-            (doseq [{:keys [code]
-                     :as example} flagged
-                    :let [{:keys [count warnings]} (findings [rule-group] #{rule}
-                                                             (assoc example :page-name (.getName page)))]]
-              (is (str/blank? warnings)
-                  (str "flagged example does not parse:\n" code "\n" warnings))
-              (is (pos? count)
-                  (str "flagged example is not flagged:\n" code)))
-            (doseq [{:keys [code]
-                     :as example} (concat fix left-alone)
-                    :let [{:keys [count warnings]} (findings [rule-group] #{rule}
-                                                             (assoc example :page-name (.getName page)))]]
-              (is (str/blank? warnings)
-                  (str "fix or left-alone example does not parse:\n" code "\n" warnings))
-              (is (zero? count)
-                  (str "fix or left-alone example is flagged:\n" code)))))))))
+            :let [group-id (-> page .getName (str/replace #"\.md$" "") keyword)]]
+      (check-rule-page (.getName page) (slurp page) (get groups group-id)))))
 
 (def ^:private wrong-result-messages
   "The message for an example that does not give the result its label expects."
@@ -601,7 +618,8 @@
   (for [^File page (->> (io/file "docs/rules")
                         .listFiles
                         (filter #(str/ends-with? (.getName ^File %) ".md"))
-                        (concat [(io/file "docs/rules.md") (io/file "README.md")]))
+                        (concat [(io/file "docs/rules.md") (io/file "README.md")
+                                 (io/file "docs/severity.md") (io/file "docs/baseline.md")]))
         :let [page-name (.getName page)]
         block (other-blocks (slurp page))]
     (assoc block
@@ -632,7 +650,8 @@
                     {finding-count :count
                      :keys [warnings]} (findings groups rules {:code code
                                                                :file-type file-type
-                                                               :page-name page-name})]]
+                                                               :page-name page-name
+                                                               :config config})]]
         (is (some? expectation)
             (str "example has no label that starts with flagged or left alone:\n" code))
         (is (empty? (unrelated-parts code))
@@ -669,3 +688,33 @@
                 duplicates (->> headings (map heading-anchor) frequencies (filter #(< 1 (val %))) (map key))]]
     (is (empty? duplicates)
         (str (.getName page) ": headings share anchors GitHub would suffix, so a link misses: " (vec duplicates)))))
+
+(deftest confirmation-documentation-examples
+  (is (empty? (config-problems {:rules {:idioms/* :off
+                                        :cond-else-nil :error}
+                                :fail-level :warning}))
+      "documentation harness validates rule maps and thresholds")
+  (doseq [config [{:rules {:missing :error}}
+                  {:fail-level :off}
+                  {:rules {}
+                   :fail-on []}]]
+    (is (seq (config-problems config))
+        "documentation harness rejects invalid level configuration")))
+
+(deftest docs-example-applies-configured-off-rule
+  (let [text (str/replace-first (slurp "docs/rules/a11y.md")
+                                "```clojure\n;; flagged\n(defn logo"
+                                "```clojure\n;; config {:rules {:a11y/img-alt-missing :off}}\n;; flagged\n(defn logo")
+        rule-group (->> (assemble-groups docs-config true)
+                        (filter #(= :a11y (group/group-id %)))
+                        first)
+        reports (atom [])]
+    (binding [clojure.test/report #(swap! reports conj %)]
+      (check-rule-page "a11y.md" text rule-group))
+    (is (= ["flagged example is not flagged:"]
+           (->> @reports
+                (filter #(= :fail (:type %)))
+                (mapv #(-> % :message str/split-lines first))))
+        "real page checking path rejects disabled flagged example")
+    (is (not-any? #(= :error (:type %)) @reports)
+        "fixture runs without checker errors")))

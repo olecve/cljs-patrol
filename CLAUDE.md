@@ -18,7 +18,7 @@ src/cljs_patrol/
 ├── hiccup.clj          # Shared Hiccup-shape helpers (attrs, tags, result positions)
 ├── style_blocks.clj    # Shared reading of Spade/Garden selector blocks
 ├── baseline.clj        # Baseline identities, read/write, comparison
-├── severity.clj        # Tier classification and --fail-on parsing
+├── severity.clj        # Rule levels and tier classification
 ├── fs.clj              # File discovery and path helpers
 ├── timings.clj         # What --timings records and prints
 ├── groups/             # One namespace per rule group
@@ -164,7 +164,7 @@ Everything that a reader consults **after** deciding lives under `docs/`:
 | `docs/rules.md`         | The index of rule groups, and reading `.clj` under `--experimental-clj`                 |
 | `docs/rules/<group>.md` | What every rule in the group flags, what it leaves alone, and the group's configuration |
 | `docs/baseline.md`      | Snapshotting an existing codebase and blocking only what is new                         |
-| `docs/severity.md`      | Tiers, `--fail-on`, and composing the two                                               |
+| `docs/severity.md`      | Rule levels, fail level and tiers                                                       |
 
 So when a change needs documenting:
 
@@ -220,7 +220,7 @@ the name and signature, skip the docstring — `:missing-docstring` is not enabl
 the params then go inline with the name. Only write one when the docstring conveys something the reader can't derive: a
 non-obvious return contract (e.g. "returns nil vs. empty set has different meaning"), a hidden invariant, an enumerated
 shape, or the reason a conservative choice was made. Restating the name in prose is noise, and so is describing another
-var — "Wraps `severity/count-by-fail-on`" tells the reader to go and read something else.
+var — "Wraps `severity/count-by-level`" tells the reader to go and read something else.
 
 The first three are machine-checked: CI runs the tool on its own sources under `--experimental-clj`, in the "Patrol our
 own sources" step of `.github/workflows/test.yml`. Copy the command from there to run it locally.
@@ -252,19 +252,21 @@ a task.
 ## Adding a New Rule Group
 
 Each group is a record implementing the `RuleGroup` protocol in `group.clj`: `group-id`, `group-name`, `parse-handlers`,
-`analyze`, `summary-lines`, `failed?`, `suggestions`, `rule->tier`, `platforms` and `file-extensions`. A group is for
-ClojureScript (`#{:cljs}`), for Clojure (`#{:clj}`), or mixed (`#{:clj :cljs}`). Only a mixed group may implement
-`RulePlatforms` to narrow individual rules with `rule-platforms`; an override must be a smaller set than the group's,
-and `group/validate-platforms` rejects any other. Otherwise every rule inherits the group default. A group with config
-takes it through a `make-group` fn; see `layout.clj` for a small one.
+`analyze`, `summary-lines`, `failed?`, `suggestions`, `rule->tier`, `default-levels`, `platforms` and `file-extensions`.
+A group is for ClojureScript (`#{:cljs}`), for Clojure (`#{:clj}`), or mixed (`#{:clj :cljs}`). Only a mixed group may
+implement `RulePlatforms` to narrow individual rules with `rule-platforms`; an override must be a smaller set than the
+group's, and `group/validate-platforms` rejects any other. Otherwise every rule inherits the group default. A group with
+config takes it through a `make-group` fn; see `layout.clj` for a small one.
 
-Register the group in `assemble-groups` in `core.clj`. Then, for every rule it adds:
+Register the group in `assemble-groups` in `core.clj`. Rule ids must be unique across groups, including rules with no
+tier; the real catalog test enforces this. Then, for every rule it adds:
 
-- give it a tier in `rule->tier` and list it under that tier in `docs/severity.md`
+- give it an explicit default in `default-levels`, a tier in `rule->tier` and list it under that tier in
+  `docs/severity.md`
 - give it a baseline identity in one of the rule sets at the top of `baseline.clj`; `baseline_test.clj` fails for a rule
   that has none
-- if it holds on `.clj`, add it to the `--fail-on` list of the "Patrol our own sources" step in `test.yml`, or it will
-  not gate
+- if it holds on `.clj`, add it to the `--rules` map of the "Patrol our own sources" step in `test.yml`, or it will not
+  gate
 - document it on its group's page under `docs/rules/`, examples first (see Documentation); a new group gets a new page,
   a line in the `docs/rules.md` index, and one line in the README's rule-group list
 
@@ -281,7 +283,8 @@ Register the group in `assemble-groups` in `core.clj`. Then, for every rule it a
 - **Analyze phase:** Each group cross-references declarations vs. usages to compute unused/phantom sets.
 - **Namespace resolution:** `parser/resolve-kw` handles `::alias/name`, `::local`, and `:plain` keywords using per-file
   alias maps extracted from `ns` forms.
-- **Dynamic sites:** Dispatch/subscribe calls with non-literal keywords are collected separately for manual review and
-  do not trigger a failure.
+- **Dynamic sites:** Dispatch/subscribe calls with non-literal keywords have no tier and default to `:info` for manual
+  review. They block when their current level meets the fail level. In baseline comparisons, only new findings can
+  block, including at the default `:info` fail level.
 - **VS Code links:** Both console and HTML reports include `vscode://file/<abs-path>:<line>` links for one-click
   navigation.

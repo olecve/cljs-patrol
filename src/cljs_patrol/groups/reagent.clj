@@ -920,6 +920,16 @@
      :remounting-branch :bugs
      :controlled-input-dispatch :bugs
      :inline-handler-logic :cleanup})
+  (default-levels [_]
+    {:defclass-as-sole-attr :warning
+     :redundant-into-hiccup :warning
+     :empty-fragment-props :warning
+     :redundant-fragment :warning
+     :inline-component :warning
+     :discarded-hiccup :error
+     :remounting-branch :warning
+     :controlled-input-dispatch :warning
+     :inline-handler-logic :warning})
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 

@@ -43,9 +43,10 @@ Every code block in the rule docs is a test, and a label comment starts each exa
   Each form group after the first must use a name that an earlier form group defines. If it does not, it is a different
   example with no label, and the test fails.
 - **A config block must be a config.** A block that is one map with keyword keys, or an `edn` block, is a config. Each
-  key must name a group or a top-level config key, a `:fail-on` value must name tiers or rules, and no group may refuse
-  the config. These checks cannot see an option that a group ignores, such as a wrong key inside the map of a group. The
-  test runs the same checks on each `;; config` line.
+  key must name a group or a top-level config key. A `:rules` map must use known rule, group or tier keys and valid
+  levels; `:fail-level` must be valid, and removed settings are errors. No group may refuse the config. These checks
+  cannot see an option that a group ignores, such as a wrong key inside the map of a group. The test runs the same
+  checks on each `;; config` line.
 
 An example block:
 
@@ -100,20 +101,20 @@ The reasons for these choices:
 
 ### When the test fails
 
-| Message                                                         | Fix                                                                                                                                                                    |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `flagged example is not flagged`                                | Change the example so that the rule flags it, or change its label.                                                                                                     |
-| `left-alone example is flagged` or `fix or left-alone …`        | Change the example, or the rule. The example can also need a `;; config` line.                                                                                         |
-| `example spans a blank line, but a part uses nothing …`         | Put a label above the form group, or remove the blank line if the forms are one case.                                                                                  |
-| `example has no label that starts with flagged or left alone`   | Start the first label of the block with `flagged`, `left alone` or `fix`.                                                                                              |
-| `config block fails the config checks` or `config line fails …` | Use a group name, such as `:a11y`, or a top-level key, such as `:baseline`. Make `:fail-on` name tiers or rules. Read the message for a group that refuses the config. |
-| `no group runs the examples of …`                               | Add the page to `page-groups` in the test.                                                                                                                             |
-| `every rule shows code it flags`                                | Give the rule section a first block with a `;; flagged` part.                                                                                                          |
-| `every rule the group declares has a section …`                 | Add a section with a key line for the rule, or fix the rule key in the key line.                                                                                       |
-| `a link in the key line points at no heading`                   | Point the link at a heading of the same page.                                                                                                                          |
-| `every page is named after a group`                             | Name the page after a group, such as `a11y.md`.                                                                                                                        |
-| `code block holds no example`                                   | Add an example, or make the block a config.                                                                                                                            |
-| `… does not parse`                                              | Fix the code. The message shows what the run wrote to stderr.                                                                                                          |
+| Message                                                         | Fix                                                                                                                                                                                                 |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flagged example is not flagged`                                | Change the example so that the rule flags it, or change its label.                                                                                                                                  |
+| `left-alone example is flagged` or `fix or left-alone …`        | Change the example, or the rule. The example can also need a `;; config` line.                                                                                                                      |
+| `example spans a blank line, but a part uses nothing …`         | Put a label above the form group, or remove the blank line if the forms are one case.                                                                                                               |
+| `example has no label that starts with flagged or left alone`   | Start the first label of the block with `flagged`, `left alone` or `fix`.                                                                                                                           |
+| `config block fails the config checks` or `config line fails …` | Use a group name, such as `:a11y`, or a top-level key, such as `:baseline`. Make `:rules` map known rule, group or tier keys to valid levels. Read the message for a group that refuses the config. |
+| `no group runs the examples of …`                               | Add the page to `page-groups` in the test.                                                                                                                                                          |
+| `every rule shows code it flags`                                | Give the rule section a first block with a `;; flagged` part.                                                                                                                                       |
+| `every rule the group declares has a section …`                 | Add a section with a key line for the rule, or fix the rule key in the key line.                                                                                                                    |
+| `a link in the key line points at no heading`                   | Point the link at a heading of the same page.                                                                                                                                                       |
+| `every page is named after a group`                             | Name the page after a group, such as `a11y.md`.                                                                                                                                                     |
+| `code block holds no example`                                   | Add an example, or make the block a config.                                                                                                                                                         |
+| `… does not parse`                                              | Fix the code. The message shows what the run wrote to stderr.                                                                                                                                       |
 
 ## Options
 

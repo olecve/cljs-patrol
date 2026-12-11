@@ -399,6 +399,13 @@
      :consecutive-self-selectors :bugs
      :spade-ampersand-not-at-start :bugs
      :spade-keyword-combinator-selector :bugs})
+  (default-levels [_]
+    {:unused-styles :error
+     :defattrs-as-data :warning
+     :pseudo-in-main-map :error
+     :consecutive-self-selectors :error
+     :spade-ampersand-not-at-start :error
+     :spade-keyword-combinator-selector :error})
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
