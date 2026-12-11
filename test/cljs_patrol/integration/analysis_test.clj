@@ -2,6 +2,7 @@
   (:require
    [cljs-patrol.core :as core]
    [cljs-patrol.disk :as disk]
+   [cljs-patrol.group :as group]
    [cljs-patrol.groups.re-frame :as re-frame]
    [cljs-patrol.groups.reagent :as reagent]
    [cljs-patrol.groups.spade :as spade]
@@ -9,6 +10,16 @@
 
 (def ^:private fixture-dir "test-projects/re-frame-spade-app/src/webapp")
 (def ^:private all-groups [re-frame/group spade/group reagent/group])
+
+(deftest spade-handler-shared-by-groups-runs-once
+  (let [handle-list (:handle-list (group/parse-handlers spade/group))]
+    (with-redefs [spade/handle-list (fn [& args] (apply handle-list args))]
+      (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) all-groups)]
+        (is (= [:webapp.styles/merged-attrs]
+               (->> (nth group-results 1)
+                    :defattrs-as-data
+                    (map :kw)))
+            "spade declarations collected once when spade handler is replaced after load")))))
 
 (deftest full-analysis-test
   (let [{:keys [group-results]} (core/run (disk/typed-path fixture-dir) all-groups)

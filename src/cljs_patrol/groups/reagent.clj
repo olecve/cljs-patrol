@@ -608,9 +608,6 @@
        :usages []
        :dynamics []})))
 
-(def ^:private spade-handle-list
-  (get (group/parse-handlers spade/group) :handle-list))
-
 (defn- handle-into
   "Emit a :redundant-into-hiccup finding when `loc` matches the anti-pattern."
   [loc ns-info file]
@@ -870,7 +867,7 @@
   group/RuleGroup
   (group-id [_] :reagent)
   (group-name [_] "Reagent")
-  (parse-handlers [_] {:handle-list [spade-handle-list handle-into handle-let handle-discarded-hiccup handle-remounting-branch]
+  (parse-handlers [_] {:handle-list [(:handle-list (group/parse-handlers spade/group)) handle-into handle-let handle-discarded-hiccup handle-remounting-branch]
                        :handle-vector handle-vector})
   (analyze [_ data] (analyze* data))
   (summary-lines [_ result] (summary-lines* result))

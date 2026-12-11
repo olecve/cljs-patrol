@@ -161,9 +161,6 @@
     (when (< 1 (count children))
       (source-snippet (last children)))))
 
-(def ^:private spade-handle-list
-  (get (group/parse-handlers spade/group) :handle-list))
-
 (defn- button-style-props [info loc ns-info file]
   (let [slot (second (parser/written-child-locs loc))]
     (when (and (= :dynamic (:kind info))
@@ -173,7 +170,7 @@
                (button-missing-type? {:kind :map
                                       :attrs {:class nil}}
                                      loc :button ns-info))
-      (-> (spade-handle-list slot ns-info file) :usages first :kw))))
+      (-> ((:handle-list (group/parse-handlers spade/group)) slot ns-info file) :usages first :kw))))
 
 (def ^:private non-interactive-tags
   "HTML tags that carry no built-in click / keyboard semantics.
@@ -2512,7 +2509,7 @@
                                             result)]
                           (when-not (hiccup/re-frame-vector? loc ns-info)
                             result))))
-     :handle-list [spade-handle-list
+     :handle-list [(:handle-list (group/parse-handlers spade/group))
                    (fn [loc _ns-info _file]
                      (file-literals loc))]})
   (analyze [_ data] (analyze* data))
