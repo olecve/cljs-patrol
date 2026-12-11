@@ -182,7 +182,7 @@
     (is (re-find #"bugs:" output))
     (is (re-find #"deprecations:" output))
     (is (re-find #"cleanup:" output))
-    (is (re-find #"info-only" output))
+    (is (re-find #"no tier:" output))
     (is (re-find #":duplicate-subs" output))
     (is (re-find #":dynamic-sites" output))))
 
@@ -342,3 +342,14 @@
           "mode selects default fail level")
       (is (= label (severity/label policy :dynamic-sites))
           "info label follows threshold"))))
+
+(deftest untiered-listing-allows-every-current-level
+  (doseq [level [:off :info :warning :error]
+          :let [policy (severity/policy [re-frame/group] {:rules {:dynamic-sites level}} {} false)
+                output (severity/format-rules (severity/list-rules [re-frame/group] policy))]]
+    (is (str/includes? output "no tier:")
+        "untiered section states absence of tier")
+    (is (str/includes? output (str ":re-frame/dynamic-sites default :info current " level))
+        "listing distinguishes default from current level")
+    (is (not (str/includes? output "info-only"))
+        "listing makes no info-only claim")))

@@ -295,25 +295,57 @@
       (is (str/includes? (memory-fs/read-text report-file) "New: 1 blocking, 0 warnings.")
           "default baseline run counts every new finding"))))
 
-(deftest default-html-badges-distinguish-info-and-new-findings
+(deftest default-plain-html-info-has-no-blocking-badge
+  (with-open [file-system (memory-fs/unix)]
+    (let [report-file (memory-fs/path file-system "/work/levels.html")
+          results [{:source-dir (memory-fs/path file-system "src")
+                    :group-results [{:dynamic-sites [form-item]}]}]]
+      (html/write-report [re-frame/group] results report-file)
+      (is (not (str/includes? (memory-fs/read-text report-file) ">BLOCKING<"))
+          "default plain info does not block"))))
+
+(deftest default-baseline-html-info-blocks-when-new
   (with-open [file-system (memory-fs/unix)]
     (let [report-file (memory-fs/path file-system "/work/levels.html")
           base (memory-fs/path file-system "src")
           results [{:source-dir base
                     :group-results [{:dynamic-sites [form-item]}]}]
           identities #{(baseline/issue->identity :dynamic-sites form-item base)}]
-      (html/write-report [re-frame/group] results report-file)
-      (is (not (str/includes? (memory-fs/read-text report-file) ">BLOCKING<"))
-          "default plain info does not block")
       (html/write-baseline-report [re-frame/group] results report-file identities 0)
       (is (str/includes? (memory-fs/read-text report-file) ">BLOCKING<")
-          "default baseline info blocks when new")
-      (html/write-baseline-report [re-frame/group]
-                                  [{:source-dir base
-                                    :group-results [{:dynamic-sites [form-item (assoc form-item :row 9)]}]}]
-                                  report-file identities 0)
-      (is (str/includes? (memory-fs/read-text report-file) ">BLOCKING<")
-          "mixed new and present section still has blocking finding"))))
+          "default baseline info blocks when new"))))
+
+(deftest mixed-new-and-present-html-counts-and-rows
+  (with-open [file-system (memory-fs/unix)]
+    (let [report-file (memory-fs/path file-system "/work/levels.html")
+          base (memory-fs/path file-system "src")
+          identities #{(baseline/issue->identity :dynamic-sites form-item base)}]
+      (doseq [[fail-level blocking warnings] [[:info 1 0] [:error 0 1]]
+              :let [policy (severity/policy [re-frame/group] {:fail-level fail-level} {} true)]]
+        (html/write-baseline-report [re-frame/group]
+                                    [{:source-dir base
+                                      :group-results [{:dynamic-sites [form-item (assoc form-item :row 9)]}]}]
+                                    report-file identities 0 policy blocking warnings)
+        (let [page (memory-fs/read-text report-file)
+              rows (map second (re-seq #"<tr class=\"(?:new-issue|baseline-issue)\">(.*?)</tr>" page))]
+          (is (= (= :info fail-level) (str/includes? page ">BLOCKING<"))
+              "mixed section badge follows new finding threshold")
+          (is (str/includes? page "Dynamic sites (2)")
+              "section count includes new and present rows")
+          (is (str/includes? page (str "New: " blocking " blocking, " warnings " warnings."))
+              "full summary counts only new row")
+          (is (= [(str "<td>(rf/dispatch [::ev])</td><td><a href=\"vscode://file/"
+                       (.toAbsolutePath (memory-fs/path file-system (:file form-item)))
+                       ":7\">src/views.cljs</a></td><td>7</td>")
+                  (str "<td>(rf/dispatch [::ev])</td><td><a href=\"vscode://file/"
+                       (.toAbsolutePath (memory-fs/path file-system (:file form-item)))
+                       ":9\">src/views.cljs</a></td><td>9</td>")]
+                 rows)
+              "both rows retain form file and line without info or warning labels")
+          (is (= 1 (count (re-seq #"class=\"new-issue\"" page)))
+              "one row is marked new")
+          (is (= 1 (count (re-seq #"class=\"baseline-issue\"" page)))
+              "one row is marked present"))))))
 
 (deftest empty-rule-section-has-no-blocking-badge
   (with-open [file-system (memory-fs/unix)]

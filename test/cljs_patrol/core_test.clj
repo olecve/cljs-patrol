@@ -1156,3 +1156,33 @@
     (doseq [flag ["--fail-on" "--disable-rules"]]
       (is (not (str/includes? out flag))
           "help omits removed option"))))
+
+(deftest baseline-html-counts-rows-with-shared-identity
+  (with-review-project "(ns view)\n(defn first-image [] [:img])\n(defn second-image [] [:img])"
+    (fn [src dir]
+      (let [report (str dir "/report.html")]
+        (baseline/write-baseline (disk/path src ".cljs-patrol/baseline.edn") #{})
+        (with-redefs [core/report-file report]
+          (is (= 1 (:exit (run-main "--only" "a11y" "--baseline" "--output" "html" src)))
+              "new images block baseline run"))
+        (let [page (slurp report)]
+          (is (= 2 (count (re-seq #"class=\"new-issue\"" page)))
+              "both image rows are new")
+          (is (str/includes? page "New: 2 blocking, 0 warnings.")
+              "summary counts rows sharing one identity"))))))
+
+(deftest repeated-fail-level-validates-earlier-value
+  (let [{:keys [exit out]} (run-main "--fail-level" "typo" "--fail-level" "error" "--list-rules")]
+    (is (= 1 exit)
+        "later valid threshold cannot hide invalid occurrence")
+    (is (str/includes? out "Unknown fail level: typo. Valid values: error, info, warning")
+        "error names invalid threshold and valid alternatives")))
+
+(deftest repeated-rules-validates-earlier-value
+  (let [{:keys [exit out]} (run-main "--rules" "{:missing :error}" "--rules" "{}" "--list-rules")]
+    (is (= 1 exit)
+        "later valid map cannot hide invalid occurrence")
+    (is (str/includes? out "Unknown rule key: :missing. Valid values:")
+        "error names invalid rule key")
+    (is (str/includes? out ":a11y/img-alt-missing")
+        "error lists valid rule keys")))

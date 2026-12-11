@@ -343,7 +343,7 @@ effect.
 
 ### Dynamic dispatch/subscribe sites
 
-`dynamic-sites` · default `:info` · key `:re-frame/dynamic-sites` · info-only — A dispatch or subscribe with a computed
+`dynamic-sites` · default `:info` · key `:re-frame/dynamic-sites` · no tier — A dispatch or subscribe with a computed
 keyword, listed for review at `:info` by default.
 
 ```clojure

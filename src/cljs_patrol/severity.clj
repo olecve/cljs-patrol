@@ -164,7 +164,7 @@
          :let [entries (get tiered tier)]
          :when (seq entries)
          line (concat [(str "\n" (if (= tier :info-only)
-                                   "info-only:"
+                                   "no tier:"
                                    (str (name tier) ":")))]
                       (for [{:keys [rule key group platforms suggestion docs disabled? default-level level]} entries]
                         (cond-> (format "  %-25s (%s)  [%-9s]  %s"

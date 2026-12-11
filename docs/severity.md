@@ -116,7 +116,7 @@ here. Update configs and CI commands in the same release:
 | `--disable-rules unused-styles`                 | `--rules '{:spade/unused-styles :off}'`                                                               |
 | `{:fail-on [:bugs]}`                            | `{:rules {:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning} :fail-level :error}`  |
 | `--fail-on bugs`                                | `--rules '{:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning}' --fail-level error` |
-| `{:fail-on []}` or `--fail-on ''`               | Remove the setting to keep the plain and baseline fail-level defaults.                                |
+| `{:fail-on []}`                                 | Remove the setting to keep the plain and baseline fail-level defaults.                                |
 | `{:disabled-rules #{}}` or `--disable-rules ''` | Remove the setting if no configured disabled rules need restoring.                                    |
 
 The new settings select levels directly. Tiers not named stay at their default level unless a group or rule setting
@@ -124,6 +124,16 @@ changes it. Setting only `:tier/bugs :error` therefore does not reproduce the ol
 rules such as `unused-styles` still default to `:error`. The table explicitly lowers the other tiers. A selected tier
 with no enabled rules previously fell back to the run's default checks; choose the intended levels explicitly for that
 case. Rule ids are unique across groups, and bare keys name one rule.
+
+An empty old `--fail-on ''` flag also replaced a nonempty configured `:fail-on` and restored the run's default checks.
+Deleting that flag after migrating the config leaves the configured levels in effect and can change the exit status. For
+that invocation, omit the migrated `:rules` and `:fail-level` settings from its config to use the defaults. If the
+migrated config must stay, override the affected rules with their documented default levels and pass
+`--fail-level error` for a plain run or `--fail-level info` for a baseline run. For the `:fail-on [:bugs]` config in the
+table, restore individual rules to their documented defaults rather than using tier keys, because defaults differ within
+each tier. For example, to keep a plain run blocking on an unused Spade style with that migrated config, write
+`--rules '{:spade/unused-styles :error}' --fail-level error`; restore other affected rules too if they run. An empty
+flag with no configured selection can simply be removed.
 
 The old `--disable-rules` replaced the configured set, including when its value was empty. `--rules` merges per key:
 configured entries omitted by the flag stay in effect. Restore any configured rules that the old flag left enabled. For

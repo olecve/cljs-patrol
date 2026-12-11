@@ -104,9 +104,13 @@
                     (map keyword)
                     set)]
    [nil "--rules EDN" "Rule levels as an EDN map; merges with configured :rules"
-    :parse-fn #(read-rules %)]
+    :parse-fn #(read-rules %)
+    :assoc-fn (fn [options k rules]
+                (assoc options k (severity/resolve-rules (severity/rule-catalog (assemble-groups {} false)) rules)))]
    [nil "--fail-level LEVEL" "Lowest blocking level: info, warning or error"
-    :parse-fn keyword]
+    :parse-fn keyword
+    :assoc-fn (fn [options k level]
+                (assoc options k (:fail-level (severity/policy [] {} {:fail-level level} false))))]
    [nil "--output FORMAT" "Output format: html, edn, or markdown"
     :parse-fn keyword]
    [nil "--files FILES" "Limit results to these files (comma-separated)"
@@ -370,10 +374,17 @@
         :edn (edn-reporter/print-baseline-report
               sources new-issues present fixed exit-code
               policy rule->tier)
-        :html (let [blocking-count (->> new-issues
-                                        (filter #(severity/blocking? policy (:rule %)))
+        :html (let [new-rows (for [{:keys [source-dir group-results]} run-results
+                                   result group-results
+                                   [rule items] result
+                                   :when (sequential? items)
+                                   item items
+                                   :when (contains? new-issues (baseline/issue->identity rule item (fs/absolute source-dir)))]
+                               rule)
+                    blocking-count (->> new-rows
+                                        (filter #(severity/blocking? policy %))
                                         count)
-                    warning-count (- (count new-issues) blocking-count)]
+                    warning-count (- (count new-rows) blocking-count)]
                 (html-reporter/write-baseline-report
                  enabled-groups run-results (:report-path opts)
                  new-issues (count fixed)

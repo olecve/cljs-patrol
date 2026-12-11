@@ -163,4 +163,32 @@
     (is (= 1 (:blocking-count report))
         "default error alone counts as blocking")
     (is (= 2 (:warning-count report))
-        "default warning and info count as nonblocking")))
+        "default warning and info count as nonblocking")
+    (is (= {:unused-subs [(assoc kw-item :file (-> kw-item :file disk/path .toAbsolutePath str))]
+            :phantom-subs [(assoc kw-item :file (-> kw-item :file disk/path .toAbsolutePath str))]
+            :dynamic-sites [{:form "(dispatch [event])"
+                             :file (str (.toAbsolutePath (disk/path "src/view.cljs")))
+                             :row 1}]}
+           (get-in report [:results :re-frame]))
+        "plain findings retain exact shape without level labels")))
+
+(deftest baseline-partitions-have-no-finding-level-labels
+  (let [new {:rule :dynamic-sites
+             :file "view.cljs"
+             :line 1
+             :form "(dispatch [event])"}
+        present (assoc new :line 2)
+        fixed (assoc new :line 3)
+        policy (severity/policy [re-frame/group] {} {} true)
+        report (edn/read-string
+                (with-out-str
+                  (edn-reporter/print-baseline-report [(disk/typed-path "src")] #{new} #{present} #{fixed} 1
+                                                      policy (severity/collect-rule->tier [re-frame/group]))))]
+    (is (= [(assoc new :tier nil)] (:new-issues report))
+        "new partition retains exact identity shape without level label")
+    (is (= [(assoc present :tier nil)] (:baseline-issues report))
+        "present partition retains exact identity shape without level label")
+    (is (= [(assoc fixed :tier nil)] (:fixed-issues report))
+        "fixed partition retains exact identity shape without level label")
+    (is (= [1 0] ((juxt :blocking-count :warning-count) report))
+        "baseline totals count only new findings")))
