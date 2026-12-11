@@ -10,7 +10,6 @@
    [cljs-patrol.groups.spade :as spade]
    [cljs-patrol.groups.tests :as tests]
    [cljs-patrol.memory-fs :as memory-fs]
-   [cljs-patrol.reporters.html :as html]
    [cljs-patrol.severity :as severity]
    [cljs-patrol.temp-dir :as temp-dir]
    [cljs-patrol.temp-project :as temp-project]
@@ -950,15 +949,14 @@
     (fn [src _]
       (with-redefs [baseline/collect-identities (constantly #{})]
         (run-main "--only" "spade" "--baseline-write" src))
-      (let [counts (atom nil)]
-        (with-redefs [html/write-baseline-report (fn [_ _ _ _ _ _ blocking warnings]
-                                                   (reset! counts [blocking warnings]))]
+      (let [report (str src "/report.html")]
+        (with-redefs [core/report-file report]
           (let [{:keys [exit]} (run-main "--only" "spade" "--baseline" "--output" "html"
                                          "--rules" "{:spade/unused-styles :warning}" "--fail-level" "error" src)]
             (is (= 1 exit)
                 "new default error still fails baseline run")
-            (is (= [1 2] @counts)
-                "html receives blocking count and remaining warning count")))))))
+            (is (str/includes? (slurp report) "New: 1 blocking, 2 warnings.")
+                "html computes blocking count and remaining warning count")))))))
 
 (defn- with-review-project [source f]
   (temp-dir/with-dir "cljs-patrol-rule-levels"

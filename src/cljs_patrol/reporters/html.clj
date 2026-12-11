@@ -268,9 +268,19 @@
 (defn write-baseline-report
   ([enabled-groups run-results output-path new-identities fixed-count]
    (write-baseline-report enabled-groups run-results output-path
-                          new-identities fixed-count (severity/policy enabled-groups {} {} true) (count new-identities) 0))
-  ([enabled-groups run-results ^Path output-path new-identities fixed-count
-    policy blocking-count warning-count]
-   (write-html output-path
-               (render-baseline-html (fs/file-system-of output-path) enabled-groups run-results new-identities fixed-count
-                                     policy blocking-count warning-count))))
+                          new-identities fixed-count (severity/policy enabled-groups {} {} true)))
+  ([enabled-groups run-results ^Path output-path new-identities fixed-count policy]
+   (let [new-rows (for [{:keys [source-dir group-results]} run-results
+                        result group-results
+                        [rule items] result
+                        :when (sequential? items)
+                        item items
+                        :when (contains? new-identities (baseline/issue->identity rule item (fs/absolute source-dir)))]
+                    rule)
+         blocking-count (->> new-rows
+                             (filter #(severity/blocking? policy %))
+                             count)
+         warning-count (- (count new-rows) blocking-count)]
+     (write-html output-path
+                 (render-baseline-html (fs/file-system-of output-path) enabled-groups run-results new-identities fixed-count
+                                       policy blocking-count warning-count)))))

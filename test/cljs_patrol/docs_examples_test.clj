@@ -538,12 +538,10 @@
   (is (empty? (unrelated-parts "(defn- face [] [:span \"x\"])\n\n(defn button [] [:button [face]])"))
       "part that uses a name defined above belongs to the example"))
 
-(defn- check-rule-page [page-name text rule-group]
+(defn- check-rule-sections [page-name text rule-group]
   (let [group-id (group/group-id rule-group)
         sections (rule-sections text)]
     (testing page-name
-      (is (some? rule-group)
-          "every page is named after a group")
       (is (= (declared-rules rule-group) (->> sections
                                               (map :rule)
                                               set))
@@ -583,6 +581,23 @@
                 (str "fix or left-alone example does not parse:\n" code "\n" warnings))
             (is (zero? count)
                 (str "fix or left-alone example is flagged:\n" code))))))))
+
+(defn- check-rule-page [page-name text rule-group]
+  (testing page-name
+    (is (some? rule-group)
+        "every page is named after a group"))
+  (when rule-group
+    (check-rule-sections page-name text rule-group)))
+
+(deftest misnamed-rule-page-reports-missing-group
+  (let [reports (atom [])]
+    (binding [clojure.test/report #(swap! reports conj (assoc % :contexts clojure.test/*testing-contexts*))]
+      (check-rule-page "a11yy.md" (slurp "docs/rules/a11y.md") nil))
+    (is (= [{:type :fail
+             :message "every page is named after a group"
+             :contexts '("a11yy.md")}]
+           (mapv #(select-keys % [:type :message :contexts]) @reports))
+        "misnamed page reports its name and skips group checks")))
 
 (deftest rule-examples-match-the-tool
   (let [groups (into {} (map (juxt group/group-id identity)) (assemble-groups docs-config true))

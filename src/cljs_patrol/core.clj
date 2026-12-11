@@ -374,21 +374,10 @@
         :edn (edn-reporter/print-baseline-report
               sources new-issues present fixed exit-code
               policy rule->tier)
-        :html (let [new-rows (for [{:keys [source-dir group-results]} run-results
-                                   result group-results
-                                   [rule items] result
-                                   :when (sequential? items)
-                                   item items
-                                   :when (contains? new-issues (baseline/issue->identity rule item (fs/absolute source-dir)))]
-                               rule)
-                    blocking-count (->> new-rows
-                                        (filter #(severity/blocking? policy %))
-                                        count)
-                    warning-count (- (count new-rows) blocking-count)]
+        :html (do
                 (html-reporter/write-baseline-report
                  enabled-groups run-results (:report-path opts)
-                 new-issues (count fixed)
-                 policy blocking-count warning-count)
+                 new-issues (count fixed) policy)
                 (println (str "Report written to " (:report-path opts))))
         (let [{:keys [findings present]} (baseline-console-rows enabled-groups run-results new-issues policy
                                                                 (:quiet-baseline opts))]

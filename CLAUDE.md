@@ -284,6 +284,7 @@ tier; the real catalog test enforces this. Then, for every rule it adds:
 - **Namespace resolution:** `parser/resolve-kw` handles `::alias/name`, `::local`, and `:plain` keywords using per-file
   alias maps extracted from `ns` forms.
 - **Dynamic sites:** Dispatch/subscribe calls with non-literal keywords have no tier and default to `:info` for manual
-  review. They block when their current level meets the fail level, including the default `:info` in baseline runs.
+  review. They block when their current level meets the fail level. In baseline comparisons, only new findings can
+  block, including at the default `:info` fail level.
 - **VS Code links:** Both console and HTML reports include `vscode://file/<abs-path>:<line>` links for one-click
   navigation.

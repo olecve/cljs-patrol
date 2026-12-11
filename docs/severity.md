@@ -127,8 +127,11 @@ case. Rule ids are unique across groups, and bare keys name one rule.
 
 An empty old `--fail-on ''` flag also replaced a nonempty configured `:fail-on` and restored the run's default checks.
 Deleting that flag after migrating the config leaves the configured levels in effect and can change the exit status. For
-that invocation, omit the migrated `:rules` and `:fail-level` settings from its config to use the defaults. If the
-migrated config must stay, override the affected rules with their documented default levels and pass
+that invocation, remove only the `:rules` entries migrated from `:fail-on` and its migrated `:fail-level` setting to use
+the defaults. Keep the `:off` entries migrated from `:disabled-rules`. For example, with the old config
+`{:fail-on [:bugs] :disabled-rules #{:unused-styles}}`, the invocation with `--fail-on ''` becomes a run with
+`{:rules {:spade/unused-styles :off}}`: an unused style stays unreported and a plain run exits 0. If the migrated config
+must stay, override the affected rules with their documented default levels, retain the disabled rules and pass
 `--fail-level error` for a plain run or `--fail-level info` for a baseline run. For the `:fail-on [:bugs]` config in the
 table, restore individual rules to their documented defaults rather than using tier keys, because defaults differ within
 each tier. For example, to keep a plain run blocking on an unused Spade style with that migrated config, write
