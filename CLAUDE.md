@@ -85,12 +85,24 @@ Every branch a change adds needs a test that fails when the branch breaks. The m
 [mutacio-clj](https://github.com/olecve/mutacio-clj) checks that: it plants one small bug at a time in the code under
 test and runs the tests that call that code. The `:mutate` alias in `deps.edn` gets it as a git dependency.
 
+Run it in two steps:
+
 ```bash
-clojure -M:clj-kondo-deps:test:mutate cljs-patrol.groups.reagent -s main
+# 1. While iterating: the changed definitions, with the namespace's own tests only. Seconds.
+clojure -M:clj-kondo-deps:test:mutate cljs-patrol.groups.reagent -d changed-fn -t cljs-patrol.groups.reagent-test
+
+# 2. Once, for the definitions that survived step 1: the same with every test. A few minutes.
+clojure -M:clj-kondo-deps:test:mutate cljs-patrol.groups.reagent -d changed-fn
 ```
 
-With no `-t`, it loads every test namespace under `test/`; some need clj-kondo, hence `:clj-kondo-deps`.
-[`docs/mutation-testing.md`](docs/mutation-testing.md) links to the runner's guide and reference.
+Step 2 matters because a test in another namespace, often an integration test, may kill a mutant that the own tests
+miss. A mutant that step 2 kills but step 1 does not needs a test in the namespace's own test file, or a reason why not.
+`-s main` in place of `-d` takes every line the branch changed.
+
+With no `-t`, the runner loads every test namespace under `test/`; some need clj-kondo, hence `:clj-kondo-deps`. A rerun
+with no changed file reuses the stored baseline. Run with `--fresh` after a change it cannot see: the JDK, JVM
+properties, environment variables or files the tests read. [`docs/mutation-testing.md`](docs/mutation-testing.md) links
+to the runner's guide and reference.
 
 While iterating on a change, add `--iterate`: it reuses earlier outcomes. A plain run tests every mutant again after any
 file change. `--iterate` trusts a kill even after the test that made it changed, so run once without it before a commit.
