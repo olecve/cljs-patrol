@@ -80,7 +80,7 @@
 (deftest failed?-test
   (testing "order findings never fail the run on their own"
     (is (not (group/failed? css-order/group {:css-property-order-outside-in [order-finding]}))
-        "ordering is style hygiene; gate it with --fail-on when you want it blocking")))
+        "ordering is style hygiene; gate it with --rules when you want it blocking")))
 
 (deftest rule->tier-test
   (is (= :cleanup (:css-property-order-outside-in (group/rule->tier css-order/group)))))

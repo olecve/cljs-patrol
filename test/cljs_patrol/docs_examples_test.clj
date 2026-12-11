@@ -238,9 +238,10 @@
 
 (defn- findings
   "Analyze code as the only file of a project, and return the finding count of `rules` and what the run warned."
-  [rule-groups rules {:keys [code file-type page-name]}]
+  [rule-groups rules {:keys [code file-type page-name config]}]
   (let [extension (str "." file-type)
-        applicable (filter #(contains? (group/file-extensions %) extension) rule-groups)]
+        applicable (filter #(contains? (group/file-extensions %) extension) rule-groups)
+        policy (severity/policy (assemble-groups {} false) config {} false)]
     (when (empty? applicable)
       (throw (ex-info (str page-name ": " extension " example has no group that reads " extension ":\n" code)
                       {:file-type file-type
@@ -255,6 +256,7 @@
                                                      rule-group
                                                      {(str (if test-ns? "core_test" "core") extension) source})]]
                  {:count (->> rules
+                              (remove (severity/off-rules policy))
                               (map #(count (get results %)))
                               (reduce +))
                   :warnings (str/replace errors #"(?m)^Analyzing .*\n?" "")})]
@@ -265,7 +267,7 @@
 
 (def ^:private top-level-config-keys
   "Config keys that name no group."
-  #{:baseline :disabled-rules :experimental-clj :fail-on :rules :fail-level})
+  #{:baseline :experimental-clj :rules :fail-level})
 
 (def ^:private page-groups
   "The groups the labeled examples of a page run under, for a page not named after one group."
@@ -306,7 +308,7 @@
                     examples)))
 
 (defn- config-problems
-  "Return what is wrong with a config: an unknown key, a `:fail-on` that names nothing, or a group that refuses it.
+  "Return what is wrong with a config: an unknown key, an invalid rule policy, or a group that refuses it.
 
   The checks cannot see an option a group ignores, such as a misspelled key inside a group's map."
   [config]
@@ -314,12 +316,9 @@
         config-keys (->> default-groups
                          (map group/group-id)
                          (into top-level-config-keys))
-        rule->tier (severity/collect-rule->tier default-groups)
         unknown-keys (->> config
                           keys
                           (remove config-keys))
-        fail-on-error (when (contains? config :fail-on)
-                        (:error (severity/parse-fail-on (:fail-on config) rule->tier)))
         group-error (try
                       (assemble-groups config false)
                       (binding [*err* (java.io.StringWriter.)]
@@ -329,7 +328,6 @@
                         (ex-message e)))]
     (cond-> []
       (seq unknown-keys) (conj (str "keys that name no group: " (vec unknown-keys)))
-      fail-on-error (conj fail-on-error)
       group-error (conj group-error))))
 
 (defn- declared-rules
@@ -578,7 +576,7 @@
             (doseq [{:keys [code]
                      :as example} flagged
                     :let [{:keys [count warnings]} (findings [rule-group] #{rule}
-                                                             (assoc example :page-name (.getName page)))]]
+                                                             (assoc example :page-name (.getName page) :config config))]]
               (is (str/blank? warnings)
                   (str "flagged example does not parse:\n" code "\n" warnings))
               (is (pos? count)
@@ -586,7 +584,7 @@
             (doseq [{:keys [code]
                      :as example} (concat fix left-alone)
                     :let [{:keys [count warnings]} (findings [rule-group] #{rule}
-                                                             (assoc example :page-name (.getName page)))]]
+                                                             (assoc example :page-name (.getName page) :config config))]]
               (is (str/blank? warnings)
                   (str "fix or left-alone example does not parse:\n" code "\n" warnings))
               (is (zero? count)
@@ -635,7 +633,8 @@
                     {finding-count :count
                      :keys [warnings]} (findings groups rules {:code code
                                                                :file-type file-type
-                                                               :page-name page-name})]]
+                                                               :page-name page-name
+                                                               :config config})]]
         (is (some? expectation)
             (str "example has no label that starts with flagged or left alone:\n" code))
         (is (empty? (unrelated-parts code))
@@ -684,3 +683,14 @@
                    :fail-on []}]]
     (is (seq (config-problems config))
         "documentation harness rejects invalid level configuration")))
+
+(deftest docs-example-applies-configured-off-rule
+  (let [section (first (rule-sections (str "## Image\n\n`img-alt-missing` · default `:error` · key `:a11y/img-alt-missing`\n\n"
+                                           "```clojure\n;; config {:rules {:a11y/img-alt-missing :off}}\n"
+                                           ";; flagged\n(defn logo [] [:img])\n```")))
+        example (-> section :flagged first (assoc :page-name "a11y.md" :config (:config section)))
+        groups (filter #(= :a11y (group/group-id %)) (assemble-groups {} false))]
+    (is (= 0 (:count (findings groups #{:img-alt-missing} example)))
+        "off rule gives no finding so flagged label cannot pass")
+    (is (= 1 (:count (findings groups #{:img-alt-missing} (assoc example :config {}))))
+        "same example reports finding when rule runs")))

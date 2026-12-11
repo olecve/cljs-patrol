@@ -271,11 +271,6 @@ bare rule ids resolve to qualified keys. For example, with `{:rules {:idioms/* :
 [Reading .clj files](docs/rules.md#experimental-reading-clj-files) for `:experimental-clj`. A flag written
 `--no-experimental-clj` turns that last one off for one run.
 
-## Deprecated settings
-
-`:fail-on` / `--fail-on` and `:disabled-rules` / `--disable-rules` still work and print a replacement configuration to
-stderr. They cannot be combined with the new settings. See [migration](docs/severity.md#deprecated-settings).
-
 ## License
 
 Copyright © 2026 Oleg Tsvetkov

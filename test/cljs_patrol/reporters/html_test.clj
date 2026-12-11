@@ -233,12 +233,12 @@
                                          :dynamic-sites []}]}]
           tmp-file (memory-fs/path file-system "/work/report.html")]
       (html/write-report [re-frame/group] run-results tmp-file
-                         #{:unused-subs})
+                         (severity/policy [re-frame/group] {} {} false))
       (let [content (memory-fs/read-text tmp-file)]
         (is (str/includes? content "BLOCKING")
             "blocking badge present")))))
 
-(deftest write-baseline-report-with-fail-on-test
+(deftest write-baseline-report-with-levels
   (with-open [file-system (memory-fs/unix)]
     (let [run-results [{:source-dir (memory-fs/path file-system "src")
                         :group-results [{:unused-subs [{:kw :app/new-sub
@@ -257,7 +257,7 @@
           tmp-file (memory-fs/path file-system "/work/report.html")]
       (html/write-baseline-report [re-frame/group] run-results tmp-file
                                   new-ids 0
-                                  #{:unused-subs} 1 0)
+                                  (severity/policy [re-frame/group] {} {} true) 1 0)
       (let [content (memory-fs/read-text tmp-file)]
         (is (str/includes? content "BLOCKING")
             "blocking badge applied in baseline HTML")
@@ -294,11 +294,6 @@
       (html/write-baseline-report [re-frame/group] results report-file new-ids 0)
       (is (str/includes? (memory-fs/read-text report-file) "New: 1 blocking, 0 warnings.")
           "default baseline run counts every new finding"))))
-
-(deftest legacy-badges-only-mark-selected-rules
-  (doseq [[rules expected] [[nil false] [#{} false] [#{:unused-subs} true] [#{:duplicate-subs} false]]]
-    (is (= expected (boolean (#'html/blocking-rule? rules :unused-subs)))
-        "legacy badge selects only named rules")))
 
 (deftest default-html-badges-distinguish-info-and-new-findings
   (with-open [file-system (memory-fs/unix)]

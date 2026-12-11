@@ -232,14 +232,7 @@
    ["Docstring leading/trailing whitespace:" (count docstring-leading-trailing-whitespace)]
    ["Docstring repeats name:" (count docstring-repeats-name)]])
 
-(defn- failed?*
-  "Always return false; docstring rules are informational by design.
-
-  Users opt into CI enforcement via `--fail-on cleanup` or per-rule
-  (`--fail-on docstring-summary`). Other groups (re-frame, spade,
-  typography) return truthy here because their issues are bugs or
-  deprecations, not style noise."
-  [_]
+(defn- failed?* [_]
   false)
 
 (defrecord DocstringsGroup [extensions]

@@ -211,8 +211,3 @@ is matched against what a file's aliases and refers resolve a symbol to, so `foc
 
 Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
 configuration; `--list-rules` shows it beside the default.
-
-## Deprecated settings
-
-`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
-new configuration.

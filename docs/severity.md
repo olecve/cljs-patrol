@@ -22,8 +22,8 @@ tier, and `:info` for `dynamic-sites`. In particular, `reagent` fails on `discar
 `:warning`. Every rule page and `--list-rules` shows the defaults.
 
 Rule keys (`:idioms/cond-else-nil`) override group keys (`:idioms/*`), which override tier keys (`:tier/cleanup`), which
-override defaults. Bare rule keys work while unique. Unknown keys, levels and fail levels list valid values. A rule of a
-group that does not run is valid and has no effect.
+override defaults. Rule ids are unique across groups, and bare rule keys name one rule. Unknown keys, levels and fail
+levels list valid values. A rule of a group that does not run is valid and has no effect.
 
 ```bash
 clojure -M:run --rules '{:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning}' --fail-level error src
@@ -100,26 +100,16 @@ Only new findings at or above the fail level block. `--strict-baseline` also blo
 regardless of level and fail level. Entries of `:off` rules and groups that did not run are outside the comparison. A
 baseline write records every finding except `:off`, so changing a level does not change identities.
 
-## Deprecated settings
+## Changed in 0.0.70
 
-`:disabled-rules` / `--disable-rules` map to `:off`. The flag still replaces the configured set. `:fail-on` /
-`--fail-on` set named tiers and rules to `:error`, all other rules with tiers to `:warning`, and the fail level to
-`:error`. `dynamic-sites` keeps its default. Disabled wins over fail-on. Empty fail-on means no fail-on, including the
-normal default fail level for that run.
+`:fail-on`, `--fail-on`, `:disabled-rules` and `--disable-rules` were removed. They are errors whose message names the
+replacement. Update configs and CI commands in the same release:
 
-For example, `--fail-on bugs --disable-rules unused-styles` becomes:
+| Old                                   | New                                                                                                  |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `{:disabled-rules #{:unused-styles}}` | `{:rules {:spade/unused-styles :off}}`                                                               |
+| `{:fail-on [:bugs]}`                  | `{:rules {:tier/bugs :error :tier/deprecations :warning :tier/cleanup :warning} :fail-level :error}` |
 
-```edn
-{:rules {:tier/bugs :error
-         :tier/deprecations :warning
-         :tier/cleanup :warning
-         :spade/unused-styles :off}
- :fail-level :error}
-```
-
-Each deprecated setting prints a warning to stderr with the replacement configuration. Mixing any deprecated setting
-with `:rules`, `:fail-level`, `--rules` or `--fail-level`, across config and flags, is an error.
-
-With deprecated `--baseline --fail-on bugs`, a new unselected dynamic site keeps its `:info` level but prints `warning`
-for compatibility and does not block. With modern settings, such as
-`--baseline --rules '{:tier/bugs :error}' --fail-level error`, it prints `info` and does not block.
+Use `--rules` and `--fail-level` for flags. Rule ids are unique across groups; bare keys name one rule. The new settings
+select levels directly. An empty old selection or a tier with no enabled rules previously used the run's default checks;
+choose the intended levels explicitly when updating such a config.

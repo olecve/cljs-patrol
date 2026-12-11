@@ -893,7 +893,7 @@
 (defn- failed?* [_]
   ;; Nothing here blocks at runtime, and the guard shape has defensible uses — a `when`
   ;; narrowing a doseq to the combination under test reads as deliberate. A project that
-  ;; wants any of these enforced opts in with --fail-on.
+  ;; wants any of these enforced opts in with --rules.
   false)
 
 (defrecord TestsGroup [paths lint-as extensions]

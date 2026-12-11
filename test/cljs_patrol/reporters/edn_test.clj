@@ -3,6 +3,7 @@
    [cljs-patrol.disk :as disk]
    [cljs-patrol.groups.re-frame :as re-frame]
    [cljs-patrol.reporters.edn :as edn-reporter]
+   [cljs-patrol.severity :as severity]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -104,10 +105,10 @@
     (is (= 1 (count (:fixed-issues parsed))))
     (is (vector? (:source-dirs parsed)))
     (is (= 1 (:blocking-count parsed))
-        "without fail-on, all new issues count as blocking")
+        "default baseline counts all new issues as blocking")
     (is (= 0 (:warning-count parsed)))))
 
-(deftest print-baseline-report-with-fail-on-test
+(deftest print-baseline-report-with-levels
   (let [new-issues #{{:rule :duplicate-subs
                       :key :app/bug}
                      {:rule :unused-subs
@@ -117,16 +118,16 @@
         output (with-out-str
                  (edn-reporter/print-baseline-report
                   [(disk/typed-path "src")] new-issues #{} #{} 1
-                  #{:duplicate-subs} rule->tier))
+                  (severity/policy [re-frame/group] {:rules {:unused-subs :warning}} {} false) rule->tier))
         parsed (edn/read-string output)]
     (is (= 1 (:blocking-count parsed))
-        "one new issue is in fail-on")
+        "new error counts as blocking")
     (is (= 1 (:warning-count parsed))
-        "the other new issue is a warning")
+        "new warning stays below threshold")
     (is (every? :tier (:new-issues parsed))
         "issues are annotated with :tier")))
 
-(deftest print-report-with-fail-on-test
+(deftest print-report-with-levels
   (let [run-results [{:source-dir (disk/path "src")
                       :group-results [{:duplicate-subs [{:kw :app/dup
                                                          :type :sub
@@ -146,7 +147,7 @@
                                        :dynamic-sites []}]}]
         output (with-out-str
                  (edn-reporter/print-report [re-frame/group] [(disk/typed-path "src")] run-results
-                                            #{:duplicate-subs}))
+                                            (severity/policy [re-frame/group] {:rules {:unused-subs :warning}} {} false)))
         parsed (edn/read-string output)]
     (is (= 1 (:blocking-count parsed)))
     (is (= 1 (:warning-count parsed)))))
@@ -163,20 +164,3 @@
         "default error alone counts as blocking")
     (is (= 2 (:warning-count report))
         "default warning and info count as nonblocking")))
-
-(deftest edn-counts-use-qualified-rule-level
-  (let [policy {:levels {:re-frame/unused-subs :error
-                         :unused-subs :warning}
-                :fail-level :error}
-        parsed (edn/read-string
-                (with-out-str
-                  (edn-reporter/print-report [re-frame/group] [(disk/typed-path "src")]
-                                             [{:source-dir (disk/path "src")
-                                               :group-results [{:unused-subs [kw-item]}]}]
-                                             policy)))]
-    (is (= 1 (:blocking-count parsed))
-        "counts look up level by group and rule")
-    (is (= 0 (:warning-count parsed))
-        "bare alias cannot change qualified count")
-    (is (= [kw-item] (mapv #(assoc % :file (:file kw-item)) (get-in parsed [:results :re-frame :unused-subs])))
-        "report keeps bare rule id")))

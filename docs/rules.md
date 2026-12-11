@@ -46,17 +46,13 @@ sets the lowest blocking level. See [levels and fail level](severity.md#levels-a
 clojure -M:run --rules '{:spade/unused-styles :off}' --fail-level warning src
 ```
 
-Bare keys such as `:unused-styles` work while unique. A bare and qualified key for the same rule in one map is an error.
-Bare keys resolve in both maps before a flag key replaces the same config key. Specificity applies after merging, so a
-flag tier key cannot override a configured group or rule key. Unknown keys and levels list valid values. A rule in an
-excluded group is valid and does not enable its group. `tier` is reserved as a group id.
+Rule ids are unique across groups, so bare keys such as `:unused-styles` name one rule. A bare and qualified key for the
+same rule in one map is an error. Bare keys resolve in both maps before a flag key replaces the same config key.
+Specificity applies after merging, so a flag tier key cannot override a configured group or rule key. Unknown keys and
+levels list valid values. A rule in an excluded group is valid and does not enable its group. `tier` is reserved as a
+group id.
 
 `--list-rules` lists each rule's bare id, qualified key, tier, platforms, default level and current level.
-
-### Deprecated settings
-
-`:disabled-rules` / `--disable-rules` become `:off` entries; `:fail-on` / `--fail-on` become levels and a fail level.
-They print a migration warning and cannot be mixed with new settings. See [migration](severity.md#deprecated-settings).
 
 ## Data `def`s
 

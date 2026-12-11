@@ -287,7 +287,7 @@
   (parse-handlers [_] {:handle-file handle-file})
   (analyze [_ data] (analyze* data))
   (summary-lines [_ result] (summary-lines* result))
-  ;; Comments have no runtime effect. A project that wants them enforced opts in with --fail-on.
+  ;; Comments have no runtime effect. A project that wants them enforced opts in with --rules.
   (failed? [_ _] false)
   (suggestions [_]
     {:commented-out-code (str "This comment is code switched off. Delete it: version control keeps it. "

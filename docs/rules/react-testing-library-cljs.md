@@ -292,8 +292,3 @@ qualified symbol, an entry with neither a tag nor a role, a tag that is not a ke
 
 Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
 configuration; `--list-rules` shows it beside the default.
-
-## Deprecated settings
-
-`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
-new configuration.

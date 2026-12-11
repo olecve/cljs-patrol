@@ -18,7 +18,7 @@ src/cljs_patrol/
 ├── hiccup.clj          # Shared Hiccup-shape helpers (attrs, tags, result positions)
 ├── style_blocks.clj    # Shared reading of Spade/Garden selector blocks
 ├── baseline.clj        # Baseline identities, read/write, comparison
-├── severity.clj        # Rule levels, tier classification and legacy settings
+├── severity.clj        # Rule levels and tier classification
 ├── fs.clj              # File discovery and path helpers
 ├── timings.clj         # What --timings records and prints
 ├── groups/             # One namespace per rule group
@@ -220,7 +220,7 @@ the name and signature, skip the docstring — `:missing-docstring` is not enabl
 the params then go inline with the name. Only write one when the docstring conveys something the reader can't derive: a
 non-obvious return contract (e.g. "returns nil vs. empty set has different meaning"), a hidden invariant, an enumerated
 shape, or the reason a conservative choice was made. Restating the name in prose is noise, and so is describing another
-var — "Wraps `severity/count-by-fail-on`" tells the reader to go and read something else.
+var — "Wraps `severity/count-by-level`" tells the reader to go and read something else.
 
 The first three are machine-checked: CI runs the tool on its own sources under `--experimental-clj`, in the "Patrol our
 own sources" step of `.github/workflows/test.yml`. Copy the command from there to run it locally.
@@ -258,7 +258,8 @@ implement `RulePlatforms` to narrow individual rules with `rule-platforms`; an o
 group's, and `group/validate-platforms` rejects any other. Otherwise every rule inherits the group default. A group with
 config takes it through a `make-group` fn; see `layout.clj` for a small one.
 
-Register the group in `assemble-groups` in `core.clj`. Then, for every rule it adds:
+Register the group in `assemble-groups` in `core.clj`. Rule ids must be unique across groups, including rules with no
+tier; the real catalog test enforces this. Then, for every rule it adds:
 
 - give it an explicit default in `default-levels`, a tier in `rule->tier` and list it under that tier in
   `docs/severity.md`

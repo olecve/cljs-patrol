@@ -9,6 +9,7 @@
    [cljs-patrol.groups.spade :as spade]
    [cljs-patrol.memory-fs :as memory-fs]
    [cljs-patrol.reporters.edn :as edn-reporter]
+   [cljs-patrol.severity :as severity]
    [clojure.edn :as edn]
    [clojure.test :refer [deftest is]]))
 
@@ -35,9 +36,7 @@
     (is (empty? new)
         "no new issues when all are baselined")
     (is (= identities present))
-    (is (empty? fixed))
-    (is (not (core/baseline-failed? {:new-issues new
-                                     :fixed-issues fixed})))))
+    (is (empty? fixed))))
 
 (deftest baseline-empty-baseline-test
   (let [{:keys [identities]} (run-analysis)
@@ -45,26 +44,16 @@
     (is (= identities new)
         "everything is new against empty baseline")
     (is (empty? present))
-    (is (empty? fixed))
-    (is (core/baseline-failed? {:new-issues new
-                                :fixed-issues fixed}))))
+    (is (empty? fixed))))
 
 (deftest baseline-detects-fixed-issues-test
   (let [{:keys [identities]} (run-analysis)
         extra {:rule :unused-subs
                :key :baseline-app.subs/removed-thing}
-        baseline-with-extra (conj identities extra)
-        {:keys [new present fixed]} (baseline/diff-baseline baseline-with-extra identities)]
+        {:keys [new present fixed]} (baseline/diff-baseline (conj identities extra) identities)]
     (is (empty? new))
     (is (= identities present))
-    (is (= #{extra} fixed))
-    (is (not (core/baseline-failed? {:new-issues new
-                                     :fixed-issues fixed}))
-        "non-strict does not fail on fixed")
-    (is (core/baseline-failed? {:new-issues new
-                                :fixed-issues fixed
-                                :strict-baseline true})
-        "strict fails on fixed")))
+    (is (= #{extra} fixed))))
 
 (deftest baseline-expected-identities-test
   (let [{:keys [identities]} (run-analysis)]
@@ -88,7 +77,7 @@
 
 (deftest baseline-console-output-test
   (let [{:keys [run-results]} (run-analysis)
-        {:keys [findings present]} (core/baseline-console-rows enabled-groups run-results #{} nil false)]
+        {:keys [findings present]} (core/baseline-console-rows enabled-groups run-results #{} (severity/policy enabled-groups {} {} true) false)]
     (is (= #{"baseline"} (->> findings
                               (map :severity)
                               set))
@@ -98,7 +87,7 @@
 
 (deftest baseline-console-count-test
   (let [{:keys [run-results identities]} (run-analysis)
-        {:keys [findings present]} (core/baseline-console-rows enabled-groups run-results #{(first identities)} nil false)]
+        {:keys [findings present]} (core/baseline-console-rows enabled-groups run-results #{(first identities)} (severity/policy enabled-groups {} {} true) false)]
     (is (= (->> findings
                 (filter #(= "baseline" (:severity %)))
                 count) present)
@@ -108,7 +97,7 @@
 
 (deftest baseline-console-quiet-test
   (let [{:keys [run-results]} (run-analysis)
-        {:keys [findings present]} (core/baseline-console-rows enabled-groups run-results #{} nil true)]
+        {:keys [findings present]} (core/baseline-console-rows enabled-groups run-results #{} (severity/policy enabled-groups {} {} true) true)]
     (is (empty? findings)
         "quiet mode leaves out every baselined finding")
     (is (pos? present)
