@@ -1,7 +1,7 @@
 # Reagent rules
 
 The rules of the `reagent` group: what each one flags and what it deliberately leaves alone. Each rule carries the key
-that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -12,8 +12,8 @@ a Malli schema, as data, not as markup.
 
 ### `defclass` as sole attr
 
-`defclass-as-sole-attr` · deprecations — A `defclass` only ever used as the whole props map, which `defattrs` says
-directly.
+`defclass-as-sole-attr` · default `:warning` · key `:reagent/defclass-as-sole-attr` · deprecations — A `defclass` only
+ever used as the whole props map, which `defattrs` says directly.
 
 ```clojure
 ;; flagged
@@ -66,7 +66,8 @@ reader accepts. A use inside a `#_` form does not count, but the rule needs at l
 
 ### Redundant `into` around Hiccup
 
-`redundant-into-hiccup` · cleanup — An `into` splicing children that already carry keys.
+`redundant-into-hiccup` · default `:warning` · key `:reagent/redundant-into-hiccup` · cleanup — An `into` splicing
+children that already carry keys.
 
 ```clojure
 ;; flagged
@@ -115,7 +116,8 @@ through the ns form: a look-alike from another library, such as xforms' `x/into`
 
 ### Empty fragment props
 
-`empty-fragment-props` · cleanup — A fragment written with an empty `{}`.
+`empty-fragment-props` · default `:warning` · key `:reagent/empty-fragment-props` · cleanup — A fragment written with an
+empty `{}`.
 
 ```clojure
 ;; flagged
@@ -169,7 +171,8 @@ Left alone:
 
 ### Redundant fragment
 
-`redundant-fragment` · cleanup — A fragment around a single element, which the element can stand in for.
+`redundant-fragment` · default `:warning` · key `:reagent/redundant-fragment` · cleanup — A fragment around a single
+element, which the element can stand in for.
 
 ```clojure
 ;; flagged
@@ -234,7 +237,8 @@ Left alone, since the scan cannot vouch that the element can take the fragment's
 
 ### Inline component
 
-`inline-component` · cleanup — A `let` binding whose Hiccup holds two or more elements with event handlers.
+`inline-component` · default `:warning` · key `:reagent/inline-component` · cleanup — A `let` binding whose Hiccup holds
+two or more elements with event handlers.
 
 ```clojure
 ;; flagged
@@ -311,8 +315,8 @@ so `x/let`, `x/when` or a local `let` is left alone.
 
 ### Inline handler logic
 
-`inline-handler-logic` · cleanup — An inline event handler with bindings, nested functions, several actions or deep
-calls.
+`inline-handler-logic` · default `:warning` · key `:reagent/inline-handler-logic` · cleanup — An inline event handler
+with bindings, nested functions, several actions or deep calls.
 
 ```clojure
 ;; flagged
@@ -416,7 +420,8 @@ first 120 characters still distinguish handlers.
 
 ### Discarded Hiccup
 
-`discarded-hiccup` · bugs — Hiccup written in a body before its last form, which is built and dropped.
+`discarded-hiccup` · default `:error` · key `:reagent/discarded-hiccup` · bugs — Hiccup written in a body before its
+last form, which is built and dropped.
 
 ```clojure
 ;; flagged
@@ -470,8 +475,9 @@ read.
 
 ### Remounting branch
 
-`remounting-branch` · bugs — A condition that wraps a focusable child in one branch and renders it bare in the other, so
-the child mounts again and drops keyboard focus when the condition flips.
+`remounting-branch` · default `:warning` · key `:reagent/remounting-branch` · bugs — A condition that wraps a focusable
+child in one branch and renders it bare in the other, so the child mounts again and drops keyboard focus when the
+condition flips.
 
 ```clojure
 ;; flagged
@@ -555,8 +561,8 @@ quoted code, `#_` forms, `(comment …)` blocks and Spade declarations.
 
 ### Controlled input dispatch
 
-`controlled-input-dispatch` · bugs — A controlled text input that dispatches an asynchronous re-frame event on change
-can lose characters during CJK IME composition.
+`controlled-input-dispatch` · default `:warning` · key `:reagent/controlled-input-dispatch` · bugs — A controlled text
+input that dispatches an asynchronous re-frame event on change can lose characters during CJK IME composition.
 
 ```clojure
 ;; flagged
@@ -666,3 +672,11 @@ Links:
 - [re-frame: dropped characters, dispatch-sync and local state](https://day8.github.io/re-frame/FAQs/laggy-input/)
 
 </details>
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.
+
+## Deprecated settings
+
+`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
+new configuration.

@@ -9,6 +9,8 @@
    [cljs-patrol.groups.spade :as spade]
    [cljs-patrol.groups.tests :as tests]
    [cljs-patrol.memory-fs :as memory-fs]
+   [cljs-patrol.reporters.html :as html]
+   [cljs-patrol.severity :as severity]
    [cljs-patrol.temp-dir :as temp-dir]
    [cljs-patrol.temp-project :as temp-project]
    [clojure.edn :as edn]
@@ -743,6 +745,7 @@
     (suggestions [_] {})
     (docs-anchors [_] {})
     (rule->tier [_] {})
+    (default-levels [_] {})
     (platforms [_] #{:cljs})
     (file-extensions [_] #{".cljs"})
     (parse-handlers [_]
@@ -960,3 +963,171 @@
           (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                 #":tests :lint-as must be a map.*\[\]"
                                 (core/-main "--only" "tests" (str dir)))))))))
+
+(defn- level-policy [config options baseline?]
+  (binding [*err* (java.io.StringWriter.)]
+    (severity/policy default-groups config options baseline?)))
+
+(deftest confirmation-default-labels-and-exit-status
+  (doseq [[g rule] (for [g default-groups rule (keys (group/suggestions g))] [g rule])
+          [baseline? strict? fail-on disabled?] (for [baseline? [false true]
+                                                      strict? [false true]
+                                                      fail-on [nil "" "bugs" "all"]
+                                                      disabled? [false true]]
+                                                  [baseline? strict? fail-on disabled?])
+          :let [options (cond-> {}
+                          (some? fail-on) (assoc :fail-on fail-on)
+                          disabled? (assoc :disabled-rules #{rule}))
+                policy (level-policy {} options baseline?)
+                fail-rules (:ok (severity/parse-fail-on fail-on (severity/collect-rule->tier default-groups)))
+                item {:kw :sample/check
+                      :form "(check)"
+                      :file "sample.cljs"
+                      :row 1}
+                result [{:group-results [(if disabled? {} {rule [item]})]}]
+                identity (baseline/issue->identity rule item)
+                new-issues (if disabled? #{} #{identity})
+                old-args {:enabled-groups [g]
+                          :run-results result
+                          :fail-on-rules fail-rules
+                          :new-issues new-issues
+                          :fixed-issues #{}
+                          :strict-baseline strict?}
+                failed? (if baseline? core/baseline-failed? core/standalone-failed?)
+                row {:group g
+                     :rule rule
+                     :items [item]
+                     :item item}]]
+    (is (= (failed? old-args) (failed? (assoc old-args :policy policy)))
+        "default exit status matches old logic across run modes and deprecated flags")
+    (let [old-labeler (if baseline?
+                        (core/baseline-severity new-issues fail-rules)
+                        (core/standalone-severity fail-rules))
+          new-labeler (if baseline?
+                        (core/baseline-severity new-issues policy)
+                        (core/standalone-severity policy))
+          rows (->> result first :group-results first keys (map (constantly row)))]
+      (is (= (map old-labeler rows) (map new-labeler rows))
+          "default labels match old logic for every reported rule"))))
+
+(deftest confirmation-fail-level-and-baseline-scope
+  (doseq [level [:off :info :warning :error]
+          fail-level [:info :warning :error]
+          baseline? [false true]
+          :let [policy (level-policy {:rules {:spade/unused-styles level}
+                                      :fail-level fail-level}
+                                     {} baseline?)
+                rank {:off -1
+                      :info 0
+                      :warning 1
+                      :error 2}
+                expected (>= (rank level) (rank fail-level))
+                args {:policy policy
+                      :run-results [{:group-results [{:unused-styles [{}]}]}]
+                      :new-issues #{{:rule :unused-styles}}}]]
+    (is (= expected (core/standalone-failed? args))
+        "plain run fails exactly at or above fail level")
+    (is (= expected (core/baseline-failed? args))
+        "new baseline finding fails exactly at or above fail level")
+    (is (false? (core/baseline-failed? (assoc args :new-issues #{})))
+        "present baseline finding never fails"))
+  (with-styles-project
+    (fn [src file]
+      (run-main "--only" "spade" "--baseline-write" src)
+      (disk/write! file "(ns sample.styles)")
+      (doseq [[args expected fixed-count] [[["--only" "spade"] 1 3]
+                                           [["--only" "spade" "--rules" "{:spade/* :info}" "--fail-level" "error"] 1 3]
+                                           [["--only" "spade" "--rules" "{:spade/* :off}"] 0 0]
+                                           [["--only" "a11y" "--rules" "{:spade/* :error}"] 0 0]]]
+        (let [{:keys [exit out]} (apply run-main (concat args ["--baseline" "--strict-baseline" "--output" "edn" src]))]
+          (is (= expected exit)
+              "strict baseline fails only on fixed entries of active rules")
+          (is (= fixed-count (count (:fixed-issues (edn/read-string out))))
+              "off rules and excluded groups are outside comparison scope"))))))
+
+(deftest confirmation-output-follows-levels
+  (with-styles-project
+    (fn [src _]
+      (doseq [baseline? [false true]
+              [level fail-level label blocking warnings exit-code] [[":info" "error" "info" 0 3 0]
+                                                                    [":warning" "error" "warning" 0 3 0]
+                                                                    [":warning" "warning" "error" 3 0 1]
+                                                                    [":error" "error" "error" 3 0 1]]]
+        (when baseline?
+          (with-redefs [baseline/collect-identities (constantly #{})]
+            (run-main "--only" "spade" "--baseline-write" "--allow-new" src)))
+        (let [args (concat ["--only" "spade" "--rules" (str "{:spade/* " level "}") "--fail-level" fail-level]
+                           (when baseline? ["--baseline"]))
+              console (apply run-main (concat args [src]))
+              report (edn/read-string (:out (apply run-main (concat args ["--output" "edn" src]))))]
+          (is (re-find (re-pattern (str "\\s" label "\\s")) (:out console))
+              "console labels use levels and threshold")
+          (is (= blocking (:blocking-count report))
+              "edn blocking count follows threshold")
+          (is (= warnings (:warning-count report))
+              "edn warning count includes nonblocking info")
+          (is (= exit-code (:exit console))
+              "exit status agrees with output counts"))))))
+
+(deftest confirmation-baseline-identities-unchanged
+  (with-styles-project
+    (fn [src _]
+      (run-main "--only" "spade" "--baseline-write" src)
+      (let [path (str src "/.cljs-patrol/baseline.edn")
+            before (edn/read-string (slurp path))]
+        (run-main "--only" "spade" "--rules" "{:spade/* :info}" "--baseline-write" src)
+        (is (= (:issues before) (:issues (edn/read-string (slurp path))))
+            "baseline stores the same bare identities at every reporting level")
+        (run-main "--only" "spade" "--rules" "{:spade/unused-styles :off}" "--baseline-write" src)
+        (is (= [:pseudo-in-main-map] (->> (slurp path) edn/read-string :issues (mapv :rule)))
+            "baseline write excludes only off findings")))))
+
+(deftest confirmation-list-rules-and-rule-pages
+  (let [{:keys [exit out]} (run-main "--only" "spade" "--rules" "{:spade/* :off :unused-styles :info}" "--list-rules")]
+    (is (= 0 exit)
+        "list rules needs no source path")
+    (is (str/includes? out ":spade/unused-styles default :error current :info")
+        "list rules prints qualified key with default and current levels")
+    (is (str/includes? out ":spade/defattrs-as-data default :warning current :off")
+        "list rules applies specificity to every rule"))
+  (doseq [g default-groups
+          [rule level] (group/default-levels g)
+          :let [page (slurp (str "docs/rules/" (name (group/group-id g)) ".md"))]]
+    (is (str/includes? page (str "`" (name rule) "` · default `" level "`"))
+        "rule page shows declared default level")))
+
+(deftest rules-cli-validates-and-merges-config
+  (doseq [[config args expected] [[{:rules {:unused-styles :off}} ["--rules" "{:spade/unused-styles :info}"] 0]
+                                  [{:rules {:spade/* :off}} ["--rules" "{:tier/cleanup :error}"] 0]
+                                  [{} ["--rules" "{:missing :error}"] 1]
+                                  [{} ["--rules" "{:unused-styles :warn}"] 1]
+                                  [{} ["--fail-level" "off"] 1]
+                                  [{} ["--rules" "{"] 1]
+                                  [{:fail-on []} ["--fail-level" "error"] 1 3]
+                                  [{:rules {}} ["--disable-rules" "unused-styles"] 1]]]
+    (with-redefs [baseline/read-config (constantly config)]
+      (is (= expected (:exit (apply run-main (concat ["--only" "spade" "--list-rules"] args))))
+          "cli resolves maps and reports invalid or mixed settings")))
+  (is (= 0 (:exit (run-main "--only" "a11y" "--rules" "{:spade/unused-styles :off}" "--list-rules")))
+      "qualified rule of excluded group remains valid"))
+
+(deftest legacy-plain-exit-fails-when-any-group-fails
+  (is (true? (core/standalone-failed?
+              {:enabled-groups [spade/group tests/group]
+               :run-results [{:group-results [{:unused-styles [{}]} {:conditional-assertion [{}]}]}]}))
+      "nonblocking group cannot mask another group's failure"))
+
+(deftest baseline-html-counts-only-new-blocking-findings
+  (with-styles-project
+    (fn [src _]
+      (with-redefs [baseline/collect-identities (constantly #{})]
+        (run-main "--only" "spade" "--baseline-write" src))
+      (let [counts (atom nil)]
+        (with-redefs [html/write-baseline-report (fn [_ _ _ _ _ _ blocking warnings]
+                                                   (reset! counts [blocking warnings]))]
+          (let [{:keys [exit]} (run-main "--only" "spade" "--baseline" "--output" "html"
+                                         "--rules" "{:spade/unused-styles :warning}" "--fail-level" "error" src)]
+            (is (= 1 exit)
+                "new default error still fails baseline run")
+            (is (= [1 2] @counts)
+                "html receives blocking count and remaining warning count")))))))

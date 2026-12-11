@@ -944,6 +944,13 @@
      :var-deref-in-test :cleanup
      :js-hint-in-test :cleanup
      :literal-constant-assertion :cleanup})
+  (default-levels [_]
+    {:deftest-leading-article :warning
+     :assertion-message-inline :warning
+     :conditional-assertion :warning
+     :var-deref-in-test :warning
+     :js-hint-in-test :warning
+     :literal-constant-assertion :warning})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions)
   group/RulePlatforms

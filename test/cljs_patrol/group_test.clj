@@ -53,6 +53,7 @@
     (suggestions [_] {})
     (docs-anchors [_] {})
     (rule->tier [_] {:probe :cleanup})
+    (default-levels [_] {})
     (platforms [_] default)
     (file-extensions [_] #{".clj" ".cljs" ".cljc"})
     group/RulePlatforms

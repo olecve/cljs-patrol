@@ -27,9 +27,9 @@ not get reported twice.
 Files are analyzed in parallel, as many at once as there are processors. `--jobs N` sets how many, up to 256, and
 `--jobs 1` reads them one at a time. The output is the same either way.
 
-By default, exits with code `1` when any blocking issue is found, making it suitable for CI pipelines. The set of
-blocking issues can be narrowed with [`--fail-on`](docs/severity.md) and existing issues can be ignored with
-[`--baseline`](docs/baseline.md).
+By default, exits with code `1` when any blocking issue is found, making it suitable for CI pipelines. Rule levels and
+the blocking threshold are set with [`:rules` and `:fail-level`](docs/severity.md) and existing issues can be ignored
+with [`--baseline`](docs/baseline.md).
 
 ### Standalone jar
 
@@ -98,15 +98,16 @@ Disable specific groups:
 clojure -M:run --disable spade src/cljs/myapp
 ```
 
-Disable individual rules while keeping their groups enabled:
+Set rule levels while keeping their groups enabled:
 
 ```bash
-clojure -M:run --disable-rules unused-styles,defattrs-as-data src
+clojure -M:run --rules '{:spade/unused-styles :off :spade/defattrs-as-data :warning}' --fail-level error src
 ```
 
-`--disable-rules` takes comma-separated rule ids and replaces the config's `:disabled-rules` set. It applies after
-`--only` and `--disable`. Disabled findings are omitted from reports, counts, baselines and the exit status. Unknown ids
-are errors, even when their group is excluded. `--list-rules` marks disabled rules with `[disabled]`.
+`:rules` accepts rule, group (`:spade/*`) and tier (`:tier/cleanup`) keys. A rule key wins over a group key, then a tier
+key, then the rule's default. `:off` omits findings; `:info`, `:warning` and `:error` report them. `:fail-level` sets
+the lowest blocking level: `:error` for a plain run, `:info` with `--baseline` by default. See
+[Rule selection](docs/rules.md#rule-selection) and [Levels](docs/severity.md#levels-and-fail-level).
 
 `--higher-order-weight N` overrides `:idioms :higher-order-weight` for one run. It requires a positive integer; see
 [Idioms options](docs/rules/idioms.md#idioms-options).
@@ -209,7 +210,7 @@ analysis; `--list-rules` and argument errors print none.
   rule group
 - **[Baseline](docs/baseline.md)** — adopting on a codebase that already has findings: snapshot what is there, then
   block only what is new
-- **[Severity tiers](docs/severity.md)** — which rules block CI, and choosing per tier or per rule with `--fail-on`
+- **[Severity tiers](docs/severity.md)** — which rules block CI, and setting rule levels and the blocking threshold
 - **[Mutation testing](docs/mutation-testing.md)** — for contributors: plant one small bug at a time in a rule and check
   the tests notice, why it is needed, how to run it and how to read its report
 
@@ -218,8 +219,10 @@ analysis; `--list-rules` and argument errors print none.
 Every setting can live in `.cljs-patrol/config.edn`, where it persists for the project and for CI:
 
 ```edn
-{:fail-on [:bugs :deprecated-effects]
- :disabled-rules #{:unused-styles}
+{:rules {:tier/bugs :error
+         :re-frame/deprecated-effects :error
+         :spade/unused-styles :off}
+ :fail-level :error
  :baseline {:path ".cljs-patrol/baseline.edn"
             :strict false
             :quiet false}
@@ -250,8 +253,8 @@ Every setting can live in `.cljs-patrol/config.edn`, where it persists for the p
  :experimental-clj true}
 ```
 
-A CLI flag overrides the matching setting. See [Rule selection](docs/rules.md#rule-selection) for `:disabled-rules`,
-[Severity tiers](docs/severity.md) for `:fail-on`, [Baseline](docs/baseline.md) for `:baseline`,
+A CLI flag overrides the matching setting. See [Rule selection](docs/rules.md#rule-selection) for `:rules`,
+[Severity tiers](docs/severity.md) for `:fail-level`, [Baseline](docs/baseline.md) for `:baseline`,
 [Property-order tables](docs/rules/css-order.md#property-order-tables) for `:css-order`,
 [A11y component aliases](docs/rules/a11y.md#a11y-component-aliases), [Role values](docs/rules/a11y.md#role-values),
 [Label components](docs/rules/a11y.md#label-components), [Label styles](docs/rules/a11y.md#label-styles) and
@@ -264,6 +267,11 @@ A CLI flag overrides the matching setting. See [Rule selection](docs/rules.md#ru
 [Idioms options](docs/rules/idioms.md#idioms-options) for `:idioms`, and
 [Reading .clj files](docs/rules.md#experimental-reading-clj-files) for `:experimental-clj`. A flag written
 `--no-experimental-clj` turns that last one off for one run.
+
+## Deprecated settings
+
+`:fail-on` / `--fail-on` and `:disabled-rules` / `--disable-rules` still work and print a replacement configuration to
+stderr. They cannot be combined with the new settings. See [migration](docs/severity.md#deprecated-settings).
 
 ## License
 

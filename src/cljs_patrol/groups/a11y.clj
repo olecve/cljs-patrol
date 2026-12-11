@@ -2598,6 +2598,22 @@
      :non-focusable-tooltip-trigger :bugs
      :label-not-associated :bugs
      :aria-label-beside-visible-label :bugs})
+  (default-levels [_]
+    {:img-alt-missing :error
+     :invalid-role :error
+     :role-value-spelling :warning
+     :invalid-tabindex :error
+     :button-missing-type :error
+     :on-click-on-non-interactive :error
+     :empty-interactive-element :error
+     :missing-accessible-name :error
+     :repeated-accessible-name :error
+     :aria-live-contradicts-role :error
+     :aria-hidden-focusable :error
+     :nested-interactive-element :error
+     :non-focusable-tooltip-trigger :error
+     :label-not-associated :error
+     :aria-label-beside-visible-label :error})
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 

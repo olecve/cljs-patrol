@@ -32,6 +32,7 @@
    [cljs-patrol.reporters.markdown :as md-reporter]
    [cljs-patrol.severity :as severity]
    [cljs-patrol.timings :as timings]
+   [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.tools.cli :as cli])
   (:import
@@ -97,6 +98,10 @@
    [nil "--disable-rules RULES" "Disable these rules (comma-separated); overrides :disabled-rules"
     :id :disabled-rules
     :parse-fn #(->> (str/split % #",") (remove str/blank?) (map keyword) set)]
+   [nil "--rules EDN" "Rule levels as an EDN map; merges with configured :rules"
+    :parse-fn edn/read-string]
+   [nil "--fail-level LEVEL" "Lowest blocking level: info, warning or error"
+    :parse-fn keyword]
    [nil "--output FORMAT" "Output format: html, edn, or markdown"
     :parse-fn keyword]
    [nil "--files FILES" "Limit results to these files (comma-separated)"
@@ -154,13 +159,6 @@
 (defn- rule-ids [groups]
   (into #{} (mapcat (comp keys group/suggestions)) groups))
 
-(defn- disabled-rules-error [all-groups disabled-rules]
-  (let [known (rule-ids all-groups)
-        unknown (remove known disabled-rules)]
-    (when (seq unknown)
-      (str "Unknown disabled rule ids: " (str/join ", " (sort unknown))
-           ". Known rule ids: " (str/join ", " (sort known))))))
-
 (defn- print-summary [enabled-groups group-results]
   (println "\n=== SUMMARY ===")
   (doseq [[rule-group result] (map vector enabled-groups group-results)]
@@ -183,28 +181,33 @@
 (defn standalone-failed?
   "Decide whether to exit non-zero when not using --baseline.
 
-  When fail-on-rules is empty/nil, falls back to each group's failed? method.
-  When fail-on-rules is non-empty, fails iff any issue's rule is in that set."
-  [{:keys [enabled-groups run-results fail-on-rules]}]
-  (if (seq fail-on-rules)
-    (boolean (any-rule-issue? run-results fail-on-rules))
-    (boolean
-     (some (fn [{:keys [group-results]}]
-             (some (fn [[rule-group result]] (group/failed? rule-group result))
-                   (map vector enabled-groups group-results)))
-           run-results))))
+  A resolved policy uses levels and the fail level. Legacy callers can still pass a rule set
+  or omit it to use each group's check."
+  [{:keys [enabled-groups run-results fail-on-rules policy]}]
+  (if policy
+    (boolean (any-rule-issue? run-results (severity/blocking-rules policy)))
+    (if (seq fail-on-rules)
+      (boolean (any-rule-issue? run-results fail-on-rules))
+      (boolean
+       (some (fn [{:keys [group-results]}]
+               (some (fn [[rule-group result]] (group/failed? rule-group result))
+                     (map vector enabled-groups group-results)))
+             run-results)))))
 
 (defn baseline-failed?
   "Return truthy if baseline comparison should cause a non-zero exit.
 
+  A resolved policy applies its threshold only to new findings. Legacy callers keep these defaults:
   - When fail-on-rules is empty/nil, fails on any new issue.
   - When fail-on-rules is set, fails only on new issues whose rule is in that set.
   - When strict-baseline is truthy, additionally fails on fixed issues
     regardless of tier (forces baseline regeneration)."
-  [{:keys [new-issues fixed-issues fail-on-rules strict-baseline]}]
-  (let [blocking-new (if (seq fail-on-rules)
-                       (filter #(contains? fail-on-rules (:rule %)) new-issues)
-                       new-issues)]
+  [{:keys [new-issues fixed-issues fail-on-rules strict-baseline policy]}]
+  (let [blocking-new (if policy
+                       (filter #(severity/blocking? policy (:rule %)) new-issues)
+                       (if (seq fail-on-rules)
+                         (filter #(contains? fail-on-rules (:rule %)) new-issues)
+                         new-issues))]
     (boolean
      (or (seq blocking-new)
          (and strict-baseline (seq fixed-issues))))))
@@ -321,6 +324,7 @@
   [fail-on-rules]
   (fn [{:keys [group rule items]}]
     (cond
+      (map? fail-on-rules) (severity/label fail-on-rules rule)
       (contains? fail-on-rules rule) "error"
       (nil? (get (group/rule->tier group) rule)) "info"
       (seq fail-on-rules) "warning"
@@ -333,6 +337,7 @@
   (fn [{:keys [source-dir rule item]}]
     (cond
       (not (contains? new-issues (baseline/issue->identity rule item source-dir))) "baseline"
+      (map? fail-on-rules) (severity/label fail-on-rules rule)
       (or (empty? fail-on-rules) (contains? fail-on-rules rule)) "error"
       :else "warning")))
 
@@ -395,10 +400,10 @@
            fixed :fixed} (baseline/diff-baseline
                           (into #{} (filter #(contains? active-rules (:rule %))) ok)
                           found)
-          fail-on-rules (:fail-on-rules opts)
+          fail-on-rules (:policy opts)
           exit-code (if (baseline-failed? {:new-issues new-issues
                                            :fixed-issues fixed
-                                           :fail-on-rules fail-on-rules
+                                           :policy fail-on-rules
                                            :strict-baseline (:strict-baseline opts)})
                       1 0)]
       (when (= :markdown (:output opts))
@@ -409,7 +414,7 @@
               sources new-issues present fixed exit-code
               fail-on-rules rule->tier)
         :html (let [blocking-count (->> new-issues
-                                        (filter #(contains? fail-on-rules (:rule %)))
+                                        (filter #(severity/blocking? fail-on-rules (:rule %)))
                                         count)
                     warning-count (- (count new-issues) blocking-count)]
                 (html-reporter/write-baseline-report
@@ -427,10 +432,10 @@
       (exit! opts exit-code))))
 
 (defn- run-standalone! [enabled-groups run-results opts sources]
-  (let [fail-on-rules (:fail-on-rules opts)
+  (let [fail-on-rules (:policy opts)
         any-failed? (standalone-failed? {:enabled-groups enabled-groups
                                          :run-results run-results
-                                         :fail-on-rules fail-on-rules})]
+                                         :policy fail-on-rules})]
     (case (:output opts)
       :html (do
               (html-reporter/write-report enabled-groups run-results (:report-path opts) fail-on-rules)
@@ -473,7 +478,7 @@
       (println "Usage: cljs-patrol [options] <source-dir> [<source-dir> ...]")
       (println)
       (println "  Detects unused re-frame subscriptions, events, and Spade style declarations.")
-      (println "  Exits with code 1 when blocking issues are found. Use --fail-on to narrow which")
+      (println "  Exits with code 1 when blocking issues are found. Use --rules and --fail-level to choose which")
       (println "  rules block CI, and --baseline to ignore pre-existing issues.")
       (println)
       (println "Options:")
@@ -508,22 +513,20 @@
           clj? (experimental-clj? options config)
           all-groups (assemble-groups config clj?)
           enabled-groups (filter-groups all-groups base-opts)
-          disabled-rules (:disabled-rules base-opts)
-          _ (when-let [error (disabled-rules-error all-groups disabled-rules)]
-              (println (str "Error: " error))
-              (exit! nil 1))
-          fail-on-input (or (:fail-on options) (:fail-on config))
           rule->tier (severity/collect-rule->tier enabled-groups)
-          {:keys [ok error]} (severity/parse-fail-on fail-on-input rule->tier)
-          _ (when error
-              (println (str "Error: " error))
-              (exit! nil 1))
+          policy (try
+                   (severity/policy all-groups config options (:baseline base-opts))
+                   (catch clojure.lang.ExceptionInfo e
+                     (println (str "Error: " (.getMessage e)))
+                     (exit! nil 1)))
+          disabled-rules (severity/off-rules policy)
           opts (assoc base-opts
-                      :fail-on-rules (or ok #{})
+                      :policy policy
+                      :disabled-rules disabled-rules
                       :report-path (fs/path file-system report-file)
                       :timings recorder)]
       (when (:list-rules options)
-        (println (severity/format-rules (severity/list-rules enabled-groups disabled-rules)))
+        (println (severity/format-rules (severity/list-rules enabled-groups policy)))
         (exit! nil 0))
       (when (empty? sources)
         (println "Error: no source directories specified")

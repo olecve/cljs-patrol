@@ -18,7 +18,7 @@ src/cljs_patrol/
 ├── hiccup.clj          # Shared Hiccup-shape helpers (attrs, tags, result positions)
 ├── style_blocks.clj    # Shared reading of Spade/Garden selector blocks
 ├── baseline.clj        # Baseline identities, read/write, comparison
-├── severity.clj        # Tier classification and --fail-on parsing
+├── severity.clj        # Rule levels, tier classification and legacy settings
 ├── fs.clj              # File discovery and path helpers
 ├── timings.clj         # What --timings records and prints
 ├── groups/             # One namespace per rule group
@@ -164,7 +164,7 @@ Everything that a reader consults **after** deciding lives under `docs/`:
 | `docs/rules.md`         | The index of rule groups, and reading `.clj` under `--experimental-clj`                 |
 | `docs/rules/<group>.md` | What every rule in the group flags, what it leaves alone, and the group's configuration |
 | `docs/baseline.md`      | Snapshotting an existing codebase and blocking only what is new                         |
-| `docs/severity.md`      | Tiers, `--fail-on`, and composing the two                                               |
+| `docs/severity.md`      | Rule levels, fail level and tiers                                                       |
 
 So when a change needs documenting:
 
@@ -252,19 +252,20 @@ a task.
 ## Adding a New Rule Group
 
 Each group is a record implementing the `RuleGroup` protocol in `group.clj`: `group-id`, `group-name`, `parse-handlers`,
-`analyze`, `summary-lines`, `failed?`, `suggestions`, `rule->tier`, `platforms` and `file-extensions`. A group is for
-ClojureScript (`#{:cljs}`), for Clojure (`#{:clj}`), or mixed (`#{:clj :cljs}`). Only a mixed group may implement
-`RulePlatforms` to narrow individual rules with `rule-platforms`; an override must be a smaller set than the group's,
-and `group/validate-platforms` rejects any other. Otherwise every rule inherits the group default. A group with config
-takes it through a `make-group` fn; see `layout.clj` for a small one.
+`analyze`, `summary-lines`, `failed?`, `suggestions`, `rule->tier`, `default-levels`, `platforms` and `file-extensions`.
+A group is for ClojureScript (`#{:cljs}`), for Clojure (`#{:clj}`), or mixed (`#{:clj :cljs}`). Only a mixed group may
+implement `RulePlatforms` to narrow individual rules with `rule-platforms`; an override must be a smaller set than the
+group's, and `group/validate-platforms` rejects any other. Otherwise every rule inherits the group default. A group with
+config takes it through a `make-group` fn; see `layout.clj` for a small one.
 
 Register the group in `assemble-groups` in `core.clj`. Then, for every rule it adds:
 
-- give it a tier in `rule->tier` and list it under that tier in `docs/severity.md`
+- give it an explicit default in `default-levels`, a tier in `rule->tier` and list it under that tier in
+  `docs/severity.md`
 - give it a baseline identity in one of the rule sets at the top of `baseline.clj`; `baseline_test.clj` fails for a rule
   that has none
-- if it holds on `.clj`, add it to the `--fail-on` list of the "Patrol our own sources" step in `test.yml`, or it will
-  not gate
+- if it holds on `.clj`, add it to the `--rules` map of the "Patrol our own sources" step in `test.yml`, or it will not
+  gate
 - document it on its group's page under `docs/rules/`, examples first (see Documentation); a new group gets a new page,
   a line in the `docs/rules.md` index, and one line in the README's rule-group list
 

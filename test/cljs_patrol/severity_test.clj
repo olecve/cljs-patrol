@@ -1,5 +1,6 @@
 (ns cljs-patrol.severity-test
   (:require
+   [cljs-patrol.core :as core]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.a11y :as a11y]
    [cljs-patrol.groups.comments :as comments]
@@ -338,3 +339,195 @@
               :warning 2}
              (severity/count-by-fail-on results #{:duplicate-subs}))
           "3 duplicate-subs across 2 maps block; 1 unused-sub + 1 unused-style warn"))))
+
+(def ^:private complete-groups (#'core/assemble-groups {} false))
+
+(defn- resolved
+  ([config] (resolved config {} false))
+  ([config options baseline?]
+   (binding [*err* (java.io.StringWriter.)]
+     (severity/policy complete-groups config options baseline?))))
+
+(deftest defaults-reproduce-every-groups-check
+  (doseq [g complete-groups
+          :let [defaults (group/default-levels g)]]
+    (is (= (set (keys (group/suggestions g))) (set (keys defaults)))
+        "every rule declares its default beside its tier")
+    (is (every? severity/fail-levels (vals defaults))
+        "every default is a valid reporting level")
+    (is (not (group/failed? g {}))
+        "empty group result does not fail")
+    (doseq [[rule level] defaults]
+      (is (= (= :error level) (boolean (group/failed? g {rule [{}]})))
+          (str "default reproduces group check for " (group/group-id g) "/" (name rule))))))
+
+(deftest confirmation-level-precedence
+  (doseq [level [:off :info :warning :error]
+          [rules expected] [[{} :warning]
+                            [{:tier/cleanup level} level]
+                            [{:tier/cleanup :error
+                              :idioms/* level} level]
+                            [{:tier/cleanup :error
+                              :idioms/* :off
+                              :idioms/cond-else-nil level} level]]]
+    (is (= expected (get-in (resolved {:rules rules}) [:levels :cond-else-nil]))
+        "rule overrides group which overrides tier which overrides default")))
+
+(deftest confirmation-flags-resolve-before-merge
+  (doseq [[config options expected] [[{:rules {:cond-else-nil :off}} {:rules {:idioms/cond-else-nil :error}} :error]
+                                     [{:rules {:idioms/cond-else-nil :error}} {:rules {:cond-else-nil :off}} :off]
+                                     [{:rules {:idioms/* :off}} {:rules {:tier/cleanup :error}} :off]
+                                     [{:rules {:idioms/* :off}} {:rules {:idioms/* :info}} :info]
+                                     [{:rules {:idioms/cond-else-nil :off}} {:rules {:idioms/* :error}} :off]]]
+    (is (= expected (get-in (resolved config options false) [:levels :cond-else-nil]))
+        "same canonical key is replaced before specificity is applied"))
+  (is (= :info (:fail-level (resolved {:fail-level :warning} {:fail-level :info} false)))
+      "flag fail level replaces configured fail level"))
+
+(deftest confirmation-deprecated-settings
+  (doseq [[config options baseline? expected fail-level]
+          [[{:fail-on [:bugs]} {} false :warning :error]
+           [{} {:fail-on "cond-else-nil"} true :error :error]
+           [{:disabled-rules #{:cond-else-nil}
+             :fail-on [:cond-else-nil]}
+            {} false :off :error]
+           [{:fail-on []} {} false :warning :error]
+           [{} {:fail-on ""} true :warning :info]
+           [{:disabled-rules #{:cond-else-nil}} {:disabled-rules #{}} false :warning :error]
+           [{:fail-on [:bugs]} {:fail-on ""} true :warning :info]]]
+    (let [err (java.io.StringWriter.)
+          policy (binding [*err* err] (severity/policy complete-groups config options baseline?))]
+      (is (= expected (get-in policy [:levels :cond-else-nil]))
+          "deprecated setting maps to the specified level")
+      (is (= fail-level (:fail-level policy))
+          "nonempty fail-on uses error and empty fail-on keeps run default")
+      (is (= :info (get-in policy [:levels :dynamic-sites]))
+          "dynamic sites keep their default")
+      (is (every? #(str/includes? (str err) %) ["WARN:" "deprecated" ":rules" ":fail-level"])
+          "stderr warning shows replacement configuration")))
+  (doseq [legacy [{:fail-on []} {:disabled-rules #{}}]
+          modern [{:rules {}} {:fail-level :error}]
+          [config options] [[(merge legacy modern) {}] [legacy modern] [modern legacy] [{} (merge legacy modern)]]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Cannot mix" (resolved config options false))
+        "mixing either deprecated setting with either new setting across sources fails")))
+
+(deftest confirmation-invalid-settings
+  (doseq [[config valid] [[{:rules {:missing :error}} [":idioms/cond-else-nil" ":idioms/*" ":tier/bugs"]]
+                          [{:rules {:tier/other :error}} [":tier/bugs" ":tier/deprecations" ":tier/cleanup"]]
+                          [{:rules {:cond-else-nil :warn}} [":off" ":info" ":warning" ":error"]]
+                          [{:fail-level :off} [":info" ":warning" ":error"]]
+                          [{:rules nil} [":idioms/cond-else-nil"]]
+                          [{:rules {:cond-else-nil :off
+                                    :idioms/cond-else-nil :error}} [":idioms/cond-else-nil"]]]]
+    (let [message (try (resolved config) nil (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+      (is (and message (str/includes? message "Valid values:") (every? #(str/includes? message %) valid))
+          "invalid setting lists valid values")))
+  (let [catalog {:one/check {:rule :check
+                             :group :one
+                             :default :warning}
+                 :two/check {:rule :check
+                             :group :two
+                             :default :error}}]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unique.*Valid values:.*:one/check.*:two/check"
+                          (severity/resolve-rules catalog {:check :error}))
+        "ambiguous bare key lists qualified alternatives")
+    (is (= {:one/check :off} (severity/resolve-rules catalog {:one/check :off}))
+        "qualified rule stays valid when bare id is ambiguous"))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":tier is reserved"
+                        (severity/rule-catalog [(reify group/RuleGroup
+                                                  (group-id [_] :tier)
+                                                  (group-name [_] "Reserved")
+                                                  (parse-handlers [_] {})
+                                                  (analyze [_ _] {})
+                                                  (summary-lines [_ _] [])
+                                                  (failed? [_ _] false)
+                                                  (suggestions [_] {})
+                                                  (docs-anchors [_] {})
+                                                  (rule->tier [_] {})
+                                                  (default-levels [_] {})
+                                                  (platforms [_] #{:cljs})
+                                                  (file-extensions [_] #{".cljs"}))]))
+      "tier cannot be used as group id"))
+
+(deftest resolved-levels-drive-labels-and-counts
+  (doseq [[level fail-level blocking label errors warnings]
+          [[:info :info true "error" 2 0]
+           [:info :warning false "info" 0 2]
+           [:info :error false "info" 0 2]
+           [:warning :info true "error" 2 0]
+           [:warning :warning true "error" 2 0]
+           [:warning :error false "warning" 0 2]
+           [:error :info true "error" 2 0]
+           [:error :warning true "error" 2 0]
+           [:error :error true "error" 2 0]]
+          :let [policy (resolved {:rules {:idioms/cond-else-nil level}
+                                  :fail-level fail-level})]]
+    (is (= blocking (severity/blocking? policy :cond-else-nil))
+        "threshold comparison includes equal levels")
+    (is (= label (severity/label policy :cond-else-nil))
+        "nonblocking label retains level")
+    (is (= {:blocking errors
+            :warning warnings}
+           (severity/count-by-fail-on [{:cond-else-nil [{} {}]
+                                        :metadata true
+                                        :empty []}] policy))
+        "counts use policy even when blocking set is empty"))
+  (let [policy (resolved {:rules {:idioms/* :off
+                                  :idioms/cond-else-nil :info}})
+        entries (mapcat val (severity/list-rules complete-groups policy))
+        rule (->> entries (filter #(= :cond-else-nil (:rule %))) first)]
+    (is (= :info (:level rule))
+        "list rules shows configured level")
+    (is (= :warning (:default-level rule))
+        "list rules keeps original default")
+    (is (not (:disabled? rule))
+        "info rule remains enabled")
+    (is (= :idioms/cond-else-nil (:key rule))
+        "list rules shows canonical key")
+    (is (contains? (severity/off-rules policy) :plus-minus-one)
+        "group off omits sibling rule")
+    (is (not (contains? (severity/off-rules policy) :cond-else-nil))
+        "specific info overrides group off")))
+
+(deftest policy-defaults-and-legacy-display
+  (doseq [[config options baseline? fail-level label]
+          [[{} {} false :error "info"]
+           [{} {} true :info "error"]
+           [{:fail-level :error} {} true :error "info"]
+           [{:disabled-rules #{:unused-subs}} {} false :error "info"]
+           [{} {:fail-on "bugs"} true :error "warning"]]]
+    (let [policy (resolved config options baseline?)]
+      (is (= fail-level (:fail-level policy))
+          "mode defaults apply without explicit fail level")
+      (is (= label (severity/label policy :dynamic-sites))
+          "legacy baseline label is retained only for deprecated fail-on")))
+  (let [err (java.io.StringWriter.)]
+    (binding [*err* err]
+      (severity/policy [spade/group] {:disabled-rules #{:unused-styles}} {} false))
+    (is (str/includes? (str err) ":spade/unused-styles :off")
+        "migration warning spells qualified keys in ordinary map form"))
+  (let [entries (mapcat val (severity/list-rules [spade/group] #{:unused-styles}))
+        levels (into {} (map (juxt :rule :level)) entries)]
+    (is (= :off (:unused-styles levels))
+        "legacy list argument shows off level")
+    (is (= :error (:pseudo-in-main-map levels))
+        "legacy list argument preserves enabled default")))
+
+(deftest invalid-key-hints-include-only-unique-bare-keys
+  (let [catalog {:one/check {:rule :check
+                             :group :one
+                             :default :warning}
+                 :two/check {:rule :check
+                             :group :two
+                             :default :error}
+                 :one/probe {:rule :probe
+                             :group :one
+                             :default :info}}
+        message (try (severity/resolve-rules catalog {:missing :error})
+                     nil
+                     (catch clojure.lang.ExceptionInfo e (ex-message e)))
+        valid (second (str/split message #"Valid values: "))]
+    (is (str/includes? valid ":probe")
+        "unique bare key is included in valid values")
+    (is (not (re-find #"(?:^|, ):check(?:,|$)" valid))
+        "ambiguous bare key is omitted from valid values")))

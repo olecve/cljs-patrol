@@ -37,10 +37,9 @@
   "Print analysis results as EDN to stdout.
 
   File paths are absolute for direct use with editor/tooling integrations.
-  The output always includes :blocking-count and :warning-count. When
-  fail-on-rules is empty, all issues are counted as blocking."
+  Counts follow the resolved policy. The legacy set argument remains supported."
   ([enabled-groups sources run-results]
-   (print-report enabled-groups sources run-results nil))
+   (print-report enabled-groups sources run-results (severity/policy enabled-groups {} {} false)))
   ([enabled-groups sources run-results fail-on-rules]
    (let [file-system (-> sources first :path fs/file-system-of)
          merged (->> enabled-groups
@@ -89,9 +88,11 @@
                            (sort-by str)
                            vec)
          tier? (boolean rule->tier)
-         blocking-pred (if (seq fail-on-rules)
-                         #(contains? fail-on-rules (:rule %))
-                         (constantly true))
+         blocking-pred (if (map? fail-on-rules)
+                         #(severity/blocking? fail-on-rules (:rule %))
+                         (if (seq fail-on-rules)
+                           #(contains? fail-on-rules (:rule %))
+                           (constantly true)))
          output {:source-dirs abs-dirs
                  :new-issues (if tier? (with-tier new-sorted rule->tier) new-sorted)
                  :baseline-issues (if tier? (with-tier baseline-sorted rule->tier) baseline-sorted)

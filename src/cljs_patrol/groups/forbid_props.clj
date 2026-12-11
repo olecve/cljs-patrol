@@ -103,6 +103,8 @@
     {:forbidden-prop "forbidden-prop"})
   (rule->tier [_]
     {:forbidden-prop :deprecations})
+  (default-levels [_]
+    {:forbidden-prop :error})
   (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 

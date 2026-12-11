@@ -372,6 +372,9 @@
   (rule->tier [_]
     {:form-after-split-map :cleanup
      :split-map-after-sibling :cleanup})
+  (default-levels [_]
+    {:form-after-split-map :warning
+     :split-map-after-sibling :warning})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 

@@ -298,6 +298,9 @@
                      :restating-comment "restating-comment"})
   (rule->tier [_] {:commented-out-code :cleanup
                    :restating-comment :cleanup})
+  (default-levels [_]
+    {:commented-out-code :warning
+     :restating-comment :warning})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 

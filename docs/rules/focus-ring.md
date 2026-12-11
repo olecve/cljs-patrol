@@ -1,7 +1,7 @@
 # Focus ring rules
 
 The rules of the `focus-ring` group: what each one flags and what it deliberately leaves alone. Each rule carries the
-key that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+key that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -12,8 +12,9 @@ see [Focus ring options](#focus-ring-options). The examples below run under the 
 
 ### Focus ring without an outline
 
-`focus-ring-missing-outline` · bugs · config [`:outline`](#focus-ring-options) — A focus ring painted with `box-shadow`
-and no outline, so it disappears in forced-colors mode.
+`focus-ring-missing-outline` · default `:error` · key `:focus-ring/focus-ring-missing-outline` · bugs · config
+[`:outline`](#focus-ring-options) — A focus ring painted with `box-shadow` and no outline, so it disappears in
+forced-colors mode.
 
 ```clojure
 ;; flagged
@@ -93,8 +94,9 @@ paints no ring and is left alone. So is a block holding anything besides literal
 
 ### Focus ring not from the preset
 
-`focus-ring-raw-shadow` · deprecations · config [`:approved-shadows`](#focus-ring-options) — A focus ring whose
-`box-shadow` is built by hand instead of taken from the design system's preset.
+`focus-ring-raw-shadow` · default `:error` · key `:focus-ring/focus-ring-raw-shadow` · deprecations · config
+[`:approved-shadows`](#focus-ring-options) — A focus ring whose `box-shadow` is built by hand instead of taken from the
+design system's preset.
 
 ```clojure
 ;; flagged
@@ -206,3 +208,11 @@ an unqualified symbol, a string where a symbol belongs, or a single value where 
 a message that names it, rather than checking against a config that does not say what was meant. A symbol in the config
 is matched against what a file's aliases and refers resolve a symbol to, so `focus-rings/primary-shadow` matches
 `app.styles.focus-rings/primary-shadow` in a file that requires `[app.styles.focus-rings :as focus-rings]`.
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.
+
+## Deprecated settings
+
+`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
+new configuration.

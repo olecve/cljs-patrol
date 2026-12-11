@@ -1,7 +1,7 @@
 # CSS order rules
 
 The rules of the `css-order` group: what each one flags and what it deliberately leaves alone. Each rule carries the key
-that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -12,8 +12,8 @@ Run this group alone with `--only css-order`. Its settings live under `:css-orde
 
 ### CSS property order (outside-in)
 
-`css-property-order-outside-in` · cleanup · config [`:order`](#property-order-tables) — Style properties out of the
-order the chosen stylelint table defines.
+`css-property-order-outside-in` · default `:warning` · key `:css-order/css-property-order-outside-in` · cleanup · config
+[`:order`](#property-order-tables) — Style properties out of the order the chosen stylelint table defines.
 
 ```clojure
 ;; flagged
@@ -99,3 +99,11 @@ complete even where the printed hint trails off.
 Two deviations from `stylelint-order` worth knowing. A property the chosen table does not name is left unordered here;
 `idiomatic` in particular asks stylelint to sort its unlisted properties alphabetically at the bottom, which this does
 not do. And nothing is auto-fixed — property order is a write-time review decision.
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.
+
+## Deprecated settings
+
+`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
+new configuration.

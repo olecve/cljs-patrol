@@ -150,3 +150,16 @@
         parsed (edn/read-string output)]
     (is (= 1 (:blocking-count parsed)))
     (is (= 1 (:warning-count parsed)))))
+
+(deftest default-plain-counts-only-default-errors-as-blocking
+  (let [results [{:group-results [{:unused-subs [kw-item]
+                                   :phantom-subs [kw-item]
+                                   :dynamic-sites [{:form "(dispatch [event])"
+                                                    :file "src/view.cljs"
+                                                    :row 1}]}]}]
+        report (edn/read-string
+                (with-out-str (edn-reporter/print-report [re-frame/group] [(disk/typed-path "src")] results)))]
+    (is (= 1 (:blocking-count report))
+        "default error alone counts as blocking")
+    (is (= 2 (:warning-count report))
+        "default warning and info count as nonblocking")))

@@ -272,6 +272,11 @@
      :docstring-indentation :cleanup
      :docstring-leading-trailing-whitespace :cleanup
      :docstring-repeats-name :cleanup})
+  (default-levels [_]
+    {:docstring-summary :warning
+     :docstring-indentation :warning
+     :docstring-leading-trailing-whitespace :warning
+     :docstring-repeats-name :warning})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 

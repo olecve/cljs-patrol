@@ -103,6 +103,8 @@
     {:mixed-token-groups "mixed-typography-token-groups"})
   (rule->tier [_]
     {:mixed-token-groups :deprecations})
+  (default-levels [_]
+    {:mixed-token-groups :error})
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 

@@ -2,8 +2,7 @@
 
 The rules of the `react-testing-library-cljs` group: how test code uses the queries of
 [react-testing-library-cljs](https://github.com/olecve/react-testing-library-cljs), what each rule flags and what it
-deliberately leaves alone. Each rule carries the key that `--fail-on` and the baseline use, and its
-[tier](../severity.md#tiers).
+deliberately leaves alone. Each rule carries the key that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -16,7 +15,8 @@ group reads the value of a [data `def`](../rules.md#data-defs), such as a Malli 
 
 ### `get-by` presence check
 
-`get-by-presence-check` · cleanup — An assertion that a `get-by-*` lookup found something, which it always has.
+`get-by-presence-check` · default `:warning` · key `:react-testing-library-cljs/get-by-presence-check` · cleanup — An
+assertion that a `get-by-*` lookup found something, which it always has.
 
 ```clojure
 ;; flagged
@@ -93,8 +93,8 @@ then may not be the library's.
 
 ### Lookup helper name
 
-`lookup-helper-name` · cleanup — A helper returning a lookup, named without the prefix of what that lookup does on a
-miss.
+`lookup-helper-name` · default `:warning` · key `:react-testing-library-cljs/lookup-helper-name` · cleanup — A helper
+returning a lookup, named without the prefix of what that lookup does on a miss.
 
 ```clojure
 ;; flagged
@@ -138,8 +138,9 @@ and a lookup whose name a parameter, a `let`, a `letfn`, a `with-redefs` or a `b
 
 ### Test id query on role
 
-`test-id-query-on-role` · cleanup · config [`:test-id-elements`](#test-id-elements) — A lookup by test id of an element
-a role query could find by its role and name.
+`test-id-query-on-role` · default `:warning` · key `:react-testing-library-cljs/test-id-query-on-role` · cleanup ·
+config [`:test-id-elements`](#test-id-elements) — A lookup by test id of an element a role query could find by its role
+and name.
 
 ```clojure
 ;; flagged
@@ -288,3 +289,11 @@ rendering an `<a>` once it has an `:href`, or only its icon once it is `:icon-on
 `:a11y :component-aliases`, which says what a component renders, not where its test id lands. A key that is not a fully
 qualified symbol, an entry with neither a tag nor a role, a tag that is not a keyword, a role no query finds, or an
 `:unknown-with` that is not a keyword or a collection of them, stops the run with an error.
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.
+
+## Deprecated settings
+
+`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
+new configuration.

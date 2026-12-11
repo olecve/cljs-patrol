@@ -604,6 +604,9 @@
   (rule->tier [_]
     {:focus-ring-missing-outline :bugs
      :focus-ring-raw-shadow :deprecations})
+  (default-levels [_]
+    {:focus-ring-missing-outline :error
+     :focus-ring-raw-shadow :error})
   (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 

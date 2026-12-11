@@ -1,7 +1,7 @@
 ---
 id: CP-0144
 title: "config: set each rule's level in one :rules map, with a fail level"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-11T13:00:00Z"
 labels:
@@ -65,6 +65,19 @@ One `deftest` per case in the ADR's Confirmation section. The docs and README ex
 test.
 
 <!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+
+<!-- AC:BEGIN -->
+
+- [x] #1 Every rule declares a valid default that reproduces its group's previous check.
+- [x] #2 Rule, group, tier and unique bare keys resolve with the specified precedence and flag merge.
+- [x] #3 Fail levels control labels, counts and exit status; baseline writes and strict scope follow levels.
+- [x] #4 Deprecated settings translate with warnings; mixed settings and invalid values fail clearly.
+- [x] #5 Listings and rule pages show levels; documentation examples run as tests.
+- [x] #6 Repository CI uses an equivalent `--rules` command; required checks and mutation passes are recorded.
+
+<!-- AC:END -->
 
 ## Definition of Done
 

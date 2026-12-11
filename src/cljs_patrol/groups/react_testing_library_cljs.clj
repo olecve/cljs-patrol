@@ -860,6 +860,10 @@
     {:get-by-presence-check :cleanup
      :lookup-helper-name :cleanup
      :test-id-query-on-role :cleanup})
+  (default-levels [_]
+    {:get-by-presence-check :warning
+     :lookup-helper-name :warning
+     :test-id-query-on-role :warning})
   (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 

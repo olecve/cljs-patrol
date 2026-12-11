@@ -1,7 +1,7 @@
 # Layout rules
 
 The rules of the `layout` group: what each one flags and what it deliberately leaves alone. Each rule carries the key
-that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -15,7 +15,8 @@ Rules apply to Clojure and ClojureScript. Reading `.clj` requires
 
 ### Form after split map
 
-`form-after-split-map` · cleanup — A form starting on the line a split map closes on.
+`form-after-split-map` · default `:warning` · key `:layout/form-after-split-map` · cleanup — A form starting on the line
+a split map closes on.
 
 ```clojure
 ;; flagged
@@ -80,8 +81,8 @@ with the first.
 
 ### Split map after sibling
 
-`split-map-after-sibling` · cleanup · config [`:split-map-after-symbol`](#layout-options) — A split map starting after a
-whole sibling on the same line.
+`split-map-after-sibling` · default `:warning` · key `:layout/split-map-after-sibling` · cleanup · config
+[`:split-map-after-symbol`](#layout-options) — A split map starting after a whole sibling on the same line.
 
 ```clojure
 ;; flagged
@@ -144,3 +145,11 @@ binding — `(fn [cofx [_ {:keys [id]` / `:as user-group}]]`. Off by default, be
 typical codebase and most read it as fine: on one UI codebase of about 1,700 files it adds 127 findings to the 4
 reported without it. A symbol outside a binding form, `(reset! state {…})`, is the target of a call and is not reported
 either way.
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.
+
+## Deprecated settings
+
+`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
+new configuration.

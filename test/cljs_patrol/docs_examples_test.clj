@@ -265,7 +265,7 @@
 
 (def ^:private top-level-config-keys
   "Config keys that name no group."
-  #{:baseline :disabled-rules :experimental-clj :fail-on})
+  #{:baseline :disabled-rules :experimental-clj :fail-on :rules :fail-level})
 
 (def ^:private page-groups
   "The groups the labeled examples of a page run under, for a page not named after one group."
@@ -322,6 +322,8 @@
                         (:error (severity/parse-fail-on (:fail-on config) rule->tier)))
         group-error (try
                       (assemble-groups config false)
+                      (binding [*err* (java.io.StringWriter.)]
+                        (severity/policy default-groups config {} false))
                       nil
                       (catch Exception e
                         (ex-message e)))]
@@ -601,7 +603,8 @@
   (for [^File page (->> (io/file "docs/rules")
                         .listFiles
                         (filter #(str/ends-with? (.getName ^File %) ".md"))
-                        (concat [(io/file "docs/rules.md") (io/file "README.md")]))
+                        (concat [(io/file "docs/rules.md") (io/file "README.md")
+                                 (io/file "docs/severity.md") (io/file "docs/baseline.md")]))
         :let [page-name (.getName page)]
         block (other-blocks (slurp page))]
     (assoc block
@@ -669,3 +672,15 @@
                 duplicates (->> headings (map heading-anchor) frequencies (filter #(< 1 (val %))) (map key))]]
     (is (empty? duplicates)
         (str (.getName page) ": headings share anchors GitHub would suffix, so a link misses: " (vec duplicates)))))
+
+(deftest confirmation-documentation-examples
+  (is (empty? (config-problems {:rules {:idioms/* :off
+                                        :cond-else-nil :error}
+                                :fail-level :warning}))
+      "documentation harness validates rule maps and thresholds")
+  (doseq [config [{:rules {:missing :error}}
+                  {:fail-level :off}
+                  {:rules {}
+                   :fail-on []}]]
+    (is (seq (config-problems config))
+        "documentation harness rejects invalid level configuration")))

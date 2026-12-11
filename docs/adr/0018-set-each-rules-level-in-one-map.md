@@ -2,7 +2,15 @@
 
 ## Status
 
-Proposed, 2026-12-11
+Accepted, 2026-12-11 (proposed 2026-12-11)
+
+## Outcome
+
+2026-12-11: Built explicit rule defaults, rule/group/tier level selection, fail levels, EDN flags, legacy-setting
+translation with migration warnings, level-based reporting and baseline scope, and rule listings and documentation. The
+repository's CI uses `--rules`. Tests cover the Confirmation cases and documentation examples. Compatibility keeps one
+legacy label: with baseline fail-on, an unselected new dynamic site still prints `warning`; new settings print `info`
+for that nonblocking level. Baseline identities and the format version stay unchanged.
 
 ## Context
 

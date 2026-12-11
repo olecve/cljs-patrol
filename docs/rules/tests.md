@@ -1,7 +1,7 @@
 # Tests rules
 
 The rules of the `tests` group: what each one flags and what it deliberately leaves alone. Each rule carries the key
-that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -15,7 +15,8 @@ requires [`--experimental-clj`](../rules.md#experimental-reading-clj-files).
 
 ### `deftest` leading article
 
-`deftest-leading-article` · cleanup · config [`:paths`](#test-paths) — A test name opening with `a-`, `an-` or `the-`.
+`deftest-leading-article` · default `:warning` · key `:tests/deftest-leading-article` · cleanup · config
+[`:paths`](#test-paths) — A test name opening with `a-`, `an-` or `the-`.
 
 ```clojure
 ;; flagged
@@ -74,8 +75,8 @@ codebase that predates the convention, `--baseline-write` snapshots what is ther
 
 ### Assertion message inline
 
-`assertion-message-inline` · cleanup · config [`:paths`](#test-paths) — An assertion message on the same line as what it
-checks.
+`assertion-message-inline` · default `:warning` · key `:tests/assertion-message-inline` · cleanup · config
+[`:paths`](#test-paths) — An assertion message on the same line as what it checks.
 
 ```clojure
 ;; flagged
@@ -128,7 +129,8 @@ convention is about, and an assertion with no message says nothing either way.
 
 ### Conditional assertion
 
-`conditional-assertion` · cleanup · config [`:paths`](#test-paths) — A test that works out what to expect while it runs.
+`conditional-assertion` · default `:warning` · key `:tests/conditional-assertion` · cleanup · config
+[`:paths`](#test-paths) — A test that works out what to expect while it runs.
 
 ```clojure
 ;; flagged
@@ -178,7 +180,8 @@ argument is a literal (a string, number, keyword, boolean, nil, quoted form, or 
 the actual side is left alone: the literal states the expectation, and when the guard does not hold the comparison fails
 rather than being skipped. A local binding named `=`, `not=` or `==` does not receive this exemption, even with an
 explicit core refer. Reported rather than blocking, because the guard shape has defensible uses: a `when` narrowing a
-`doseq` to the combination under test reads as deliberate. Enforce it with `--fail-on` where a project wants it.
+`doseq` to the combination under test reads as deliberate. Set `:tests/conditional-assertion :error` in `:rules` to
+enforce it.
 
 ```clojure clj
 ;; flagged
@@ -196,7 +199,8 @@ explicit core refer. Reported rather than blocking, because the guard shape has 
 
 ### Var deref in test
 
-`var-deref-in-test` · cleanup · config [`:paths`](#test-paths) — A test reaching a var through its var quote.
+`var-deref-in-test` · default `:warning` · key `:tests/var-deref-in-test` · cleanup · config [`:paths`](#test-paths) — A
+test reaching a var through its var quote.
 
 ```clojure
 ;; flagged
@@ -245,8 +249,8 @@ reported too. That is deliberate: it is a var deref whichever it is, and the fix
 
 ### `^js` hint in test
 
-`js-hint-in-test` · cleanup · ClojureScript-only · config [`:paths`](#test-paths) — A `^js` hint in test code on a value
-that no interop call reads.
+`js-hint-in-test` · default `:warning` · key `:tests/js-hint-in-test` · cleanup · ClojureScript-only · config
+[`:paths`](#test-paths) — A `^js` hint in test code on a value that no interop call reads.
 
 ```clojure
 ;; flagged
@@ -327,8 +331,8 @@ inference, and `^clj`, `^boolean`, `^:private` and every other tag; the symbol `
 
 ### Literal constant assertion
 
-`literal-constant-assertion` · cleanup — An assertion comparing a string literal with the constant defined as that same
-string.
+`literal-constant-assertion` · default `:warning` · key `:tests/literal-constant-assertion` · cleanup — An assertion
+comparing a string literal with the constant defined as that same string.
 
 ```clojure
 ;; flagged
@@ -429,3 +433,11 @@ Aliases, explicit refers and macro imports identify mapped wrappers. Top-level d
 heads. Fully qualified wrappers and known aliases from other namespaces are left alone without a mapping. Bare test
 heads are checked even when referred from another namespace. Imports the namespace reader cannot identify use the same
 unknown-name fallback as test heads; they do not resolve differently named wrappers to their targets.
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.
+
+## Deprecated settings
+
+`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
+new configuration.

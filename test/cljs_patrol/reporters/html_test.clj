@@ -1,9 +1,11 @@
 (ns cljs-patrol.reporters.html-test
   (:require
+   [cljs-patrol.baseline :as baseline]
    [cljs-patrol.disk :as disk]
    [cljs-patrol.groups.re-frame :as re-frame]
    [cljs-patrol.memory-fs :as memory-fs]
    [cljs-patrol.reporters.html :as html]
+   [cljs-patrol.severity :as severity]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -261,3 +263,66 @@
             "blocking badge applied in baseline HTML")
         (is (str/includes? content "1 blocking, 0 warnings")
             "tier summary panel shown")))))
+
+(deftest html-badges-follow-level-and-fail-level
+  (with-open [file-system (memory-fs/unix)]
+    (let [report-file (memory-fs/path file-system "/work/levels.html")
+          results [{:source-dir (memory-fs/path file-system "src")
+                    :group-results [{:unused-subs [kw-item]}]}]
+          new-ids #{{:rule :unused-subs
+                     :key :my-ns/sub}}]
+      (doseq [[level fail-level expected blocking warnings] [[:info :info true 1 0]
+                                                             [:warning :error false 0 1]
+                                                             [:error :warning true 1 0]]
+              :let [policy (severity/policy [re-frame/group] {:rules {:unused-subs level}
+                                                              :fail-level fail-level}
+                                            {} false)]]
+        (html/write-report [re-frame/group] results report-file policy)
+        (is (= expected (str/includes? (memory-fs/read-text report-file) ">BLOCKING<"))
+            "plain html badge follows threshold")
+        (html/write-baseline-report [re-frame/group] results report-file new-ids 0 policy blocking warnings)
+        (is (= expected (str/includes? (memory-fs/read-text report-file) ">BLOCKING<"))
+            "new baseline finding badge follows threshold")
+        (is (str/includes? (memory-fs/read-text report-file) (str "New: " blocking " blocking"))
+            "baseline summary always shows blocking count")
+        (html/write-baseline-report [re-frame/group] results report-file #{} 0 policy 0 0)
+        (is (not (str/includes? (memory-fs/read-text report-file) ">BLOCKING<"))
+            "present baseline finding has no blocking badge"))
+      (html/write-report [re-frame/group] results report-file)
+      (is (str/includes? (memory-fs/read-text report-file) ">BLOCKING<")
+          "default plain run marks default error finding")
+      (html/write-baseline-report [re-frame/group] results report-file new-ids 0)
+      (is (str/includes? (memory-fs/read-text report-file) "New: 1 blocking, 0 warnings.")
+          "default baseline run counts every new finding"))))
+
+(deftest legacy-badges-only-mark-selected-rules
+  (doseq [[rules expected] [[nil false] [#{} false] [#{:unused-subs} true] [#{:duplicate-subs} false]]]
+    (is (= expected (boolean (#'html/blocking-rule? rules :unused-subs)))
+        "legacy badge selects only named rules")))
+
+(deftest default-html-badges-distinguish-info-and-new-findings
+  (with-open [file-system (memory-fs/unix)]
+    (let [report-file (memory-fs/path file-system "/work/levels.html")
+          base (memory-fs/path file-system "src")
+          results [{:source-dir base
+                    :group-results [{:dynamic-sites [form-item]}]}]
+          identities #{(baseline/issue->identity :dynamic-sites form-item base)}]
+      (html/write-report [re-frame/group] results report-file)
+      (is (not (str/includes? (memory-fs/read-text report-file) ">BLOCKING<"))
+          "default plain info does not block")
+      (html/write-baseline-report [re-frame/group] results report-file identities 0)
+      (is (str/includes? (memory-fs/read-text report-file) ">BLOCKING<")
+          "default baseline info blocks when new")
+      (html/write-baseline-report [re-frame/group]
+                                  [{:source-dir base
+                                    :group-results [{:dynamic-sites [form-item (assoc form-item :row 9)]}]}]
+                                  report-file identities 0)
+      (is (str/includes? (memory-fs/read-text report-file) ">BLOCKING<")
+          "mixed new and present section still has blocking finding"))))
+
+(deftest empty-rule-section-has-no-blocking-badge
+  (with-open [file-system (memory-fs/unix)]
+    (let [path (memory-fs/path file-system "/work/empty.html")]
+      (html/write-report [re-frame/group] [{:group-results [{:unused-subs []}]}] path)
+      (is (not (str/includes? (memory-fs/read-text path) ">BLOCKING<"))
+          "empty default error section has no blocking finding"))))

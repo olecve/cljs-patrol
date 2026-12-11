@@ -4,6 +4,7 @@
    [cljs-patrol.baseline :as baseline]
    [cljs-patrol.fs :as fs]
    [cljs-patrol.group :as group]
+   [cljs-patrol.severity :as severity]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [hiccup.page :refer [html5]]
@@ -59,7 +60,9 @@
     :hint "Fix"))
 
 (defn- blocking-rule? [fail-on-rules rule-key]
-  (and (seq fail-on-rules) (contains? fail-on-rules rule-key)))
+  (if (map? fail-on-rules)
+    (severity/blocking? fail-on-rules rule-key)
+    (and (seq fail-on-rules) (contains? fail-on-rules rule-key))))
 
 (def ^:private url-pattern #"https?://\S+")
 
@@ -92,7 +95,7 @@
 
 (defn- render-details [file-system {:keys [title description columns items rule-key]} fail-on-rules]
   (let [cnt (count items)
-        blocking? (blocking-rule? fail-on-rules rule-key)]
+        blocking? (and (pos? cnt) (blocking-rule? fail-on-rules rule-key))]
     [:details (if (pos? cnt) {:open true} {})
      (render-summary {:title title
                       :cnt cnt
@@ -206,14 +209,15 @@
 
 (defn write-report
   ([enabled-groups run-results output-path]
-   (write-report enabled-groups run-results output-path nil))
+   (write-report enabled-groups run-results output-path (severity/policy enabled-groups {} {} false)))
   ([enabled-groups run-results ^Path output-path fail-on-rules]
    (write-html output-path (render-html (fs/file-system-of output-path) enabled-groups run-results fail-on-rules))))
 
 (defn- render-baseline-details [file-system {:keys [title description columns items rule-key]} new-identities source-dir
                                 fail-on-rules]
   (let [cnt (count items)
-        blocking? (blocking-rule? fail-on-rules rule-key)]
+        blocking? (and (blocking-rule? fail-on-rules rule-key)
+                       (some #(contains? new-identities (baseline/issue->identity rule-key % source-dir)) items))]
     [:details (if (pos? cnt) {:open true} {})
      (render-summary {:title title
                       :cnt cnt
@@ -269,7 +273,7 @@
 (defn write-baseline-report
   ([enabled-groups run-results output-path new-identities fixed-count]
    (write-baseline-report enabled-groups run-results output-path
-                          new-identities fixed-count nil 0 0))
+                          new-identities fixed-count (severity/policy enabled-groups {} {} true) (count new-identities) 0))
   ([enabled-groups run-results ^Path output-path new-identities fixed-count
     fail-on-rules blocking-count warning-count]
    (write-html output-path

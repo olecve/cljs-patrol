@@ -1,7 +1,7 @@
 # Comments rules
 
 The rules of the `comments` group: what each one flags and what it deliberately leaves alone. Each rule carries the key
-that `--fail-on` and the baseline use, and its [tier](../severity.md#tiers).
+that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -15,7 +15,8 @@ Rules apply to Clojure and ClojureScript. Reading `.clj` requires
 
 ### Commented-out code
 
-`commented-out-code` · cleanup — A `;` comment holding code switched off rather than deleted.
+`commented-out-code` · default `:warning` · key `:comments/commented-out-code` · cleanup — A `;` comment holding code
+switched off rather than deleted.
 
 ```clojure
 ;; flagged
@@ -95,7 +96,8 @@ A comment after code on the same line, `(inc x) ; (swap! x f)`, is not read.
 
 ### Restating comment
 
-`restating-comment` · cleanup — A one-line comment that says in words what the next line does.
+`restating-comment` · default `:warning` · key `:comments/restating-comment` · cleanup — A one-line comment that says in
+words what the next line does.
 
 ```clojure
 ;; flagged
@@ -155,3 +157,11 @@ stay apart when the lines they sit on differ.
 ```
 
 </details>
+
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
+configuration; `--list-rules` shows it beside the default.
+
+## Deprecated settings
+
+`--fail-on` and `:disabled-rules` still work with a warning. Use [rule levels](../severity.md#deprecated-settings) for
+new configuration.

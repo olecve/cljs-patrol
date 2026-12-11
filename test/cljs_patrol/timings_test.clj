@@ -39,6 +39,7 @@
     (suggestions [_] {})
     (docs-anchors [_] {})
     (rule->tier [_] {})
+    (default-levels [_] {})
     (platforms [_] #{:cljs})
     (file-extensions [_] #{".cljs"})))
 
