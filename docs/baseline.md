@@ -172,3 +172,7 @@ whatever the fail level. See [levels](severity.md#levels-and-fail-level).
 
 `:disabled-rules` / `--disable-rules` and `:fail-on` / `--fail-on` still work with a migration warning. Use `:rules` and
 `:fail-level` for new settings. See [migration](severity.md#deprecated-settings).
+
+With deprecated `--baseline --fail-on bugs`, a new unselected dynamic site keeps its `:info` level but prints `warning`
+for compatibility and does not block. With modern settings, such as
+`--baseline --rules '{:tier/bugs :error}' --fail-level error`, it prints `info` and does not block.

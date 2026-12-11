@@ -253,8 +253,11 @@ Every setting can live in `.cljs-patrol/config.edn`, where it persists for the p
  :experimental-clj true}
 ```
 
-A CLI flag overrides the matching setting. See [Rule selection](docs/rules.md#rule-selection) for `:rules`,
-[Severity tiers](docs/severity.md) for `:fail-level`, [Baseline](docs/baseline.md) for `:baseline`,
+A CLI flag overrides the matching setting. `--rules` merges per key: it replaces only a matching normalized key, after
+bare rule ids resolve to qualified keys. For example, with `{:rules {:idioms/* :off}}`,
+`--rules '{:tier/cleanup :error}'` keeps idioms off: the group selector is more specific than the tier selector. Use
+`--rules '{:idioms/* :error}'` to replace that group setting. See [Rule selection](docs/rules.md#rule-selection) for
+`:rules`, [Severity tiers](docs/severity.md) for `:fail-level`, [Baseline](docs/baseline.md) for `:baseline`,
 [Property-order tables](docs/rules/css-order.md#property-order-tables) for `:css-order`,
 [A11y component aliases](docs/rules/a11y.md#a11y-component-aliases), [Role values](docs/rules/a11y.md#role-values),
 [Label components](docs/rules/a11y.md#label-components), [Label styles](docs/rules/a11y.md#label-styles) and

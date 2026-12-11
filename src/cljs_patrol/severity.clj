@@ -95,11 +95,16 @@
                       :default (get (group/default-levels g) rule)}])))
         groups))
 
-(defn- valid-values [values]
-  (->> values (map str) sort (str/join ", ")))
+(defn- valid-values [values cli?]
+  (->> values (map (if cli? name str)) sort (str/join ", ")))
 
-(defn- invalid! [kind value valid]
-  (throw (ex-info (str "Unknown " kind ": " (pr-str value) ". Valid values: " (valid-values valid)) {})))
+(defn- invalid!
+  ([kind value valid] (invalid! kind value valid false))
+  ([kind value valid cli?]
+   (throw (ex-info (str "Unknown " kind ": " (pr-str value) ". Valid values: " (valid-values valid cli?)) {}))))
+
+(defn rule-key [g rule]
+  (keyword (name (group/group-id g)) (name rule)))
 
 (defn resolve-rules [catalog rules]
   (let [group-keys (into #{} (map #(keyword (name (:group %)) "*")) (vals catalog))
@@ -128,57 +133,81 @@
        (get rules (keyword (name group) "*")
             (get rules (when tier (keyword "tier" (name tier))) default))))
 
-(defn- deprecated-policy [catalog config options]
+(defn- migration-rules [catalog input selected disabled]
+  (merge
+   (when (seq selected)
+     (merge
+      (into {} (map #(vector (keyword "tier" (name %)) :warning)) tiers)
+      (into {} (mapcat (fn [token]
+                         (cond
+                           (= "all" token) (for [tier tiers] [(keyword "tier" (name tier)) :error])
+                           (contains? tiers (keyword token)) [[(keyword "tier" token) :error]]
+                           :else (for [[k {:keys [rule]}] catalog :when (= (keyword token) rule)] [k :error]))))
+            (->tokens input))))
+   (into {} (for [[k {:keys [rule]}] catalog :when (contains? (set disabled) rule)] [k :off]))))
+
+(defn- deprecated-policy [catalog enabled-groups config options]
   (let [input (get options :fail-on (:fail-on config))
-        tier-map (into {} (keep (fn [[_ {:keys [rule tier]}]] (when tier [rule tier]))) catalog)
+        tier-map (collect-rule->tier enabled-groups)
         {:keys [ok error]} (parse-fail-on input tier-map)
         disabled (get options :disabled-rules (:disabled-rules config))
         known (->> catalog vals (map :rule) set)]
     (when error
-      (invalid! "--fail-on tokens" input (into (conj tiers :all) (keys tier-map))))
+      (invalid! "--fail-on tokens" input (into (conj tiers :all) (keys tier-map)) (contains? options :fail-on)))
     (when-let [unknown (seq (remove known disabled))]
-      (throw (ex-info (str "Unknown disabled rule ids: " (valid-values unknown)
-                           ". Known rule ids: " (valid-values known)) {})))
+      (throw (ex-info (str "Unknown disabled rule ids: " (valid-values unknown (contains? options :disabled-rules))
+                           ". Known rule ids: " (valid-values known (contains? options :disabled-rules))) {})))
     (let [rules (into {} (for [[k {:keys [rule tier default]}] catalog]
                            [k (cond
                                 (contains? (set disabled) rule) :off
                                 (and (seq ok) tier) (if (contains? ok rule) :error :warning)
                                 :else default)]))]
       {:rules rules
-       :fail-level (when (seq ok) :error)})))
+       :fail-level (when (seq ok) :error)
+       :migration (cond-> {:rules (migration-rules catalog input ok disabled)}
+                    (seq ok) (assoc :fail-level :error))})))
 
 (defn policy
   "Resolve both maps before merging, then apply specificity across the merged keys.
 
   Deprecated settings are translated once, so every consumer uses the same levels."
-  [groups config options baseline?]
-  (let [catalog (rule-catalog groups)
-        legacy? (some (fn [m] (some #(contains? m %) [:fail-on :disabled-rules])) [config options])
-        modern? (some (fn [m] (some #(contains? m %) [:rules :fail-level])) [config options])]
-    (when (and legacy? modern?)
-      (throw (ex-info (str "Cannot mix deprecated :fail-on/--fail-on or :disabled-rules/--disable-rules "
-                           "with :rules/--rules or :fail-level/--fail-level.") {})))
-    (let [{legacy-rules :rules
-           legacy-fail :fail-level} (when legacy? (deprecated-policy catalog config options))
-          rules (if legacy?
-                  legacy-rules
-                  (merge (resolve-rules catalog (get config :rules {}))
-                         (resolve-rules catalog (get options :rules {}))))
-          fail-level (if legacy?
-                       (or legacy-fail (if baseline? :info :error))
-                       (get options :fail-level (get config :fail-level (if baseline? :info :error))))
-          _ (when-not (contains? fail-levels fail-level)
-              (invalid! "fail level" fail-level fail-levels))
-          current (into {} (for [[k data] catalog] [(:rule data) (selected-level rules k data)]))]
-      (when legacy?
-        (binding [*out* *err* *print-namespace-maps* false]
-          (println (str "WARN: :fail-on/--fail-on and :disabled-rules/--disable-rules are deprecated. Use "
-                        (pr-str {:rules rules
-                                 :fail-level fail-level}) "."))))
-      {:levels current
-       :rules rules
-       :fail-level fail-level
-       :legacy-baseline? (boolean (and legacy? baseline? legacy-fail))})))
+  ([groups config options baseline?]
+   (policy groups config options baseline? groups))
+  ([groups config options baseline? enabled-groups]
+   (let [catalog (rule-catalog groups)
+         legacy? (some (fn [m] (some #(contains? m %) [:fail-on :disabled-rules])) [config options])
+         modern? (some (fn [m] (some #(contains? m %) [:rules :fail-level])) [config options])]
+     (when (and legacy? modern?)
+       (throw (ex-info (str "Cannot mix deprecated :fail-on/--fail-on or :disabled-rules/--disable-rules "
+                            "with :rules/--rules or :fail-level/--fail-level.") {})))
+     (doseq [[settings cli?] [[config false] [options true]]
+             :when (contains? settings :fail-level)]
+       (when-not (contains? fail-levels (:fail-level settings))
+         (invalid! "fail level" (:fail-level settings) fail-levels cli?)))
+     (let [{legacy-rules :rules
+            legacy-fail :fail-level
+            migration :migration} (when legacy? (deprecated-policy catalog enabled-groups config options))
+           rules (if legacy?
+                   legacy-rules
+                   (merge (resolve-rules catalog (get config :rules {}))
+                          (resolve-rules catalog (get options :rules {}))))
+           fail-level (if legacy?
+                        (or legacy-fail (if baseline? :info :error))
+                        (get options :fail-level (get config :fail-level (if baseline? :info :error))))
+           qualified (into {} (for [[k data] catalog] [k (selected-level rules k data)]))
+           unique-rules (->> catalog
+                             (group-by (comp :rule val))
+                             (into {} (keep (fn [[rule matches]]
+                                              (when (= 1 (count matches)) [rule (ffirst matches)])))))
+           current (into qualified (map (fn [[rule k]] [rule (get qualified k)])) unique-rules)]
+       (when legacy?
+         (binding [*out* *err* *print-namespace-maps* false]
+           (println (str "WARN: :fail-on/--fail-on and :disabled-rules/--disable-rules are deprecated. Use "
+                         (pr-str migration) "."))))
+       {:levels current
+        :rules rules
+        :fail-level fail-level
+        :legacy-baseline? (boolean (and legacy? baseline? legacy-fail))}))))
 
 (def ^:private level-rank {:off -1
                            :info 0
@@ -188,6 +217,11 @@
 (defn blocking? [policy rule]
   (>= (get level-rank (get (:levels policy) rule :off))
       (get level-rank (:fail-level policy))))
+
+(defn blocking-identity? [policy identity]
+  (if-let [keys (get (:identity-keys policy) identity)]
+    (boolean (some #(blocking? policy %) keys))
+    (blocking? policy (:rule identity))))
 
 (defn label [policy rule]
   (let [level (get (:levels policy) rule)]
@@ -246,9 +280,11 @@
                     :key (keyword (name gid) (name rule))
                     :default-level (get (group/default-levels g) rule)
                     :level (if (map? disabled-rules)
-                             (get (:levels disabled-rules) rule)
+                             (get (:levels disabled-rules) (rule-key g rule))
                              (if (contains? disabled-rules rule) :off (get (group/default-levels g) rule)))
-                    :disabled? (contains? (if (map? disabled-rules) (off-rules disabled-rules) disabled-rules) rule)
+                    :disabled? (if (map? disabled-rules)
+                                 (contains? (off-rules disabled-rules) (rule-key g rule))
+                                 (contains? disabled-rules rule))
                     :group gid
                     :platforms (group/platforms-for-rule g rule)
                     :tier (get tier-map rule :info-only)

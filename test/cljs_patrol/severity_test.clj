@@ -15,6 +15,7 @@
    [cljs-patrol.groups.tests :as tests]
    [cljs-patrol.groups.typography :as typography]
    [cljs-patrol.severity :as severity]
+   [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -403,7 +404,7 @@
           "nonempty fail-on uses error and empty fail-on keeps run default")
       (is (= :info (get-in policy [:levels :dynamic-sites]))
           "dynamic sites keep their default")
-      (is (every? #(str/includes? (str err) %) ["WARN:" "deprecated" ":rules" ":fail-level"])
+      (is (every? #(str/includes? (str err) %) ["WARN:" "deprecated" ":rules"])
           "stderr warning shows replacement configuration")))
   (doseq [legacy [{:fail-on []} {:disabled-rules #{}}]
           modern [{:rules {}} {:fail-level :error}]
@@ -531,3 +532,99 @@
         "unique bare key is included in valid values")
     (is (not (re-find #"(?:^|, ):check(?:,|$)" valid))
         "ambiguous bare key is omitted from valid values")))
+
+(deftest migration-warning-expresses-only-legacy-selection
+  (doseq [baseline? [false true]
+          [config options expected]
+          [[{:disabled-rules #{:unused-styles}} {} {:rules {:spade/unused-styles :off}}]
+           [{} {:fail-on ""} {:rules {}}]
+           [{:fail-on [:deprecations]} {}
+            {:rules {:tier/bugs :warning
+                     :tier/deprecations :error
+                     :tier/cleanup :warning}
+             :fail-level :error}]
+           [{} {:fail-on "all"}
+            {:rules {:tier/bugs :error
+                     :tier/deprecations :error
+                     :tier/cleanup :error}
+             :fail-level :error}]
+           [{:disabled-rules #{:unused-styles}} {:fail-on "unused-styles"}
+            {:rules {:tier/bugs :warning
+                     :tier/deprecations :warning
+                     :tier/cleanup :warning
+                     :spade/unused-styles :off}
+             :fail-level :error}]]]
+    (let [err (java.io.StringWriter.)]
+      (binding [*err* err]
+        (severity/policy complete-groups config options baseline?))
+      (is (= expected (some-> (re-find #" Use (\{.*\})\." (str err)) second edn/read-string))
+          "migration warning includes only selected settings"))))
+
+(deftest deprecated-policy-resolves-against-enabled-groups
+  (let [policy (severity/policy complete-groups {} {:fail-on "deprecations"} false [a11y/group])]
+    (is (severity/blocking? policy :a11y/img-alt-missing)
+        "empty enabled tier keeps group default")
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown --fail-on"
+                          (severity/policy complete-groups {} {:fail-on "unused-styles"} false [a11y/group]))
+        "excluded rule is rejected by legacy resolution")))
+
+(deftest configured-fail-level-cannot-be-hidden
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":warn.*:warning"
+                        (resolved {:fail-level :warn} {:fail-level :error} false))
+      "invalid configured fail level is checked before valid override"))
+
+(deftest duplicate-bare-ids-have-independent-qualified-levels
+  (let [catalog {:one/check {:rule :check
+                             :group :one
+                             :tier :bugs
+                             :default :warning}
+                 :two/check {:rule :check
+                             :group :two
+                             :tier :bugs
+                             :default :warning}}]
+    (with-redefs [severity/rule-catalog (constantly catalog)]
+      (let [policy (severity/policy [] {:rules {:one/check :off
+                                                :two/check :error}}
+                                    {} false)]
+        (is (= :off (get-in policy [:levels :one/check]))
+            "first qualified rule stays off")
+        (is (= :error (get-in policy [:levels :two/check]))
+            "second qualified rule stays error")
+        (is (not (contains? (:levels policy) :check))
+            "ambiguous bare rule has no internal alias")
+        (is (= #{:one/check} (severity/off-rules policy))
+            "off set retains qualified identity")
+        (is (= #{:two/check} (severity/blocking-rules policy))
+            "blocking set retains qualified identity")))))
+
+(deftest baseline-identity-uses-qualified-levels
+  (let [identity {:rule :check
+                  :file "view.cljs"
+                  :form "[:img]"}
+        policy {:levels {:one/check :warning
+                         :two/check :error}
+                :fail-level :error}]
+    (is (false? (severity/blocking-identity? (assoc policy :identity-keys {identity #{:one/check}}) identity))
+        "nonblocking group remains nonblocking")
+    (is (true? (severity/blocking-identity? (assoc policy :identity-keys {identity #{:one/check :two/check}}) identity))
+        "shared bare identity blocks when any contributing group blocks")))
+
+(deftest invalid-fail-level-hints-match-input-source
+  (doseq [[config options expected] [[{:fail-level :warn} {} ":error, :info, :warning"]
+                                     [{} {:fail-level :warn} "error, info, warning"]]]
+    (let [message (try (resolved config options false)
+                       nil
+                       (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+      (is (= expected (second (str/split message #"Valid values: ")))
+          "fail-level alternatives match config or cli syntax"))))
+
+(deftest invalid-disabled-rule-hints-match-input-source
+  (doseq [[config options expected unknown] [[{:disabled-rules #{:unused-style}} {} ":unused-styles" ":unused-style"]
+                                             [{} {:disabled-rules #{:unused-style}} "unused-styles" "unused-style"]]]
+    (let [message (try (resolved config options false)
+                       nil
+                       (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+      (is (str/includes? message (str "Unknown disabled rule ids: " unknown))
+          "unknown disabled id matches input syntax")
+      (is (str/includes? (second (str/split message #"Known rule ids: ")) expected)
+          "disabled-rule hints retain catalog and input syntax"))))

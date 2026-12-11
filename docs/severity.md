@@ -119,3 +119,7 @@ For example, `--fail-on bugs --disable-rules unused-styles` becomes:
 
 Each deprecated setting prints a warning to stderr with the replacement configuration. Mixing any deprecated setting
 with `:rules`, `:fail-level`, `--rules` or `--fail-level`, across config and flags, is an error.
+
+With deprecated `--baseline --fail-on bugs`, a new unselected dynamic site keeps its `:info` level but prints `warning`
+for compatibility and does not block. With modern settings, such as
+`--baseline --rules '{:tier/bugs :error}' --fail-level error`, it prints `info` and does not block.

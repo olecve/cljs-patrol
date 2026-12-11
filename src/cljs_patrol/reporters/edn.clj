@@ -29,7 +29,12 @@
   renamed here rather than in the severity namespace every other reporter reads."
   [merged fail-on-rules]
   (set/rename-keys
-   (severity/count-by-fail-on (vals merged) fail-on-rules)
+   (if (map? fail-on-rules)
+     (severity/count-by-fail-on
+      (for [[gid result] merged]
+        (into {} (map (fn [[rule items]] [(keyword (name gid) (name rule)) items])) result))
+      fail-on-rules)
+     (severity/count-by-fail-on (vals merged) fail-on-rules))
    {:blocking :blocking-count
     :warning :warning-count}))
 
@@ -89,7 +94,7 @@
                            vec)
          tier? (boolean rule->tier)
          blocking-pred (if (map? fail-on-rules)
-                         #(severity/blocking? fail-on-rules (:rule %))
+                         #(severity/blocking-identity? fail-on-rules %)
                          (if (seq fail-on-rules)
                            #(contains? fail-on-rules (:rule %))
                            (constantly true)))

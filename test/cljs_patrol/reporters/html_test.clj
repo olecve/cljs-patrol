@@ -326,3 +326,23 @@
       (html/write-report [re-frame/group] [{:group-results [{:unused-subs []}]}] path)
       (is (not (str/includes? (memory-fs/read-text path) ">BLOCKING<"))
           "empty default error section has no blocking finding"))))
+
+(deftest baseline-html-classifies-findings-under-each-root
+  (with-open [file-system (memory-fs/unix)]
+    (let [src (memory-fs/path file-system "/work/src")
+          test-root (memory-fs/path file-system "/work/test")
+          item {:file "/work/test/view.cljs"
+                :row 1
+                :form "[:img]"}
+          path (memory-fs/path file-system "/work/report.html")
+          results [{:source-dir src
+                    :group-results [{:dynamic-sites []}]}
+                   {:source-dir test-root
+                    :group-results [{:dynamic-sites [item]}]}]
+          identities #{(baseline/issue->identity :dynamic-sites item test-root)}]
+      (html/write-baseline-report [re-frame/group] results path identities 0)
+      (let [page (memory-fs/read-text path)]
+        (is (str/includes? page ">BLOCKING<")
+            "new finding under second root gives blocking badge")
+        (is (str/includes? page "class=\"new-issue\"")
+            "row identity uses finding source root")))))

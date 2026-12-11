@@ -207,11 +207,11 @@
   (let [{:keys [exit out err]} (run-main "--only" "a11y" "--disable-rules" "unused-style" "missing-source")]
     (is (= 1 exit)
         "unknown rule exits with error")
-    (is (str/includes? out "Unknown disabled rule ids: :unused-style")
+    (is (str/includes? out "Unknown disabled rule ids: unused-style")
         "error names unknown rule")
     (is (str/includes? out "Known rule ids:")
         "error introduces known ids")
-    (is (str/includes? out ":unused-styles")
+    (is (str/includes? out "unused-styles")
         "known ids include rules outside selected group")
     (is (empty? err)
         "invalid rule is rejected before analysis")))
@@ -1069,16 +1069,37 @@
           (is (= exit-code (:exit console))
               "exit status agrees with output counts"))))))
 
+(def ^:private main-styles-snapshot
+  ;; Captured with --only spade --baseline-write at main (5ccd206).
+  {:version 4
+   :issues [{:rule :pseudo-in-main-map
+             :ns "styles"
+             :var "broken"
+             :selector ":&:hover"}
+            {:rule :unused-styles
+             :ns "styles"
+             :var "broken"}
+            {:rule :unused-styles
+             :ns "styles"
+             :var "unused"}]
+   :summary {:total 3
+             :tier->total {:bugs 1
+                           :deprecations 0
+                           :cleanup 2}
+             :rule->total {:pseudo-in-main-map 1
+                           :unused-styles 2}}})
+
 (deftest confirmation-baseline-identities-unchanged
   (with-styles-project
     (fn [src _]
-      (run-main "--only" "spade" "--baseline-write" src)
-      (let [path (str src "/.cljs-patrol/baseline.edn")
-            before (edn/read-string (slurp path))]
-        (run-main "--only" "spade" "--rules" "{:spade/* :info}" "--baseline-write" src)
-        (is (= (:issues before) (:issues (edn/read-string (slurp path))))
-            "baseline stores the same bare identities at every reporting level")
-        (run-main "--only" "spade" "--rules" "{:spade/unused-styles :off}" "--baseline-write" src)
+      (let [path (str src "/.cljs-patrol/baseline.edn")]
+        (doseq [args [[] ["--rules" "{:spade/* :info}"]]]
+          (is (= 0 (:exit (apply run-main (concat ["--only" "spade" "--baseline-write"] args [src]))))
+              "baseline write succeeds at every reporting level")
+          (is (= main-styles-snapshot (select-keys (edn/read-string (slurp path)) [:version :issues :summary]))
+              "identities version and summary match independent main snapshot"))
+        (is (= 0 (:exit (run-main "--only" "spade" "--rules" "{:spade/unused-styles :off}" "--baseline-write" src)))
+            "off-rule baseline write succeeds")
         (is (= [:pseudo-in-main-map] (->> (slurp path) edn/read-string :issues (mapv :rule)))
             "baseline write excludes only off findings")))))
 
@@ -1093,8 +1114,9 @@
   (doseq [g default-groups
           [rule level] (group/default-levels g)
           :let [page (slurp (str "docs/rules/" (name (group/group-id g)) ".md"))]]
-    (is (str/includes? page (str "`" (name rule) "` · default `" level "`"))
-        "rule page shows declared default level")))
+    (is (str/includes? page (str "`" (name rule) "` · default `" level "` · key `:"
+                                 (name (group/group-id g)) "/" (name rule) "`"))
+        "rule page shows bare id default and qualified selector")))
 
 (deftest rules-cli-validates-and-merges-config
   (doseq [[config args expected] [[{:rules {:unused-styles :off}} ["--rules" "{:spade/unused-styles :info}"] 0]
@@ -1131,3 +1153,241 @@
                 "new default error still fails baseline run")
             (is (= [1 2] @counts)
                 "html receives blocking count and remaining warning count")))))))
+
+(defn- with-review-project [source f]
+  (temp-dir/with-dir "cljs-patrol-rule-levels"
+    (fn [dir]
+      (let [src (str dir "/src")]
+        (disk/write! (disk/path src "view.cljs") source)
+        (f src dir)))))
+
+(deftest deprecated-fail-on-empty-enabled-tier-uses-group-check
+  (with-review-project "(ns view) (def view [:img])"
+    (fn [src _]
+      (let [{:keys [exit out]} (run-main "--only" "a11y" "--fail-on" "deprecations" src)]
+        (is (= 1 exit)
+            "empty enabled tier falls back to group check")
+        (is (re-find #"error.*img-alt-missing" out)
+            "fallback finding keeps error label")))))
+
+(deftest deprecated-fail-on-rejects-excluded-rule
+  (let [{:keys [exit out]} (run-main "--only" "a11y" "--fail-on" "unused-styles" "--list-rules")]
+    (is (= 1 exit)
+        "excluded rule is invalid for deprecated fail-on")
+    (is (str/includes? out "Unknown --fail-on")
+        "error identifies legacy selector"))
+  (is (= 0 (:exit (run-main "--only" "a11y" "--disable-rules" "unused-styles" "--list-rules")))
+      "disabled rules still validate against full catalog"))
+
+(deftest disabled-rules-migration-keeps-mode-defaults
+  (with-review-project "(ns view) (defn choose [x] (cond x :chosen :else nil))"
+    (fn [src _]
+      (baseline/write-baseline (disk/path src ".cljs-patrol/baseline.edn") #{})
+      (doseq [baseline? [false true]]
+        (let [args (concat ["--only" "idioms"] (when baseline? ["--baseline"]) [src])
+              original (with-redefs [baseline/read-config (constantly {:disabled-rules #{:unused-styles}})]
+                         (apply run-main args))
+              replacement (some-> (re-find #" Use (\{.*\})\." (:err original)) second edn/read-string)]
+          (is (= {:rules {:spade/unused-styles :off}} replacement)
+              "disabled-only warning contains no resolved defaults")
+          (doseq [[next-baseline? expected-exit] [[false 0] [true 1]]]
+            (let [next-args (concat ["--only" "idioms"] (when next-baseline? ["--baseline"]) [src])
+                  migrated (with-redefs [baseline/read-config (constantly replacement)]
+                             (apply run-main next-args))]
+              (is (= expected-exit (:exit migrated))
+                  "copied replacement preserves plain and baseline defaults"))))))))
+
+(deftest baseline-html-uses-each-source-root
+  (with-review-project "(ns view) (def view [:div])"
+    (fn [src dir]
+      (let [test-src (str dir "/test")
+            report (str dir "/report.html")]
+        (disk/write! (disk/path test-src "view.cljs") "(ns view) (def view [:img])")
+        (baseline/write-baseline (disk/path src ".cljs-patrol/baseline.edn") #{})
+        (with-redefs [core/report-file report]
+          (is (= 1 (:exit (run-main "--only" "a11y" "--baseline" "--output" "html" src test-src)))
+              "new finding under second root blocks"))
+        (let [page (slurp report)]
+          (is (str/includes? page "New: 1 blocking, 0 warnings.")
+              "summary counts finding under second root")
+          (is (= 1 (count (re-seq #">BLOCKING<" page)))
+              "second-root finding gives section blocking badge")
+          (is (= 1 (count (re-seq #"class=\"new-issue\"" page)))
+              "second-root row is marked new"))))))
+
+(deftest rules-cli-requires-exactly-one-map
+  (with-review-project "(ns view) (defn choose [x] (cond x :chosen :else nil))"
+    (fn [src _]
+      (doseq [input ["{} {:cond-else-nil :error}" "{} nil" "{} )" "[]" "nil" ""]]
+        (let [{:keys [exit out]} (run-main "--only" "idioms" "--rules" input src)]
+          (is (= 1 exit)
+              "malformed rules input is rejected")
+          (is (str/includes? out "--rules")
+              "error identifies rules flag")))
+      (is (= 0 (:exit (run-main "--only" "idioms" "--rules" "{} ; trailing comment" src)))
+          "whitespace and comments after sole map are accepted"))))
+
+(deftest cli-error-alternatives-are-cli-tokens
+  (doseq [[flag input] [["--fail-level" "warn"] ["--fail-on" "bogus"]]]
+    (let [{:keys [exit out]} (run-main flag input "--list-rules")
+          valid (some-> (str/split out #"Valid values: ") second str/trim (str/split #", "))]
+      (is (= 1 exit)
+          "unknown cli value fails")
+      (is (seq valid)
+          "error lists alternatives")
+      (is (every? #(not (str/starts-with? % ":")) valid)
+          "cli alternatives omit keyword colons")
+      (doseq [value valid]
+        (is (= 0 (:exit (run-main flag value "--list-rules")))
+            "listed cli token is accepted verbatim")))))
+
+(deftest config-error-alternatives-are-keywords
+  (doseq [config [{:fail-level :warn} {:fail-on [:bogus]}]]
+    (let [{:keys [exit out]} (with-redefs [baseline/read-config (constantly config)]
+                               (run-main "--list-rules"))
+          valid (some-> (str/split out #"Valid values: ") second str/trim (str/split #", "))]
+      (is (= 1 exit)
+          "unknown configured value fails")
+      (is (every? #(str/starts-with? % ":") valid)
+          "config alternatives retain keyword notation"))))
+
+(deftest configured-fail-level-is-validated-before-cli-override
+  (let [{:keys [exit out]} (with-redefs [baseline/read-config (constantly {:fail-level :warn})]
+                             (run-main "--fail-level" "error" "--list-rules"))]
+    (is (= 1 exit)
+        "valid flag cannot hide invalid configured fail level")
+    (is (str/includes? out ":warn")
+        "error names invalid configured value")))
+
+(defn- duplicate-rule-group ([id] (duplicate-rule-group id :check))
+  ([id rule]
+   (reify group/RuleGroup
+     (group-id [_] id)
+     (group-name [_] (name id))
+     (parse-handlers [_] {})
+     (analyze [_ _] {rule [{:file "view.cljs"
+                            :row 1
+                            :form "[:img]"}]})
+     (summary-lines [_ _] [])
+     (failed? [_ _] false)
+     (suggestions [_] {rule "check view"})
+     (docs-anchors [_] {})
+     (rule->tier [_] {rule :bugs})
+     (default-levels [_] {rule :warning})
+     (platforms [_] #{:cljs})
+     (file-extensions [_] #{".cljs"}))))
+
+(deftest qualified-duplicate-rule-levels-remain-independent
+  (let [groups (mapv duplicate-rule-group [:one :two])]
+    (with-review-project "(ns view)"
+      (fn [src _]
+        (with-redefs [core/assemble-groups (constantly groups)]
+          (doseq [[rules expected-levels kept excluded] [["{:one/check :off :two/check :error}" [:off :error] :two :one]
+                                                         ["{:one/check :error :two/check :off}" [:error :off] :one :two]]]
+            (let [listing (run-main "--rules" rules "--list-rules")
+                  report (run-main "--rules" rules "--output" "edn" src)
+                  data (edn/read-string (:out report))]
+              (doseq [[id level] (map vector [:one :two] expected-levels)]
+                (is (str/includes? (:out listing) (str ":" (name id) "/check default :warning current " level))
+                    "qualified listing keeps independent current level"))
+              (is (= 1 (:exit report))
+                  "enabled qualified error rule blocks")
+              (is (= 1 (:blocking-count data))
+                  "counts use qualified group identity")
+              (is (= [{:file (str (.toAbsolutePath (disk/path "view.cljs")))
+                       :row 1
+                       :form "[:img]"
+                       :tier :bugs}]
+                     (get-in data [:results kept :check]))
+                  "reported rule id stays bare")
+              (is (nil? (get-in data [:results excluded :check]))
+                  "off selector removes only matching group finding"))))))))
+
+(deftest readme-explains-per-key-rules-merge
+  (let [readme (slurp "README.md")]
+    (is (str/includes? readme "matching normalized key")
+        "readme names per-key replacement")
+    (is (str/includes? readme "{:rules {:idioms/* :off}}")
+        "readme includes configured group selector")
+    (is (str/includes? readme "--rules '{:tier/cleanup :error}'")
+        "readme includes less specific cli selector"))
+  (with-review-project "(ns view) (defn choose [x] (cond x :chosen :else nil))"
+    (fn [src _]
+      (with-redefs [baseline/read-config (constantly {:rules {:idioms/* :off}})]
+        (let [{:keys [exit out]} (run-main "--only" "idioms" "--rules" "{:tier/cleanup :error}" src)]
+          (is (= 0 exit)
+              "cli tier does not replace configured group selector")
+          (is (not (str/includes? out "cond-else-nil"))
+              "configured off group still suppresses finding"))))))
+
+(deftest references-document-legacy-dynamic-site-label
+  (doseq [path ["docs/severity.md" "docs/baseline.md"]
+          :let [page (slurp path)]]
+    (is (re-find #"(?s)--baseline --fail-on bugs.*dynamic.*`warning`.*`info`" page)
+        "reference explains legacy warning and modern info labels")))
+
+(deftest deprecated-baseline-dynamic-site-keeps-warning-label
+  (with-review-project "(ns view (:require [re-frame.core :as rf])) (defn send-event [event] (rf/dispatch [event]))"
+    (fn [src _]
+      (baseline/write-baseline (disk/path src ".cljs-patrol/baseline.edn") #{})
+      (let [legacy (run-main "--only" "re-frame" "--baseline" "--fail-on" "bugs" src)
+            modern (run-main "--only" "re-frame" "--baseline" "--rules" "{:tier/bugs :error}" "--fail-level" "error" src)]
+        (is (= 0 (:exit legacy) (:exit modern))
+            "unselected dynamic site does not block")
+        (is (re-find #"warning.*dynamic-sites" (:out legacy))
+            "deprecated baseline fail-on keeps legacy label")
+        (is (re-find #"info.*dynamic-sites" (:out modern))
+            "modern settings print info level")))))
+
+(deftest legacy-disabled-rule-filter-keeps-sibling-findings
+  (let [results [{:group-results [{:unused-styles [{}]
+                                   :pseudo-in-main-map [{:form "[:img]"}]}]}]]
+    (is (= [{:group-results [{:pseudo-in-main-map [{:form "[:img]"}]}]}]
+           (core/filter-disabled-rules results #{:unused-styles}))
+        "legacy helper arity removes only disabled bare rule")))
+
+(deftest qualified-policy-fails-when-any-source-fails
+  (let [policy (severity/policy [a11y/group] {} {} false)
+        clean {:group-results [{:img-alt-missing []}]}
+        failing {:group-results [{:img-alt-missing [{}]}]}]
+    (doseq [results [[clean failing] [failing clean]]]
+      (is (true? (core/standalone-failed? {:enabled-groups [a11y/group]
+                                           :policy policy
+                                           :run-results results}))
+          "one failing source blocks regardless of other source"))))
+
+(deftest baseline-default-policy-keeps-info-threshold
+  (with-review-project "(ns view) (defn choose [x] (cond x :chosen :else nil))"
+    (fn [src _]
+      (let [groups (filter #(= :idioms (group/group-id %)) default-groups)
+            sources [(disk/typed-path src)]
+            path (disk/path src ".cljs-patrol/baseline.edn")]
+        (baseline/write-baseline path #{})
+        (is (= 1 (:exit (capture-exit #(#'core/run-baseline-compare!
+                                        groups (core/run-all sources groups) {} sources {:path path
+                                                                                         :text (str path)}
+                                        {}))))
+            "legacy baseline helper defaults to blocking new warning")))))
+
+(deftest baseline-duplicate-bare-ids-use-qualified-thresholds
+  (let [groups (mapv #(duplicate-rule-group % :img-alt-missing) [:one :two])]
+    (with-review-project "(ns view)"
+      (fn [src dir]
+        (baseline/write-baseline (disk/path src ".cljs-patrol/baseline.edn") #{})
+        (with-redefs [core/assemble-groups (constantly groups)
+                      core/report-file (str dir "/report.html")]
+          (doseq [[rules expected-blocking] [["{:one/img-alt-missing :warning :two/img-alt-missing :warning}" 0]
+                                             ["{:one/img-alt-missing :warning :two/img-alt-missing :error}" 1]]]
+            (let [args ["--baseline" "--rules" rules "--fail-level" "error"]
+                  report (apply run-main (concat args ["--output" "edn" src]))
+                  data (edn/read-string (:out report))]
+              (is (= expected-blocking (:exit report) (:blocking-count data))
+                  "baseline exit and count follow contributing qualified rules")
+              (is (= 1 (+ (:blocking-count data) (:warning-count data)))
+                  "unchanged bare baseline identity stays deduplicated")
+              (is (= :img-alt-missing (get-in data [:new-issues 0 :rule]))
+                  "baseline report keeps bare rule id")
+              (is (= expected-blocking (:exit (apply run-main (concat args ["--output" "html" src]))))
+                  "html exit follows qualified identity policy")
+              (is (str/includes? (slurp (str dir "/report.html")) (str "New: " expected-blocking " blocking"))
+                  "html count follows qualified identity policy"))))))))

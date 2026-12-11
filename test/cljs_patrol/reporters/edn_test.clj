@@ -163,3 +163,20 @@
         "default error alone counts as blocking")
     (is (= 2 (:warning-count report))
         "default warning and info count as nonblocking")))
+
+(deftest edn-counts-use-qualified-rule-level
+  (let [policy {:levels {:re-frame/unused-subs :error
+                         :unused-subs :warning}
+                :fail-level :error}
+        parsed (edn/read-string
+                (with-out-str
+                  (edn-reporter/print-report [re-frame/group] [(disk/typed-path "src")]
+                                             [{:source-dir (disk/path "src")
+                                               :group-results [{:unused-subs [kw-item]}]}]
+                                             policy)))]
+    (is (= 1 (:blocking-count parsed))
+        "counts look up level by group and rule")
+    (is (= 0 (:warning-count parsed))
+        "bare alias cannot change qualified count")
+    (is (= [kw-item] (mapv #(assoc % :file (:file kw-item)) (get-in parsed [:results :re-frame :unused-subs])))
+        "report keeps bare rule id")))

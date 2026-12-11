@@ -93,9 +93,9 @@
    (when (seq description)
      [:span.desc (linkify description)])])
 
-(defn- render-details [file-system {:keys [title description columns items rule-key]} fail-on-rules]
+(defn- render-details [file-system {:keys [title description columns items rule-key policy-key]} fail-on-rules]
   (let [cnt (count items)
-        blocking? (and (pos? cnt) (blocking-rule? fail-on-rules rule-key))]
+        blocking? (and (pos? cnt) (blocking-rule? fail-on-rules (if (map? fail-on-rules) policy-key rule-key)))]
     [:details (if (pos? cnt) {:open true} {})
      (render-summary {:title title
                       :cnt cnt
@@ -131,14 +131,17 @@
         display-keys (keep (fn [[k v]] (when (sequential? v) k)) first-result)]
     (mapv (fn [k]
             (let [all-items (->> run-results
-                                 (mapcat #(-> % :group-results (nth g-idx) (get k)))
+                                 (mapcat (fn [{:keys [source-dir group-results]}]
+                                           (map #(with-meta % (assoc (meta %) ::source-dir (fs/absolute source-dir)))
+                                                (get (nth group-results g-idx) k))))
                                  vec)]
               {:title (key->title k)
                :description (let [{:keys [text docs]} (get guides k)]
                               (str text (when docs (str " Docs: " docs))))
                :columns (infer-columns all-items)
                :items all-items
-               :rule-key k}))
+               :rule-key k
+               :policy-key (severity/rule-key g k)}))
           display-keys)))
 
 (defn- aggregate-summary [g g-idx run-results]
@@ -213,11 +216,11 @@
   ([enabled-groups run-results ^Path output-path fail-on-rules]
    (write-html output-path (render-html (fs/file-system-of output-path) enabled-groups run-results fail-on-rules))))
 
-(defn- render-baseline-details [file-system {:keys [title description columns items rule-key]} new-identities source-dir
+(defn- render-baseline-details [file-system {:keys [title description columns items rule-key policy-key]} new-identities
                                 fail-on-rules]
   (let [cnt (count items)
-        blocking? (and (blocking-rule? fail-on-rules rule-key)
-                       (some #(contains? new-identities (baseline/issue->identity rule-key % source-dir)) items))]
+        blocking? (and (blocking-rule? fail-on-rules (if (map? fail-on-rules) policy-key rule-key))
+                       (some #(contains? new-identities (baseline/issue->identity rule-key % (::source-dir (meta %)))) items))]
     [:details (if (pos? cnt) {:open true} {})
      (render-summary {:title title
                       :cnt cnt
@@ -228,7 +231,7 @@
        [:tr (map #(vector :th {:data-sort ""} (col-header %)) columns)]]
       [:tbody
        (map (fn [item]
-              (let [id (baseline/issue->identity rule-key item source-dir)
+              (let [id (baseline/issue->identity rule-key item (::source-dir (meta item)))
                     row-class (if (contains? new-identities id)
                                 "new-issue" "baseline-issue")]
                 [:tr {:class row-class}
@@ -241,9 +244,7 @@
   (let [dirs (->> run-results
                   (map :source-text)
                   (str/join ", "))
-        timestamp (str (java.time.LocalDateTime/now))
-        source-dir (when (seq run-results)
-                     (-> run-results first :source-dir fs/absolute))]
+        timestamp (str (java.time.LocalDateTime/now))]
     (html5 {:lang "en"}
            [:head
             [:meta {:charset "UTF-8"}]
@@ -265,7 +266,7 @@
              (fn [i g]
                [:section
                 [:h2 (group/group-name g)]
-                (map #(render-baseline-details file-system % new-identities source-dir fail-on-rules)
+                (map #(render-baseline-details file-system % new-identities fail-on-rules)
                      (aggregate-sections g i run-results))])
              enabled-groups)
             [:script (raw-string js)]])))

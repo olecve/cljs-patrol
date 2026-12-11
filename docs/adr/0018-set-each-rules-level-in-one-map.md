@@ -10,7 +10,10 @@ Accepted, 2026-12-11 (proposed 2026-12-11)
 translation with migration warnings, level-based reporting and baseline scope, and rule listings and documentation. The
 repository's CI uses `--rules`. Tests cover the Confirmation cases and documentation examples. Compatibility keeps one
 legacy label: with baseline fail-on, an unselected new dynamic site still prints `warning`; new settings print `info`
-for that nonblocking level. Baseline identities and the format version stay unchanged.
+for that nonblocking level. Baseline identities and the format version stay unchanged. Deprecated fail-on resolves only
+against enabled groups, including the empty-tier fallback to group checks. Migration warnings omit run-specific
+defaults. Qualified rule identities stay independent internally while reports keep bare ids. Both configured and CLI
+fail levels are validated; `--rules` accepts exactly one EDN map.
 
 ## Context
 
