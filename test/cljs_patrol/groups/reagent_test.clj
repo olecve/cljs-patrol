@@ -113,44 +113,154 @@
   [lines]
   (vector-findings :redundant-fragment (map #(str "(defn view [] " % ")") lines)))
 
-(deftest fragment-with-empty-props-is-flagged-whatever-follows
+(deftest fragment-with-vector-first-child-is-flagged
   (is (= ["[:<> {} [edit-controls {:editing? false}] [accept-button]]"
-          "[:<> {} (when unsaved? [:span \"Unsaved\"])]"
-          "[:<> {} (when cancel? [cancel-button]) [accept-button]]"
-          "[:<> {}]"
-          "[:<> {} \"Saved\"]"
-          "[:<> {} nil [row]]"
-          "[:<> {} busy-reason [spinner]]"
-          "[:<> {} (render-children items)]"
-          "[:<> {} (for [x xs] ^{:key x} [row x])]"
-          "[:<> {} {:a 1}]"
-          "[:<> {} #_old [row]]"
-          "[:<> #_x {} [row]]"]
+          "[:<> {} [] [row]]"
+          "[:<> #_old {} [row]]"]
          (empty-fragment-props ["[:<> {}\n [edit-controls {:editing? false}]\n [accept-button]]"
-                                "[:<> {}\n (when unsaved?\n   [:span \"Unsaved\"])]"
-                                "[:<> {}\n (when cancel?\n   [cancel-button])\n [accept-button]]"
-                                "[:<> {}]"
-                                "[:<> {} \"Saved\"]"
-                                "[:<> {} nil [row]]"
-                                "[:<> {} busy-reason [spinner]]"
-                                "[:<> {} (render-children items)]"
-                                "[:<> {} (for [x xs] ^{:key x} [row x])]"
-                                "[:<> {} {:a 1}]"
-                                "[:<> {} #_old [row]]"
-                                "[:<> #_x {} [row]]"]))))
+                                "[:<> {} [] [row]]"
+                                "[:<> #_old {} [row]]"]))
+      "vector first child keeps later children in place"))
+
+(deftest fragment-with-string-first-child-is-flagged
+  (is (= ["[:<> {} \"Saved\"]"
+          "[:<> {} \"\" [row]]"
+          "[:<> {} \"Line one Line two\" [row]]"]
+         (empty-fragment-props ["[:<> {} \"Saved\"]"
+                                "[:<> {} \"\" [row]]"
+                                "[:<> {} \"Line one\nLine two\" [row]]"]))
+      "string first child cannot become nil"))
+
+(deftest fragment-with-invalid-string-escape-returns-findings
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group {"views.cljs" "[:<> {} \"\\q\"]"})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "string contents are not decoded during analysis")
+    (is (= ["[:<> {} \"\\q\"]"] (->> results :empty-fragment-props (mapv :form)))
+        "invalid string escape still produces a fragment props finding")))
+
+(deftest fragment-with-number-first-child-is-flagged
+  (let [forms ["[:<> {} 0 [row]]"
+               "[:<> {} -1 [row]]"
+               "[:<> {} 1.5 [row]]"]]
+    (is (= forms (empty-fragment-props forms))
+        "number first child cannot become nil")))
+
+(deftest fragment-with-keyword-first-child-is-flagged
+  (let [forms ["[:<> {} :saved [row]]"
+               "[:<> {} ::saved [row]]"
+               "[:<> {} ::status/saved [row]]"]]
+    (is (= forms (empty-fragment-props forms))
+        "keyword first child cannot become nil")))
+
+(deftest fragment-with-when-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} (when unsaved? [:span \"Unsaved\"])]"
+                                     "[:<> {} (when cancel? [cancel-button]) [accept-button]]"]))
+      "when may return nil and shift later children without the map"))
+
+(deftest fragment-with-if-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} (if busy? [notice]) [row]]"
+                                     "[:<> {} (if busy? [notice] nil) [row]]"
+                                     "[:<> {} (if busy? [notice] [badge]) [row]]"]))
+      "conditional first child is outside the literal allowlist"))
+
+(deftest fragment-with-symbol-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} busy-reason [spinner]]"]))
+      "symbol may be nil and the map keeps the spinner in place"))
+
+(deftest fragment-with-call-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} (render-children items) [row]]"
+                                     "[:<> {} (for [x xs] ^{:key x} [row x])]"]))
+      "call result is outside the literal allowlist"))
+
+(deftest fragment-with-deref-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} @notice [row]]"
+                                     "[:<> {} (deref notice) [row]]"]))
+      "dereferenced value may be nil"))
+
+(deftest fragment-with-reader-conditional-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} #?(:cljs [notice]) [row]]"
+                                     "[:<> {} #?@(:cljs [[notice]]) [row]]"]))
+      "reader conditional is not unwrapped to reach a literal"))
+
+(deftest fragment-with-reader-conditional-first-child-in-cljc-is-flagged
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group
+                                {"views.cljc" "(defn view [] [:<> {} #?(:cljs [notice]) [row]])"})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "reader conditional projects without warnings")
+    (is (= ["[:<> {} [notice] [row]]"] (->> results :empty-fragment-props (mapv :form)))
+        "cljs branch gives a vector first child after projection")))
+
+(deftest fragment-with-discard-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} #_old [row]]"
+                                     "[:<> {} #_[notice]]"]))
+      "discard is not skipped to reach a later literal"))
+
+(deftest fragment-with-comment-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} ; optional notice\n [row]]"
+                                     "[:<> {} (comment [notice]) [row]]"]))
+      "comment is not skipped to reach a later literal"))
+
+(deftest fragment-with-metadata-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} ^{:key :notice} [notice] [row]]"
+                                     "[:<> {} ^:notice [notice] [row]]"]))
+      "metadata is not unwrapped to reach a literal"))
+
+(deftest fragment-without-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {}]"]))
+      "missing first child gives no safe removal hint"))
+
+(deftest fragment-with-nil-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} nil [row]]"]))
+      "nil first child occupies a position only while the map stays"))
+
+(deftest fragment-with-map-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} {:title \"Saved\"} [row]]"
+                                     "[:<> {} {} [row]]"]))
+      "map first child would become props after removal"))
+
+(deftest fragment-with-boolean-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} true [row]]"
+                                     "[:<> {} false [row]]"]))
+      "boolean is outside the literal allowlist"))
+
+(deftest fragment-with-character-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} \\a [row]]"]))
+      "character is outside the literal allowlist"))
+
+(deftest fragment-with-set-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} #{:saved} [row]]"]))
+      "set is outside the literal allowlist"))
+
+(deftest fragment-with-quoted-first-child-is-left-alone
+  (is (empty? (empty-fragment-props ["[:<> {} '[notice] [row]]"]))
+      "quoted first child is outside the literal allowlist"))
+
+(deftest fragment-props-keep-progress-bar-in-place
+  (is (empty? (empty-fragment-props ["(defn transfer-status [stage-note]\n  [:<> {}\n   stage-note\n   [progress-bar]])"]))
+      "progress bar keeps its position when stage-note switches between nil and a value"))
 
 (deftest fragment-with-real-or-no-props-is-left-alone
   (is (empty? (empty-fragment-props ["[:<> {:key id} [row item]]"
+                                     "[:<> {:title \"Saved\"} [row]]"
                                      "[:<> [row item]]"
                                      "[:<> nil [row]]"
                                      "[:<> ^:x {} [row]]"
                                      "[:div {} [row]]"
                                      "[:> Fragment {} [row]]"]))))
 
+(deftest component-call-with-empty-map-is-left-alone
+  (is (empty? (empty-fragment-props ["[my-panel {} [row]]"
+                                     "[my-panel {} (when open? [notice]) [row]]"
+                                     "[ui/panel {} \"Saved\"]"]))
+      "empty map is an argument the component receives"))
+
 (deftest unrendered-fragment-is-left-alone
   (is (empty? (empty-fragment-props ["'[:<> {} [row]]"
                                      "#_[:<> {} [row]]"
                                      "(defclass panel [] [:<> {} [row]])"
+                                     "(def schema [:map [:<> {} :int]])"
                                      "(ns app.views (:require [:<> {} [row]]))"]))))
 
 (deftest empty-fragment-props-finding-names-the-fragment-and-where-it-is
@@ -163,6 +273,34 @@
             :row 2
             :col 3}
            (first (:decls (handle-vector loc {} "views.cljs")))))))
+
+(deftest empty-fragment-props-baseline-identity-stays-the-same
+  (let [{:keys [handle-vector]} (group/parse-handlers reagent/group)
+        loc (-> (z/of-string "(defn view []\n  [:<> {}\n   [row]])") z/down z/rightmost)
+        finding (first (:decls (handle-vector loc {} "views.cljs")))]
+    (is (= {:rule :empty-fragment-props
+            :tag :<>
+            :file "views.cljs"
+            :form "[:<> {} [row]]"}
+           (baseline/issue->identity :empty-fragment-props finding))
+        "retained finding keeps its tag, file and normalized form identity")))
+
+(deftest unsafe-fragment-props-finding-leaves-baseline-as-fixed
+  (let [{:keys [handle-vector]} (group/parse-handlers reagent/group)
+        loc (z/of-string "[:<> {} stage-note [progress-bar]]")
+        old-identity {:rule :empty-fragment-props
+                      :tag :<>
+                      :file "views.cljs"
+                      :form "[:<> {} stage-note [progress-bar]]"}
+        findings (:decls (handle-vector loc {} "views.cljs"))
+        found (->> findings
+                   (map #(baseline/issue->identity :empty-fragment-props %))
+                   set)]
+    (is (= {:new #{}
+            :present #{}
+            :fixed #{old-identity}}
+           (baseline/diff-baseline #{old-identity} found))
+        "unsafe hint drops out as fixed without changing its source")))
 
 (deftest fragment-around-single-element-is-flagged
   (is (= ["[:<> [:section.company-preferences [:h2 \"Links\"]]]"
