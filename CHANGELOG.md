@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.0.70] - 2026-12-14
+
+* Weight higher-order calls in our own sources by @olecve in https://github.com/olecve/cljs-patrol/pull/216
+* Bump mutacio-clj to v0.1.7 by @olecve in https://github.com/olecve/cljs-patrol/pull/217
+* Read the Spade list handler when the groups ask for it, not at load time by @olecve in https://github.com/olecve/cljs-patrol/pull/218
+* Run mutation in two steps: own tests while iterating, every test once by @olecve in https://github.com/olecve/cljs-patrol/pull/219
+* Bump mutacio-clj to v0.1.8 by @olecve in https://github.com/olecve/cljs-patrol/pull/220
+* Set each rule's level in one :rules map, with a fail level by @olecve in https://github.com/olecve/cljs-patrol/pull/221
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.69...v0.0.70
+
 ## [v0.0.69] - 2026-12-10
 
 * Suggest no bang-binding name that the body binds again by @olecve in https://github.com/olecve/cljs-patrol/pull/214
