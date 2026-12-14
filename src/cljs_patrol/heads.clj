@@ -34,6 +34,13 @@
     (when (contains? #{:list :fn} (some-> parent z/tag))
       (some-> parent z/down parser/sym-name))))
 
+(defn member-position?
+  "True when loc names a member of `.` or `..`, `(. o (cond a b))` calling a method `cond`."
+  [loc]
+  (and (contains? #{"." ".."} (parent-head loc))
+       (some #(identical? (z/node (site loc)) %)
+             (drop 2 (code-forms (z/node (z/up (site loc))))))))
+
 (def ^:private let-like-heads
   "Forms whose first argument is a vector of binding pairs."
   #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first"

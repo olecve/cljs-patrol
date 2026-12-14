@@ -595,12 +595,6 @@
   [loc]
   (boolean (some case-test? (take-while some? (iterate z/up loc)))))
 
-(defn- member-position?
-  "True when loc names a member of `.` or `..`, `(. o (cond a b))` calling a method `cond`."
-  [loc]
-  (and (contains? #{"." ".."} (heads/parent-head loc))
-       (>= (index-in-parent (heads/site loc)) 2)))
-
 (defn- core-name-unshadowed?
   "True when no name the ns form takes and no local above loc hides core's unqualified-name."
   [loc ns-info unqualified-name]
@@ -622,7 +616,7 @@
       (when (and (= core-name (:name head))
                  (or (not= :local (:kind head)) (core-name-unshadowed? loc ns-info core-name))
                  (not (heads/method-definition? loc))
-                 (not (member-position? loc))
+                 (not (heads/member-position? loc))
                  (not (case-constant? loc))
                  (not (unevaluated? loc)))
         head))))
@@ -1403,7 +1397,7 @@
                    (not (unsafe-thread-context? loc))
                    (evaluated-context? loc ns-info)
                    (not (heads/method-definition? loc))
-                   (not (member-position? loc))
+                   (not (heads/member-position? loc))
                    (not (case-constant? loc)))
           (let [levels (mapv #(written-thread-level direction % ns-info higher-order-weight) steps)
                 initial-call? (= :list (z/tag initial))

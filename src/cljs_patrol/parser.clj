@@ -227,7 +227,8 @@
                                         branch (or (some (fn [[feature branch]] (when (= platform (n/string feature)) branch)) branches)
                                                    (some (fn [[feature branch]] (when (= ":default" (n/string feature)) branch)) branches))
                                         projected (when branch (platform-nodes platform conditionals branch))]
-                                    (if (= "?@" marker) (into [] (mapcat splice-children) projected) projected))
+                                    (mapv #(vary-meta % assoc ::inside-reader-conditional true)
+                                          (if (= "?@" marker) (into [] (mapcat splice-children) projected) projected)))
                                   (let [children (n/children node)
                                         projected (into [] (mapcat #(platform-nodes platform conditionals %)) children)]
                                     (if (or (contains? collection-tags (n/tag node))
@@ -260,6 +261,13 @@
   "Project a file zipper to its Clojure forms, preserving node positions as [[cljs-view]] does."
   [loc]
   (z/of-node (first (platform-nodes ":clj" (conditional-nodes (z/root loc)) (z/root loc))))) ; mutate: skip first: the :forms root always projects to one node
+
+(defn inside-reader-conditional?
+  "True when loc was written inside a reader conditional, including before platform projection."
+  [loc]
+  (some #(or (::inside-reader-conditional (meta (z/node %)))
+             (reader-conditional-kind %))
+        (take-while some? (iterate z/up loc))))
 
 (defn right-siblings
   "Return the locs to the right of loc, loc itself excluded."

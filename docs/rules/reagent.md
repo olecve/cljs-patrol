@@ -691,5 +691,130 @@ Links:
 
 </details>
 
+### Effect returns undefined
+
+`effect-returns-undefined` · default `:warning` · key `:reagent/effect-returns-undefined` · cleanup — A Reagent effect
+setup can use `nil` instead of a trailing `js/undefined`.
+
+```clojure
+;; flagged
+(ns demo.player (:require [reagent.hooks :as hooks]))
+(hooks/use-effect
+ (fn []
+   (.play video)
+   js/undefined)
+ [source])
+
+;; layout effect through refer
+(ns demo.panel (:require [reagent.hooks :refer [use-layout-effect]]))
+(use-layout-effect #(do (measure) js/undefined) [])
+
+;; fix
+(ns demo.player (:require [reagent.hooks :as hooks]))
+(hooks/use-effect
+ (fn []
+   (.play video)
+   nil)
+ [source])
+
+;; fix
+(ns demo.panel (:require [reagent.hooks :refer [use-layout-effect]]))
+(use-layout-effect #(do (measure) nil) [])
+```
+
+**Left alone:**
+
+- React's own hooks, and a local or another namespace's hook.
+- Named setup functions, multi-arity functions and functions with parameters.
+- A setup whose first body form is any map, including a namespaced map.
+- A shorthand setup containing any symbol token starting with `%`.
+- A hook anywhere inside `.`, `..`, `->`, `->>`, `doto`, `some->`, `some->>`, `cond->` or `cond->>`, by written name or
+  resolved core head.
+- A hook anywhere inside a form resolving through aliases, refers or renames to core `with-redefs`, `with-redefs-fn` or
+  `binding`, whatever it rebinds. An unresolved head with one of these written names is also skipped.
+- `js/undefined` before the last body form, inside a branch, or written inside a reader conditional or splice.
+- A setup supplied as a symbol or call, whose body is not visible here.
+- Quoted or discarded code and `(comment ...)` blocks.
+
+```clojure
+;; left alone React interop
+(ns demo.player (:require ["react" :as react]))
+(react/useEffect (fn [] (.play video) js/undefined) #js [])
+
+;; left alone method interop
+(.useEffect React (fn [] js/undefined) #js [])
+
+;; left alone local hook
+(let [use-effect custom-hook]
+  (use-effect (fn [] js/undefined) []))
+
+;; left alone another namespace
+(other/use-effect (fn [] js/undefined) [])
+
+;; left alone not the last body form
+(reagent.hooks/use-effect (fn [] js/undefined (start)) [])
+
+;; left alone branch result
+(reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])
+
+;; left alone setup symbol
+(reagent.hooks/use-effect setup [])
+
+;; left alone named setup
+(reagent.hooks/use-effect (fn setup [] (start) js/undefined) [])
+
+;; left alone namespaced map
+(reagent.hooks/use-effect (fn [] #:demo{:value 1} js/undefined) [])
+
+;; left alone shorthand argument
+(reagent.hooks/use-effect #(do (save %01) js/undefined))
+
+;; left alone enclosing thread
+(-> receiver (render (reagent.hooks/use-effect (fn [] js/undefined))))
+
+;; left alone unrelated rebinding
+(binding [*print-length* 10]
+  (reagent.hooks/use-effect (fn [] js/undefined)))
+
+;; left alone computed setup
+(reagent.hooks/use-effect (make-setup) [])
+
+;; left alone helper arity
+(reagent.hooks/use-effect (fn setup ([] (setup 1)) ([x] 42 js/undefined)) [])
+
+;; left alone parameters
+(reagent.hooks/use-effect (fn [x] (start x) js/undefined) [])
+
+;; left alone condition map
+(reagent.hooks/use-effect (fn [] {:post [(undefined? %)]} 42 js/undefined) [])
+
+;; left alone replaced hook
+(with-redefs [reagent.hooks/use-effect custom-hook]
+  (reagent.hooks/use-effect (fn [] 42 js/undefined) []))
+
+;; left alone quoted code
+'(reagent.hooks/use-effect (fn [] js/undefined) [])
+
+;; left alone discarded code
+#_(reagent.hooks/use-effect (fn [] js/undefined) [])
+
+;; left alone comment block
+(comment (reagent.hooks/use-effect (fn [] js/undefined) []))
+```
+
+<details>
+<summary>Details</summary>
+
+**Why:** Reagent's `use-effect` and `use-layout-effect` treat any non-function return value as no cleanup. Replace
+`js/undefined` with `nil`: both register no cleanup, whatever the preceding form returns. Dropping the trailing form
+could expose a function returned by an earlier expression and register it as cleanup.
+
+The rule resolves hook calls through namespace aliases and refers. It checks only a directly supplied, single-arity,
+zero-argument anonymous `(fn [] ...)` or a zero-argument shorthand `#(do ...)`. It skips initial maps because
+postconditions can observe the return value. It does not follow branches or computed setup functions. Findings point at
+`js/undefined`; baseline identities use the full normalized hook call so moving or reformatting it does not change them.
+
+</details>
+
 Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
 configuration; `--list-rules` shows it beside the default.

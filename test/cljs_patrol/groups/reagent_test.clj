@@ -77,7 +77,7 @@
                                     :inline-component []
                                     :discarded-hiccup []
                                     :remounting-branch []})]
-    (is (= 9 (count lines)))
+    (is (= 10 (count lines)))
     (is (= 1 (second (first lines))))
     (is (= 0 (second (second lines))))
     (is (= [["Empty fragment props:" 0]
@@ -86,8 +86,9 @@
             ["Discarded hiccup:" 0]
             ["Remounting branch:" 0]
             ["Controlled input dispatch:" 0]
-            ["Inline handler logic:" 0]]
-           (take-last 7 lines)))))
+            ["Inline handler logic:" 0]
+            ["Effect returns undefined:" 0]]
+           (take-last 8 lines)))))
 
 (defn- vector-findings
   "Walk `lines` the way the parser walks a file, and return the forms `rule` reports."
@@ -1177,7 +1178,9 @@
                                              :usages []})]
     (is (= [finding] (:inline-handler-logic result))
         "analysis keeps inline handler findings")
-    (is (= ["Inline handler logic:" 1] (last (group/summary-lines reagent/group result)))
+    (is (= ["Inline handler logic:" 1] (->> (group/summary-lines reagent/group result)
+                                            (filter #(= "Inline handler logic:" (first %)))
+                                            first))
         "summary includes inline handler count")
     (is (not (group/failed? reagent/group result))
         "cleanup rule does not fail by default")
@@ -1374,3 +1377,544 @@
                       (let [ratom cljs.core/atom draft (ratom \"\")]
                         [:input {:value @draft :on-change #(rf/dispatch [::text %])}]))")))
       "local constructor cannot resolve to renamed reagent atom"))
+
+(defn- undefined-effects [source]
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group
+                                {"views.cljs" (if (str/starts-with? source "(ns ")
+                                                source
+                                                (str "(ns demo.view)" source))})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "source parses without warnings")
+    (:effect-returns-undefined results)))
+
+(deftest effect-undefined-fn-body-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (start) js/undefined) [])")))
+      "fn body is reported"))
+
+(deftest effect-undefined-fn-only-undefined-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] js/undefined) [])")))
+      "fn only undefined is reported"))
+
+(deftest effect-undefined-layout-effect-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-layout-effect (fn [] (measure) js/undefined) [])")))
+      "layout effect is reported"))
+
+(deftest effect-undefined-shorthand-do-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect #(do (start) js/undefined) [])")))
+      "shorthand do is reported"))
+
+(deftest effect-undefined-shorthand-only-undefined-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect #(do js/undefined) [])")))
+      "shorthand only undefined is reported"))
+
+(deftest effect-undefined-named-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn setup [] (start) js/undefined) [])"))
+      "named fn is left alone even without self references"))
+
+(deftest effect-undefined-alias-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(ns demo.view (:require [reagent.hooks :as lifecycle])) (lifecycle/use-effect (fn [] js/undefined) [])")))
+      "alias is reported"))
+
+(deftest effect-undefined-layout-alias-is-flagged
+  (is (= 1 (count (undefined-effects
+                   (str "(ns demo.view (:require [reagent.hooks :as lifecycle]))"
+                        " (lifecycle/use-layout-effect (fn [] js/undefined) [])"))))
+      "layout alias is reported"))
+
+(deftest effect-undefined-refer-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(ns demo.view (:require [reagent.hooks :refer [use-effect]])) (use-effect (fn [] js/undefined) [])")))
+      "refer is reported"))
+
+(deftest effect-undefined-layout-refer-is-flagged
+  (is (= 1 (count (undefined-effects
+                   (str "(ns demo.view (:require [reagent.hooks :refer [use-layout-effect]]))"
+                        " (use-layout-effect (fn [] js/undefined) [])"))))
+      "layout refer is reported"))
+
+(deftest effect-undefined-metadata-fn-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect ^:once (fn [] js/undefined) [])")))
+      "metadata fn is reported"))
+
+(deftest effect-undefined-discard-after-tail-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] js/undefined #_(finish)) [])")))
+      "discard after tail is reported"))
+
+(deftest effect-undefined-undefined-before-tail-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] js/undefined (start) js/undefined) [])")))
+      "undefined before tail is reported"))
+
+(deftest effect-undefined-lookalike-comment-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(other/comment (reagent.hooks/use-effect (fn [] js/undefined) []))")))
+      "lookalike comment is reported"))
+
+(deftest effect-undefined-def-initializer-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(def result (reagent.hooks/use-effect (fn [] js/undefined) []))")))
+      "def initializer is reported"))
+
+(deftest effect-undefined-react-alias-is-left-alone
+  (is (empty? (undefined-effects
+               "(ns demo.view (:require [\"react\" :as react])) (react/useEffect (fn [] js/undefined) #js [])"))
+      "react alias is left alone"))
+
+(deftest effect-undefined-react-method-is-left-alone
+  (is (empty? (undefined-effects
+               "(.useEffect React (fn [] js/undefined) #js [])"))
+      "react method is left alone"))
+
+(deftest effect-undefined-react-layout-is-left-alone
+  (is (empty? (undefined-effects
+               "(react/useLayoutEffect (fn [] js/undefined) #js [])"))
+      "react layout is left alone"))
+
+(deftest effect-undefined-local-hook-is-left-alone
+  (is (empty? (undefined-effects
+               "(let [use-effect custom] (use-effect (fn [] js/undefined) []))"))
+      "local hook is left alone"))
+
+(deftest effect-undefined-shadowed-refer-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :refer [use-effect]]))"
+                    " (fn [use-effect] (use-effect (fn [] js/undefined) []))")))
+      "shadowed refer is left alone"))
+
+(deftest effect-undefined-other-namespace-is-left-alone
+  (is (empty? (undefined-effects
+               "(other/use-effect (fn [] js/undefined) [])"))
+      "other namespace is left alone"))
+
+(deftest effect-undefined-other-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (other/fn [] js/undefined) [])"))
+      "other fn is left alone"))
+
+(deftest effect-undefined-nonterminal-undefined-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] js/undefined (start)) [])"))
+      "nonterminal undefined is left alone"))
+
+(deftest effect-undefined-shorthand-nonterminal-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(do js/undefined (start)) [])"))
+      "shorthand nonterminal is left alone"))
+
+(deftest effect-undefined-branch-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])"))
+      "branch is left alone"))
+
+(deftest effect-undefined-shorthand-branch-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(if ready? (start) js/undefined) [])"))
+      "shorthand branch is left alone"))
+
+(deftest effect-undefined-symbol-setup-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect setup [])"))
+      "symbol setup is left alone"))
+
+(deftest effect-undefined-call-setup-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (make-setup js/undefined) [])"))
+      "call setup is left alone"))
+
+(deftest effect-undefined-cleanup-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (start) (fn [] (stop))) [])"))
+      "cleanup fn is left alone"))
+
+(deftest effect-undefined-empty-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn []) [])"))
+      "empty fn is left alone"))
+
+(deftest effect-undefined-empty-shorthand-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(do) [])"))
+      "empty shorthand is left alone"))
+
+(deftest effect-undefined-missing-setup-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect)"))
+      "missing setup is left alone"))
+
+(deftest effect-undefined-quote-is-left-alone
+  (is (empty? (undefined-effects
+               "'(reagent.hooks/use-effect (fn [] js/undefined) [])"))
+      "quote is left alone"))
+
+(deftest effect-undefined-explicit-quote-is-left-alone
+  (is (empty? (undefined-effects
+               "(quote (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "explicit quote is left alone"))
+
+(deftest effect-undefined-qualified-quote-is-left-alone
+  (is (empty? (undefined-effects
+               "(cljs.core/quote (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "qualified quote is left alone"))
+
+(deftest effect-undefined-syntax-quote-is-left-alone
+  (is (empty? (undefined-effects
+               "`(reagent.hooks/use-effect (fn [] js/undefined) [])"))
+      "syntax quote is left alone"))
+
+(deftest effect-undefined-discard-is-left-alone
+  (is (empty? (undefined-effects
+               "#_(reagent.hooks/use-effect (fn [] js/undefined) [])"))
+      "discard is left alone"))
+
+(deftest effect-undefined-comment-is-left-alone
+  (is (empty? (undefined-effects
+               "(comment (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "comment is left alone"))
+
+(deftest effect-undefined-qualified-comment-is-left-alone
+  (is (empty? (undefined-effects
+               "(cljs.core/comment (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "qualified comment is left alone"))
+
+(deftest effect-undefined-quoted-setup-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect '(fn [] js/undefined) [])"))
+      "quoted setup is left alone"))
+
+(deftest effect-undefined-discarded-undefined-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (start) #_js/undefined) [])"))
+      "discarded undefined is left alone"))
+
+(deftest effect-undefined-commented-undefined-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (start) (comment js/undefined)) [])"))
+      "commented undefined is left alone"))
+
+(deftest effect-undefined-dependency-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (start)) [(fn [] js/undefined)])"))
+      "dependency fn is left alone"))
+
+(deftest effect-undefined-undefined-string-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] \"js/undefined\") [])"))
+      "undefined string is left alone"))
+
+(deftest effect-undefined-rule-is-registered
+  (let [findings (undefined-effects "(reagent.hooks/use-effect (fn [] js/undefined) [])")
+        result {:effect-returns-undefined findings}]
+    (is (= ["Effect returns undefined:" 1] (last (group/summary-lines reagent/group result)))
+        "summary includes effect count")
+    (is (= :cleanup (:effect-returns-undefined (group/rule->tier reagent/group)))
+        "redundant return belongs to cleanup")
+    (is (= :warning (:effect-returns-undefined (group/default-levels reagent/group)))
+        "cleanup rule defaults to warning")
+    (is (= "effect-returns-undefined" (:effect-returns-undefined (group/docs-anchors reagent/group)))
+        "rule links to its documentation")
+    (is (str/includes? (:effect-returns-undefined (group/suggestions reagent/group))
+                       "Replace the trailing js/undefined with nil")
+        "suggestion preserves non-function return with nil")
+    (is (not (group/failed? reagent/group result))
+        "cleanup rule does not fail group check")))
+
+(deftest effect-undefined-position-points-at-tail
+  (let [finding (first (undefined-effects
+                        "(reagent.hooks/use-effect\n (fn []\n   (start)\n   js/undefined) [])"))]
+    (is (= [4 4] ((juxt :row :col) finding))
+        "position points at undefined")
+    (is (= 'reagent.hooks/use-effect (:kw finding))
+        "finding identifies resolved hook")
+    (is (= :effect-returns-undefined (:type finding))
+        "finding identifies rule")))
+
+(deftest effect-undefined-cljc-uses-cljs-branch
+  (let [{:keys [results errors]}
+        (temp-project/run-group
+         reagent/group
+         {"view.cljc" (str "(ns demo.view (:require #?(:cljs [reagent.hooks :as hooks] :clj [other :as hooks])))"
+                           "(hooks/use-layout-effect (fn [] js/undefined) [])")})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "shared source parses without warnings")
+    (is (= ['reagent.hooks/use-layout-effect] (->> results :effect-returns-undefined (mapv :kw)))
+        "only cljs branch resolves reagent hook")))
+
+(deftest effect-undefined-baseline-preserves-reformatting
+  (let [finding (first (undefined-effects "(reagent.hooks/use-effect (fn [] (start) js/undefined) [])"))
+        formatted (first (undefined-effects "\n(reagent.hooks/use-effect\n (fn [] (start)\n js/undefined) [])"))
+        identity (baseline/issue->identity :effect-returns-undefined finding)]
+    (is (= {:rule :effect-returns-undefined
+            :kind 'reagent.hooks/use-effect
+            :file (:file finding)
+            :form "(reagent.hooks/use-effect (fn [] (start) js/undefined) [])"}
+           identity)
+        "baseline identifies full hook call")
+    (is (= identity (baseline/issue->identity :effect-returns-undefined (assoc formatted :file (:file finding))))
+        "formatting and position do not change identity")))
+
+(deftest effect-undefined-baseline-distinguishes-long-calls
+  (let [prefix (apply str (repeat 30 "(prepare) "))
+        finding (first (undefined-effects (str "(reagent.hooks/use-effect (fn [] " prefix "(start) js/undefined) [])")))
+        changed (first (undefined-effects (str "(reagent.hooks/use-effect (fn [] " prefix "(stop) js/undefined) [])")))]
+    (is (not= (baseline/issue->identity :effect-returns-undefined finding)
+              (baseline/issue->identity :effect-returns-undefined (assoc changed :file (:file finding))))
+        "suffix beyond snippet limit distinguishes calls")))
+
+(deftest effect-undefined-reset-return-uses-nil-hint
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (reset! callback stop!) js/undefined) [])")))
+      "function-valued reset result is safe with nil hint")
+  (is (= "Reagent treats any non-function return value as no cleanup. Replace the trailing js/undefined with nil."
+         (:effect-returns-undefined (group/suggestions reagent/group)))
+      "hint keeps preceding return value out of cleanup")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (reset! callback stop!) nil) [])"))
+      "nil fix is left alone"))
+
+(deftest effect-undefined-shorthand-reset-return-uses-nil-hint
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect #(do (reset! callback stop!) js/undefined) [])")))
+      "shorthand reset result is safe with nil hint")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(do (reset! callback stop!) nil) [])"))
+      "shorthand nil fix is left alone"))
+
+(deftest effect-undefined-postcondition-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] {:post [(undefined? %)]} 42 js/undefined) [])"))
+      "postcondition keeps observed return value"))
+
+(deftest effect-undefined-precondition-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] {:pre [ready?]} 42 js/undefined) [])"))
+      "condition map is outside simple body shape"))
+
+(deftest effect-undefined-helper-arity-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(reagent.hooks/use-effect"
+                    " (fn setup ([] (js/console.log (setup 1))) ([x] 42 js/undefined)) [])")))
+      "helper result remains unchanged"))
+
+(deftest effect-undefined-multi-arity-baseline-input-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn ([] js/undefined) ([x] js/undefined)) [])"))
+      "multi-arity call produces no colliding findings"))
+
+(deftest effect-undefined-parenthesized-single-arity-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn ([] js/undefined)) [])"))
+      "parenthesized arity is outside simple shape"))
+
+(deftest effect-undefined-parameterized-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [x] 42 js/undefined) [])"))
+      "parameterized setup is left alone"))
+
+(deftest effect-undefined-variadic-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [& xs] 42 js/undefined) [])"))
+      "variadic setup is left alone"))
+
+(deftest effect-undefined-parameterized-shorthand-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(do (start %) js/undefined) [])"))
+      "implicit parameter is left alone"))
+
+(deftest effect-undefined-variadic-shorthand-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(do (start %&) js/undefined) [])"))
+      "implicit rest parameter is left alone"))
+
+(deftest effect-undefined-numbered-shorthand-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(do (start %2) js/undefined) [])"))
+      "numbered implicit parameter is left alone"))
+
+(deftest effect-undefined-parenthesized-member-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :refer [use-effect] :rename {use-effect useEffect}]"
+                    " [\"react\" :as react]))"
+                    " (. react (useEffect (fn [] 42 js/undefined)))")))
+      "method name does not resolve to referred var"))
+
+(deftest effect-undefined-chained-member-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :refer [use-effect]]))"
+                    " (.. react (use-effect (fn [] js/undefined)))")))
+      "chained method position is left alone"))
+
+(deftest effect-undefined-redefined-alias-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :as hooks]))"
+                    " (with-redefs [hooks/use-effect (fn [setup] (setup))]"
+                    " (hooks/use-effect (fn [] 42 js/undefined)))")))
+      "redefined hook may expose setup return value"))
+
+(deftest effect-undefined-redefined-refer-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :refer [use-effect]]))"
+                    " (with-redefs [use-effect custom] (use-effect (fn [] js/undefined)))")))
+      "redefined referred hook is left alone"))
+
+(deftest effect-undefined-with-redefs-fn-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :as hooks]))"
+                    " (with-redefs-fn {#'hooks/use-effect custom}"
+                    " (fn [] (hooks/use-effect (fn [] 42 js/undefined))))")))
+      "var map can replace hook"))
+
+(deftest effect-undefined-bound-hook-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(binding [reagent.hooks/use-layout-effect custom]"
+                    " (reagent.hooks/use-layout-effect (fn [] js/undefined)))")))
+      "binding can replace hook"))
+
+(deftest effect-undefined-unknown-redefinitions-are-left-alone
+  (is (empty? (undefined-effects
+               "(with-redefs-fn replacements (fn [] (reagent.hooks/use-effect (fn [] js/undefined))))"))
+      "unknown replacements may include hook"))
+
+(deftest effect-undefined-unrelated-redefinition-is-left-alone
+  (is (empty? (undefined-effects
+               "(with-redefs [demo/other custom] (reagent.hooks/use-effect (fn [] js/undefined)))"))
+      "unrelated redefinition is outside supported context"))
+
+(defn- shared-undefined-effects [source]
+  (let [{:keys [results errors]} (temp-project/run-group reagent/group {"view.cljc" source})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "shared source parses without warnings")
+    (:effect-returns-undefined results)))
+
+(deftest effect-undefined-reader-conditional-is-left-alone
+  (is (empty? (shared-undefined-effects
+               "#?(:cljs (reagent.hooks/use-effect (fn [] #?(:cljs js/undefined)) []))"))
+      "written conditional around tail is preserved"))
+
+(deftest effect-undefined-reader-splice-is-left-alone
+  (is (empty? (shared-undefined-effects
+               "(reagent.hooks/use-effect (fn [] #?@(:cljs [42 js/undefined])) [])"))
+      "written splice around tail is preserved"))
+
+(deftest effect-undefined-outer-reader-conditional-is-left-alone
+  (is (empty? (shared-undefined-effects
+               "#?(:cljs (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "enclosing written conditional is preserved"))
+
+(deftest effect-undefined-written-reader-conditional-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] #?(:cljs js/undefined)) [])"))
+      "unprojected conditional tail is left alone"))
+
+(deftest effect-undefined-metadata-condition-map-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] ^:check {:post [(undefined? %)]} 42 js/undefined) [])"))
+      "metadata does not hide condition map"))
+
+(deftest effect-undefined-hook-before-another-member-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :refer [use-effect]]))"
+                    " (.. react (use-effect (fn [] js/undefined)) (finish))")))
+      "another member does not turn method into hook call"))
+
+(deftest effect-undefined-threaded-receiver-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :refer [use-effect] :rename {use-effect useEffect}]"
+                    " [\"react\" :as react]))"
+                    " (-> react (. (useEffect (fn [] js/undefined))))")))
+      "threaded receiver leaves raw react effect alone"))
+
+(deftest effect-undefined-escaping-named-fn-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :as hooks]))"
+                    " (hooks/use-effect (fn setup [] (reset! saved setup) js/undefined) [])")))
+      "named setup may have other callers"))
+
+(deftest effect-undefined-namespaced-postcondition-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :as hooks]))"
+                    " (hooks/use-effect (fn [] #::{:_/post [(undefined? %)]} js/undefined))")))
+      "namespaced postcondition may observe return value"))
+
+(deftest effect-undefined-renamed-rebinding-macro-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :as hooks])"
+                    " (:require-macros [cljs.core :refer [with-redefs] :rename {with-redefs stub}]))"
+                    " (stub [hooks/use-effect (fn [f] (undefined? (f)))]"
+                    " (hooks/use-effect (fn [] js/undefined)))")))
+      "renamed macro can replace hook"))
+
+(deftest effect-undefined-rebound-return-check-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :as hooks]))"
+                    " (with-redefs [hooks/with-return-value-check identity]"
+                    " (hooks/use-effect (fn [] js/undefined)))")))
+      "return check replacement may expose setup to react"))
+
+(deftest effect-undefined-leading-zero-shorthand-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :as hooks]))"
+                    " (hooks/use-effect #(do (save %01) js/undefined))")))
+      "leading zero still names shorthand argument"))
+
+(deftest effect-undefined-first-body-map-is-left-alone
+  (doseq [body ["{}" "{:value 1}" "#:demo{:value 1}" "#::{:value 1}" "^:check #:demo{:value 1}"]
+          setup [(str "(fn [] " body " js/undefined)") (str "#(do " body " js/undefined)")]]
+    (is (empty? (undefined-effects (str "(reagent.hooks/use-effect " setup ")")))
+        "first body map skips setup regardless of map contents or syntax")))
+
+(deftest effect-undefined-percent-symbol-is-left-alone
+  (doseq [token ["%" "%&" "%2" "%01" "%0" "%0002" "%value"]]
+    (is (empty? (undefined-effects
+                 (str "(reagent.hooks/use-effect #(do (save [" token "]) js/undefined))")))
+        "percent prefix skips shorthand regardless of argument spelling")))
+
+(deftest effect-undefined-interop-ancestor-is-left-alone
+  (doseq [head ["." ".." "->" "->>" "doto" "some->" "some->>" "cond->" "cond->>"]
+          source [(str "(" head " receiver (do (reagent.hooks/use-effect (fn [] js/undefined))))")
+                  (str "(" head " (reagent.hooks/use-effect (fn [] js/undefined)) (finish))")
+                  (str "(ns demo.view (:require [demo.flow :refer [" head "]]))"
+                       " (" head " receiver (do (reagent.hooks/use-effect (fn [] js/undefined))))")
+                  (str "(ns demo.view (:require-macros [cljs.core :refer [" head "] :rename {" head " flow}]))"
+                       " (flow receiver (do (reagent.hooks/use-effect (fn [] js/undefined))))")]]
+    (is (empty? (undefined-effects source))
+        "written or resolved interop head skips calls at any descendant position")))
+
+(deftest effect-undefined-rebinding-ancestor-is-left-alone
+  (doseq [head ["with-redefs" "with-redefs-fn" "binding"]
+          [opening closing] [[(str "(ns demo.view) (" head) ""]
+                             [(str "(ns demo.view) (cljs.core/" head) ""]
+                             [(str "(ns demo.view (:require [cljs.core :as core])) (core/" head) ""]
+                             [(str "(ns demo.view (:require [cljs.core :refer [" head "]])) (" head) ""]
+                             [(str "(ns demo.view (:require [cljs.core :refer [" head "] :rename {" head " stub}])) (stub") ""]
+                             [(str "(ns demo.view (:require-macros [cljs.core :as core])) (core/" head) ""]
+                             [(str "(ns demo.view (:require-macros [cljs.core :refer [" head
+                                   "] :rename {" head " stub}])) (stub") ""]
+                             [(str "(ns demo.view (:refer-clojure :exclude [" head "])) (" head) ""]
+                             [(str "(ns demo.view) (let [" head " custom] (" head) ")"]]
+          bindings ["[]" "[demo/other custom]" "{}" "replacements"]]
+    (is (empty? (undefined-effects
+                 (str opening " " bindings " (do (reagent.hooks/use-effect (fn [] js/undefined))))"
+                      closing)))
+        "rebinding ancestor skips any bindings through imports or uncertain written head")))
+
+(deftest effect-undefined-known-foreign-rebinding-head-is-flagged
+  (doseq [head ["with-redefs" "with-redefs-fn" "binding"]]
+    (is (= 1 (count (undefined-effects
+                     (str "(ns demo.view (:require [demo.scope :refer [" head "]]))"
+                          " (" head " [] (reagent.hooks/use-effect (fn [] js/undefined)))"))))
+        "known foreign head does not resolve to core rebinding")))
+
+(deftest effect-undefined-percent-text-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect #(do (save [\"%01\" :%value demo/%value]) js/undefined))")))
+      "percent prefix in non-symbol text or qualified symbol does not name argument"))

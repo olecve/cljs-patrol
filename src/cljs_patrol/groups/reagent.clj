@@ -783,6 +783,60 @@
              rest
              (take-while some?))))
 
+(def ^:private effect-heads #{'reagent.hooks/use-effect 'reagent.hooks/use-layout-effect})
+
+(defn- effect-setup-tail [setup ns-info]
+  (let [body (case (some-> setup z/tag)
+               :fn (when (and (heads/resolve-head setup ns-info #{'cljs.core/do})
+                              (not (first-in-subtree #(and (parser/sym-name %)
+                                                           (str/starts-with? (parser/raw %) "%")) setup)))
+                     (rest (parser/written-child-locs setup)))
+               :list (when (heads/resolve-head setup ns-info #{'cljs.core/fn})
+                       (let [[params & body] (rest (parser/written-child-locs setup))]
+                         (when (and (= :vector (some-> params z/tag))
+                                    (empty? (parser/written-child-locs params)))
+                           body)))
+               nil)]
+    (when-not (contains? #{:map :namespaced-map} (some-> body first heads/unwrap-meta z/tag))
+      (last body))))
+
+(def ^:private effect-interop-heads #{"." ".." "->" "->>" "doto" "some->" "some->>" "cond->" "cond->>"})
+
+(def ^:private effect-rebinding-heads #{"with-redefs" "with-redefs-fn" "binding"})
+
+(defn- effect-enclosing-form? [loc ns-info]
+  (some (fn [parent]
+          (when (contains? #{:list :fn} (z/tag parent))
+            (let [written (some-> parent z/down parser/sym-name)
+                  resolved (heads/resolve-head parent ns-info)
+                  core? (= "cljs.core" (some-> resolved namespace))
+                  resolved-name (some-> resolved name)]
+              (or (contains? effect-interop-heads written)
+                  (and core? (contains? effect-interop-heads resolved-name))
+                  (and core? (contains? effect-rebinding-heads resolved-name))
+                  (and (not (some-> resolved namespace))
+                       (contains? effect-rebinding-heads written))))))
+        (->> (iterate z/up loc) rest (take-while some?))))
+
+(defn- handle-effect-returns-undefined [loc ns-info file]
+  (when-let [head (heads/resolve-head loc ns-info effect-heads)]
+    (when-not (or (inside-handler-data? loc ns-info)
+                  (effect-enclosing-form? loc ns-info)
+                  (some hiccup/unrendered-form? (take-while some? (iterate z/up loc))))
+      (let [setup (some-> (second (parser/written-child-locs loc)) heads/unwrap-meta)
+            tail (effect-setup-tail setup ns-info)]
+        (when (and (= "js/undefined" (some-> tail parser/raw))
+                   (not (parser/inside-reader-conditional? tail)))
+          (let [[row col] (parser/position tail)]
+            {:decls [{:kw head
+                      :type :effect-returns-undefined
+                      :form (parser/normalize-form (parser/raw loc))
+                      :file file
+                      :row row
+                      :col col}]
+             :usages []
+             :dynamics []}))))))
+
 (defn- inline-handler-findings [loc ns-info file]
   (when (and (hiccup-element? loc)
              (not (handler-binding-vector? loc))
@@ -844,6 +898,7 @@
      :discarded-hiccup (vec discarded-hiccup)
      :remounting-branch (vec remounting-branch)
      :controlled-input-dispatch (vec controlled-input-dispatch)
+     :effect-returns-undefined (filterv #(= :effect-returns-undefined (:type %)) declarations)
      :inline-handler-logic (->> (parser/distinct-by (juxt :file :row :col :kw)
                                                     inline-handler-logic)
                                 (sort-by (juxt :file :row :col))
@@ -857,7 +912,8 @@
                                discarded-hiccup
                                remounting-branch
                                controlled-input-dispatch
-                               inline-handler-logic]}]
+                               inline-handler-logic
+                               effect-returns-undefined]}]
   [["defclass as sole attr:" (count defclass-as-sole-attr)]
    ["Redundant into-hiccup:" (count redundant-into-hiccup)]
    ["Empty fragment props:" (count empty-fragment-props)]
@@ -866,7 +922,8 @@
    ["Discarded hiccup:" (count discarded-hiccup)]
    ["Remounting branch:" (count remounting-branch)]
    ["Controlled input dispatch:" (count controlled-input-dispatch)]
-   ["Inline handler logic:" (count inline-handler-logic)]])
+   ["Inline handler logic:" (count inline-handler-logic)]
+   ["Effect returns undefined:" (count effect-returns-undefined)]])
 
 (defn- failed?* [{:keys [discarded-hiccup]}]
   (boolean (seq discarded-hiccup)))
@@ -875,13 +932,17 @@
   group/RuleGroup
   (group-id [_] :reagent)
   (group-name [_] "Reagent")
-  (parse-handlers [_] {:handle-list [(:handle-list (group/parse-handlers spade/group)) handle-into handle-let handle-discarded-hiccup handle-remounting-branch]
+  (parse-handlers [_] {:handle-list [(:handle-list (group/parse-handlers spade/group))
+                                     handle-into handle-let handle-discarded-hiccup handle-remounting-branch
+                                     handle-effect-returns-undefined]
                        :handle-vector handle-vector})
   (analyze [_ data] (analyze* data))
   (summary-lines [_ result] (summary-lines* result))
   (failed? [_ result] (failed?* result))
   (suggestions [_]
-    {:defclass-as-sole-attr
+    {:effect-returns-undefined
+     "Reagent treats any non-function return value as no cleanup. Replace the trailing js/undefined with nil."
+     :defclass-as-sole-attr
      (str "Every use of this defclass is {:class (style-fn)}. Declare it with defattrs and pass (style-fn) as the props "
           "map, without the :class wrapper.")
      :redundant-into-hiccup
@@ -909,7 +970,8 @@
           "during CJK IME composition and lose characters. Keep the text in local state and commit on blur, "
           "or use an uncontrolled input with :default-value.")})
   (docs-anchors [_]
-    {:defclass-as-sole-attr "defclass-as-sole-attr"
+    {:effect-returns-undefined "effect-returns-undefined"
+     :defclass-as-sole-attr "defclass-as-sole-attr"
      :redundant-into-hiccup "redundant-into-around-hiccup"
      :empty-fragment-props "empty-fragment-props"
      :redundant-fragment "redundant-fragment"
@@ -919,7 +981,8 @@
      :controlled-input-dispatch "controlled-input-dispatch"
      :inline-handler-logic "inline-handler-logic"})
   (rule->tier [_]
-    {:defclass-as-sole-attr :deprecations
+    {:effect-returns-undefined :cleanup
+     :defclass-as-sole-attr :deprecations
      :redundant-into-hiccup :cleanup
      :empty-fragment-props :cleanup
      :redundant-fragment :cleanup
@@ -929,7 +992,8 @@
      :controlled-input-dispatch :bugs
      :inline-handler-logic :cleanup})
   (default-levels [_]
-    {:defclass-as-sole-attr :warning
+    {:effect-returns-undefined :warning
+     :defclass-as-sole-attr :warning
      :redundant-into-hiccup :warning
      :empty-fragment-props :warning
      :redundant-fragment :warning

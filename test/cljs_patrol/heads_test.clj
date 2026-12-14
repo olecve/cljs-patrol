@@ -902,3 +902,22 @@
         source (str "(ns app (:require [library.core :refer [map]])) (let [map (map :a) " reader "] map)")]
     (is (= 'map (resolve-form source "(map :a)"))
         "four nested unknown readers use union even with fewer than eight views")))
+
+(deftest member-positions-exclude-receiver-and-ordinary-calls
+  (let [form (z/of-string "(. (receiver) (method arg))")
+        [_ receiver method] (parser/written-child-locs form)]
+    (is (not (heads/member-position? receiver))
+        "receiver expression remains a call")
+    (is (heads/member-position? method)
+        "method list occupies member position")
+    (is (not (heads/member-position? form))
+        "top-level call has no member parent"))
+  (is (heads/member-position? (last (parser/written-child-locs (z/of-string "(.. receiver ^:tag (method))"))))
+      "metadata does not hide chained member position"))
+
+(deftest chained-members-are-each-member-positions
+  (let [[_ _ first-member second-member] (parser/written-child-locs (z/of-string "(.. receiver (first) (second))"))]
+    (is (heads/member-position? first-member)
+        "first member remains a member when another follows")
+    (is (heads/member-position? second-member)
+        "later member remains a member when another precedes")))
