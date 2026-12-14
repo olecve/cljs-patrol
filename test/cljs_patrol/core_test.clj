@@ -930,6 +930,13 @@
                                  (name (group/group-id g)) "/" (name rule) "`"))
         "rule page shows bare id default and qualified selector")))
 
+(deftest reagent-effect-undefined-listing-shows-default-and-current-level
+  (let [{:keys [exit out]} (run-main "--only" "reagent" "--list-rules")]
+    (is (= 0 exit)
+        "rule listing succeeds")
+    (is (str/includes? out ":reagent/effect-returns-undefined default :warning current :warning")
+        "new rule has explicit warning default")))
+
 (deftest rules-cli-validates-and-merges-config
   (doseq [[config args expected] [[{:rules {:unused-styles :off}} ["--rules" "{:spade/unused-styles :info}"] 0]
                                   [{:rules {:spade/* :off}} ["--rules" "{:tier/cleanup :error}"] 0]

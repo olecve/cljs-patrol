@@ -691,5 +691,91 @@ Links:
 
 </details>
 
+### Effect returns undefined
+
+`effect-returns-undefined` · default `:warning` · key `:reagent/effect-returns-undefined` · cleanup — A Reagent effect
+setup ends in a redundant `js/undefined`.
+
+```clojure
+;; flagged
+(ns demo.player (:require [reagent.hooks :as hooks]))
+(hooks/use-effect
+ (fn []
+   (.play video)
+   js/undefined)
+ [source])
+
+;; layout effect through refer
+(ns demo.panel (:require [reagent.hooks :refer [use-layout-effect]]))
+(use-layout-effect #(do (measure) js/undefined) [])
+
+;; fix
+(ns demo.player (:require [reagent.hooks :as hooks]))
+(hooks/use-effect
+ (fn []
+   (.play video))
+ [source])
+
+;; fix
+(ns demo.panel (:require [reagent.hooks :refer [use-layout-effect]]))
+(use-layout-effect #(do (measure)) [])
+```
+
+**Left alone:**
+
+- React's own hooks through interop, where the return value matters.
+- A local or another namespace's `use-effect` or `use-layout-effect`.
+- `js/undefined` before the last body form, or inside a branch.
+- A setup supplied as a symbol or call, whose body is not visible here.
+- Quoted or discarded code and `(comment ...)` blocks.
+
+```clojure
+;; left alone React interop
+(ns demo.player (:require ["react" :as react]))
+(react/useEffect (fn [] (.play video) js/undefined) #js [])
+
+;; left alone method interop
+(.useEffect React (fn [] js/undefined) #js [])
+
+;; left alone local hook
+(let [use-effect custom-hook]
+  (use-effect (fn [] js/undefined) []))
+
+;; left alone another namespace
+(other/use-effect (fn [] js/undefined) [])
+
+;; left alone not the last body form
+(reagent.hooks/use-effect (fn [] js/undefined (start)) [])
+
+;; left alone branch result
+(reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])
+
+;; left alone named setup
+(reagent.hooks/use-effect setup [])
+
+;; left alone computed setup
+(reagent.hooks/use-effect (make-setup) [])
+
+;; left alone quoted code
+'(reagent.hooks/use-effect (fn [] js/undefined) [])
+
+;; left alone discarded code
+#_(reagent.hooks/use-effect (fn [] js/undefined) [])
+
+;; left alone comment block
+(comment (reagent.hooks/use-effect (fn [] js/undefined) []))
+```
+
+<details>
+<summary>Details</summary>
+
+Reagent's `use-effect` and `use-layout-effect` treat any non-function return value as no cleanup. The trailing
+`js/undefined` therefore adds nothing. Drop it. The rule resolves hook calls through namespace aliases and refers and
+checks the last body form of each inline `fn` arity, named functions included, or a shorthand `#(do ...)` body. It does
+not follow branches or computed setup functions. Findings point at `js/undefined`; baseline identities use the full
+normalized hook call so reformatting does not change them.
+
+</details>
+
 Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
 configuration; `--list-rules` shows it beside the default.

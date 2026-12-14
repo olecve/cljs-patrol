@@ -77,7 +77,7 @@
                                     :inline-component []
                                     :discarded-hiccup []
                                     :remounting-branch []})]
-    (is (= 9 (count lines)))
+    (is (= 10 (count lines)))
     (is (= 1 (second (first lines))))
     (is (= 0 (second (second lines))))
     (is (= [["Empty fragment props:" 0]
@@ -86,8 +86,9 @@
             ["Discarded hiccup:" 0]
             ["Remounting branch:" 0]
             ["Controlled input dispatch:" 0]
-            ["Inline handler logic:" 0]]
-           (take-last 7 lines)))))
+            ["Inline handler logic:" 0]
+            ["Effect returns undefined:" 0]]
+           (take-last 8 lines)))))
 
 (defn- vector-findings
   "Walk `lines` the way the parser walks a file, and return the forms `rule` reports."
@@ -1177,7 +1178,9 @@
                                              :usages []})]
     (is (= [finding] (:inline-handler-logic result))
         "analysis keeps inline handler findings")
-    (is (= ["Inline handler logic:" 1] (last (group/summary-lines reagent/group result)))
+    (is (= ["Inline handler logic:" 1] (->> (group/summary-lines reagent/group result)
+                                            (filter #(= "Inline handler logic:" (first %)))
+                                            first))
         "summary includes inline handler count")
     (is (not (group/failed? reagent/group result))
         "cleanup rule does not fail by default")
@@ -1374,3 +1377,310 @@
                       (let [ratom cljs.core/atom draft (ratom \"\")]
                         [:input {:value @draft :on-change #(rf/dispatch [::text %])}]))")))
       "local constructor cannot resolve to renamed reagent atom"))
+
+(defn- undefined-effects [source]
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group
+                                {"views.cljs" (if (str/starts-with? source "(ns ")
+                                                source
+                                                (str "(ns demo.view)" source))})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "source parses without warnings")
+    (:effect-returns-undefined results)))
+
+(deftest effect-undefined-fn-body-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (start) js/undefined) [])")))
+      "fn body is reported"))
+
+(deftest effect-undefined-fn-only-undefined-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] js/undefined) [])")))
+      "fn only undefined is reported"))
+
+(deftest effect-undefined-layout-effect-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-layout-effect (fn [] (measure) js/undefined) [])")))
+      "layout effect is reported"))
+
+(deftest effect-undefined-shorthand-do-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect #(do (start) js/undefined) [])")))
+      "shorthand do is reported"))
+
+(deftest effect-undefined-shorthand-only-undefined-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect #(do js/undefined) [])")))
+      "shorthand only undefined is reported"))
+
+(deftest effect-undefined-named-fn-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn setup [] (start) js/undefined) [])")))
+      "named fn is reported"))
+
+(deftest effect-undefined-multi-arity-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn ([] (start)) ([x] (start x) js/undefined)) [])")))
+      "multi arity is reported"))
+
+(deftest effect-undefined-named-multi-arity-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn setup ([] js/undefined) ([x] (start x))) [])")))
+      "named multi arity is reported"))
+
+(deftest effect-undefined-alias-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(ns demo.view (:require [reagent.hooks :as lifecycle])) (lifecycle/use-effect (fn [] js/undefined) [])")))
+      "alias is reported"))
+
+(deftest effect-undefined-layout-alias-is-flagged
+  (is (= 1 (count (undefined-effects
+                   (str "(ns demo.view (:require [reagent.hooks :as lifecycle]))"
+                        " (lifecycle/use-layout-effect (fn [] js/undefined) [])"))))
+      "layout alias is reported"))
+
+(deftest effect-undefined-refer-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(ns demo.view (:require [reagent.hooks :refer [use-effect]])) (use-effect (fn [] js/undefined) [])")))
+      "refer is reported"))
+
+(deftest effect-undefined-layout-refer-is-flagged
+  (is (= 1 (count (undefined-effects
+                   (str "(ns demo.view (:require [reagent.hooks :refer [use-layout-effect]]))"
+                        " (use-layout-effect (fn [] js/undefined) [])"))))
+      "layout refer is reported"))
+
+(deftest effect-undefined-metadata-fn-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect ^:once (fn [] js/undefined) [])")))
+      "metadata fn is reported"))
+
+(deftest effect-undefined-discard-after-tail-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] js/undefined #_(finish)) [])")))
+      "discard after tail is reported"))
+
+(deftest effect-undefined-undefined-before-tail-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] js/undefined (start) js/undefined) [])")))
+      "undefined before tail is reported"))
+
+(deftest effect-undefined-lookalike-comment-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(other/comment (reagent.hooks/use-effect (fn [] js/undefined) []))")))
+      "lookalike comment is reported"))
+
+(deftest effect-undefined-def-initializer-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(def result (reagent.hooks/use-effect (fn [] js/undefined) []))")))
+      "def initializer is reported"))
+
+(deftest effect-undefined-react-alias-is-left-alone
+  (is (empty? (undefined-effects
+               "(ns demo.view (:require [\"react\" :as react])) (react/useEffect (fn [] js/undefined) #js [])"))
+      "react alias is left alone"))
+
+(deftest effect-undefined-react-method-is-left-alone
+  (is (empty? (undefined-effects
+               "(.useEffect React (fn [] js/undefined) #js [])"))
+      "react method is left alone"))
+
+(deftest effect-undefined-react-layout-is-left-alone
+  (is (empty? (undefined-effects
+               "(react/useLayoutEffect (fn [] js/undefined) #js [])"))
+      "react layout is left alone"))
+
+(deftest effect-undefined-local-hook-is-left-alone
+  (is (empty? (undefined-effects
+               "(let [use-effect custom] (use-effect (fn [] js/undefined) []))"))
+      "local hook is left alone"))
+
+(deftest effect-undefined-shadowed-refer-is-left-alone
+  (is (empty? (undefined-effects
+               (str "(ns demo.view (:require [reagent.hooks :refer [use-effect]]))"
+                    " (fn [use-effect] (use-effect (fn [] js/undefined) []))")))
+      "shadowed refer is left alone"))
+
+(deftest effect-undefined-other-namespace-is-left-alone
+  (is (empty? (undefined-effects
+               "(other/use-effect (fn [] js/undefined) [])"))
+      "other namespace is left alone"))
+
+(deftest effect-undefined-other-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (other/fn [] js/undefined) [])"))
+      "other fn is left alone"))
+
+(deftest effect-undefined-nonterminal-undefined-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] js/undefined (start)) [])"))
+      "nonterminal undefined is left alone"))
+
+(deftest effect-undefined-shorthand-nonterminal-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(do js/undefined (start)) [])"))
+      "shorthand nonterminal is left alone"))
+
+(deftest effect-undefined-branch-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])"))
+      "branch is left alone"))
+
+(deftest effect-undefined-shorthand-branch-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(if ready? (start) js/undefined) [])"))
+      "shorthand branch is left alone"))
+
+(deftest effect-undefined-symbol-setup-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect setup [])"))
+      "symbol setup is left alone"))
+
+(deftest effect-undefined-call-setup-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (make-setup js/undefined) [])"))
+      "call setup is left alone"))
+
+(deftest effect-undefined-cleanup-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (start) (fn [] (stop))) [])"))
+      "cleanup fn is left alone"))
+
+(deftest effect-undefined-empty-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn []) [])"))
+      "empty fn is left alone"))
+
+(deftest effect-undefined-empty-shorthand-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect #(do) [])"))
+      "empty shorthand is left alone"))
+
+(deftest effect-undefined-missing-setup-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect)"))
+      "missing setup is left alone"))
+
+(deftest effect-undefined-quote-is-left-alone
+  (is (empty? (undefined-effects
+               "'(reagent.hooks/use-effect (fn [] js/undefined) [])"))
+      "quote is left alone"))
+
+(deftest effect-undefined-explicit-quote-is-left-alone
+  (is (empty? (undefined-effects
+               "(quote (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "explicit quote is left alone"))
+
+(deftest effect-undefined-qualified-quote-is-left-alone
+  (is (empty? (undefined-effects
+               "(cljs.core/quote (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "qualified quote is left alone"))
+
+(deftest effect-undefined-syntax-quote-is-left-alone
+  (is (empty? (undefined-effects
+               "`(reagent.hooks/use-effect (fn [] js/undefined) [])"))
+      "syntax quote is left alone"))
+
+(deftest effect-undefined-discard-is-left-alone
+  (is (empty? (undefined-effects
+               "#_(reagent.hooks/use-effect (fn [] js/undefined) [])"))
+      "discard is left alone"))
+
+(deftest effect-undefined-comment-is-left-alone
+  (is (empty? (undefined-effects
+               "(comment (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "comment is left alone"))
+
+(deftest effect-undefined-qualified-comment-is-left-alone
+  (is (empty? (undefined-effects
+               "(cljs.core/comment (reagent.hooks/use-effect (fn [] js/undefined) []))"))
+      "qualified comment is left alone"))
+
+(deftest effect-undefined-quoted-setup-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect '(fn [] js/undefined) [])"))
+      "quoted setup is left alone"))
+
+(deftest effect-undefined-discarded-undefined-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (start) #_js/undefined) [])"))
+      "discarded undefined is left alone"))
+
+(deftest effect-undefined-commented-undefined-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (start) (comment js/undefined)) [])"))
+      "commented undefined is left alone"))
+
+(deftest effect-undefined-dependency-fn-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (start)) [(fn [] js/undefined)])"))
+      "dependency fn is left alone"))
+
+(deftest effect-undefined-undefined-string-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] \"js/undefined\") [])"))
+      "undefined string is left alone"))
+
+(deftest effect-undefined-each-arity-is-flagged
+  (is (= 2 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn ([] js/undefined) ([x] js/undefined)) [])")))
+      "each terminal undefined gets a finding"))
+
+(deftest effect-undefined-rule-is-registered
+  (let [findings (undefined-effects "(reagent.hooks/use-effect (fn [] js/undefined) [])")
+        result {:effect-returns-undefined findings}]
+    (is (= ["Effect returns undefined:" 1] (last (group/summary-lines reagent/group result)))
+        "summary includes effect count")
+    (is (= :cleanup (:effect-returns-undefined (group/rule->tier reagent/group)))
+        "redundant return belongs to cleanup")
+    (is (= :warning (:effect-returns-undefined (group/default-levels reagent/group)))
+        "cleanup rule defaults to warning")
+    (is (= "effect-returns-undefined" (:effect-returns-undefined (group/docs-anchors reagent/group)))
+        "rule links to its documentation")
+    (is (str/includes? (:effect-returns-undefined (group/suggestions reagent/group)) "Drop the trailing js/undefined")
+        "suggestion names trailing form to remove")
+    (is (not (group/failed? reagent/group result))
+        "cleanup rule does not fail group check")))
+
+(deftest effect-undefined-position-points-at-tail
+  (let [finding (first (undefined-effects
+                        "(reagent.hooks/use-effect\n (fn []\n   (start)\n   js/undefined) [])"))]
+    (is (= [4 4] ((juxt :row :col) finding))
+        "position points at undefined")
+    (is (= 'reagent.hooks/use-effect (:kw finding))
+        "finding identifies resolved hook")
+    (is (= :effect-returns-undefined (:type finding))
+        "finding identifies rule")))
+
+(deftest effect-undefined-cljc-uses-cljs-branch
+  (let [{:keys [results errors]}
+        (temp-project/run-group
+         reagent/group
+         {"view.cljc" (str "(ns demo.view (:require #?(:cljs [reagent.hooks :as hooks] :clj [other :as hooks])))"
+                           "#?(:clj (hooks/use-effect (fn [] js/undefined) [])"
+                           " :cljs (hooks/use-layout-effect (fn [] js/undefined) []))")})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "shared source parses without warnings")
+    (is (= ['reagent.hooks/use-layout-effect] (->> results :effect-returns-undefined (mapv :kw)))
+        "only cljs branch resolves reagent hook")))
+
+(deftest effect-undefined-baseline-preserves-reformatting
+  (let [finding (first (undefined-effects "(reagent.hooks/use-effect (fn [] (start) js/undefined) [])"))
+        formatted (first (undefined-effects "\n(reagent.hooks/use-effect\n (fn [] (start)\n js/undefined) [])"))
+        identity (baseline/issue->identity :effect-returns-undefined finding)]
+    (is (= {:rule :effect-returns-undefined
+            :kind 'reagent.hooks/use-effect
+            :file (:file finding)
+            :form "(reagent.hooks/use-effect (fn [] (start) js/undefined) [])"}
+           identity)
+        "baseline identifies full hook call")
+    (is (= identity (baseline/issue->identity :effect-returns-undefined (assoc formatted :file (:file finding))))
+        "formatting and position do not change identity")))
+
+(deftest effect-undefined-baseline-distinguishes-long-calls
+  (let [prefix (apply str (repeat 30 "(prepare) "))
+        finding (first (undefined-effects (str "(reagent.hooks/use-effect (fn [] " prefix "(start) js/undefined) [])")))
+        changed (first (undefined-effects (str "(reagent.hooks/use-effect (fn [] " prefix "(stop) js/undefined) [])")))]
+    (is (not= (baseline/issue->identity :effect-returns-undefined finding)
+              (baseline/issue->identity :effect-returns-undefined (assoc changed :file (:file finding))))
+        "suffix beyond snippet limit distinguishes calls")))
