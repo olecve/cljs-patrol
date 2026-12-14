@@ -145,7 +145,7 @@
         original-nodes (->> (iterate z/next original)
                             (take-while (complement z/end?))
                             (map z/node)
-                            (group-by meta))
+                            (group-by #(select-keys (meta %) [:row :col :end-row :end-col])))
         retained (cons view (parser/descendant-locs view))]
     (is (= '[before [:img x] y z after] (z/sexpr view)))
     (is (= [[[1 1] [4 8]]
@@ -158,7 +158,7 @@
             [[4 2] [4 7]]]
            (map parser/position-span retained))
         "parents, selected branches, nested forms, spliced children and siblings keep source spans")
-    (is (every? #(contains? original-nodes (meta (z/node %))) retained)
+    (is (every? #(contains? original-nodes (select-keys (meta (z/node %)) [:row :col :end-row :end-col])) retained)
         "all four position keys come from the original node metadata")))
 
 (defn- analyze-source
@@ -707,3 +707,26 @@
             "next file starts afresh"))))
   (is (not (identical? (parser/file-state ::probe 0) (parser/file-state ::probe 0)))
       "fresh atom per call outside file"))
+
+(deftest reader-conditional-origin-survives-projection
+  (let [view (-> "[plain #?(:cljs [nested]) #?@(:cljs [spliced]) after]" z/of-string parser/cljs-view)
+        [plain branch spliced after] (parser/written-child-locs view)]
+    (is (not (parser/inside-reader-conditional? plain))
+        "preceding sibling has no reader wrapper")
+    (is (parser/inside-reader-conditional? branch)
+        "selected branch retains reader origin")
+    (is (parser/inside-reader-conditional? (z/down branch))
+        "descendant inherits reader origin")
+    (is (parser/inside-reader-conditional? spliced)
+        "spliced child retains reader origin")
+    (is (not (parser/inside-reader-conditional? after))
+        "following sibling has no reader wrapper")))
+
+(deftest reader-conditional-origin-is-visible-without-projection
+  (let [view (z/of-string "[#?(:cljs [nested]) plain]")
+        [reader plain] (parser/written-child-locs view)
+        nested (-> reader parser/reader-conditional-branches first second z/down)]
+    (is (parser/inside-reader-conditional? nested)
+        "written wrapper encloses descendant")
+    (is (not (parser/inside-reader-conditional? plain))
+        "written sibling has no reader wrapper")))

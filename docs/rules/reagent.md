@@ -694,7 +694,7 @@ Links:
 ### Effect returns undefined
 
 `effect-returns-undefined` · default `:warning` · key `:reagent/effect-returns-undefined` · cleanup — A Reagent effect
-setup ends in a redundant `js/undefined`.
+setup can use `nil` instead of a trailing `js/undefined`.
 
 ```clojure
 ;; flagged
@@ -713,19 +713,21 @@ setup ends in a redundant `js/undefined`.
 (ns demo.player (:require [reagent.hooks :as hooks]))
 (hooks/use-effect
  (fn []
-   (.play video))
+   (.play video)
+   nil)
  [source])
 
 ;; fix
 (ns demo.panel (:require [reagent.hooks :refer [use-layout-effect]]))
-(use-layout-effect #(do (measure)) [])
+(use-layout-effect #(do (measure) nil) [])
 ```
 
 **Left alone:**
 
-- React's own hooks through interop, where the return value matters.
-- A local or another namespace's `use-effect` or `use-layout-effect`.
-- `js/undefined` before the last body form, or inside a branch.
+- React's own hooks through interop, including parenthesized member calls.
+- A local or another namespace's hook, or a hook named by an enclosing `with-redefs`, `with-redefs-fn` or `binding`.
+- Multi-arity functions, functions with parameters, or a body starting with a condition map.
+- `js/undefined` before the last body form, inside a branch, or written inside a reader conditional or splice.
 - A setup supplied as a symbol or call, whose body is not visible here.
 - Quoted or discarded code and `(comment ...)` blocks.
 
@@ -756,6 +758,19 @@ setup ends in a redundant `js/undefined`.
 ;; left alone computed setup
 (reagent.hooks/use-effect (make-setup) [])
 
+;; left alone helper arity
+(reagent.hooks/use-effect (fn setup ([] (setup 1)) ([x] 42 js/undefined)) [])
+
+;; left alone parameters
+(reagent.hooks/use-effect (fn [x] (start x) js/undefined) [])
+
+;; left alone condition map
+(reagent.hooks/use-effect (fn [] {:post [(undefined? %)]} 42 js/undefined) [])
+
+;; left alone replaced hook
+(with-redefs [reagent.hooks/use-effect custom-hook]
+  (reagent.hooks/use-effect (fn [] 42 js/undefined) []))
+
 ;; left alone quoted code
 '(reagent.hooks/use-effect (fn [] js/undefined) [])
 
@@ -769,11 +784,14 @@ setup ends in a redundant `js/undefined`.
 <details>
 <summary>Details</summary>
 
-Reagent's `use-effect` and `use-layout-effect` treat any non-function return value as no cleanup. The trailing
-`js/undefined` therefore adds nothing. Drop it. The rule resolves hook calls through namespace aliases and refers and
-checks the last body form of each inline `fn` arity, named functions included, or a shorthand `#(do ...)` body. It does
-not follow branches or computed setup functions. Findings point at `js/undefined`; baseline identities use the full
-normalized hook call so reformatting does not change them.
+**Why:** Reagent's `use-effect` and `use-layout-effect` treat any non-function return value as no cleanup. Replace
+`js/undefined` with `nil`: both register no cleanup, whatever the preceding form returns. Dropping the trailing form
+could expose a function returned by an earlier expression and register it as cleanup.
+
+The rule resolves hook calls through namespace aliases and refers. It checks only a directly supplied, single-arity,
+zero-argument `(fn [] ...)`, optionally named, or a zero-argument shorthand `#(do ...)`. It skips condition maps because
+postconditions can observe the return value. It does not follow branches or computed setup functions. Findings point at
+`js/undefined`; baseline identities use the full normalized hook call so moving or reformatting it does not change them.
 
 </details>
 
