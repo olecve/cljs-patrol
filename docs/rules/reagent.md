@@ -117,7 +117,7 @@ through the ns form: a look-alike from another library, such as xforms' `x/into`
 ### Empty fragment props
 
 `empty-fragment-props` · default `:warning` · key `:reagent/empty-fragment-props` · cleanup — A fragment written with an
-empty `{}`.
+empty `{}` before a vector, string, number or keyword literal.
 
 ```clojure
 ;; flagged
@@ -126,23 +126,11 @@ empty `{}`.
    [edit-controls {:editing? false}]
    [accept-button]])
 
-;; a value as the first child
-(defn status [busy-reason]
-  [:<> {}
-   busy-reason
-   [spinner]])
-
 ;; fix
 (defn phase-actions []
   [:<>
    [edit-controls {:editing? false}]
    [accept-button]])
-
-;; a value as the first child
-(defn status [busy-reason]
-  [:<>
-   busy-reason
-   [spinner]])
 ```
 
 **Left alone:**
@@ -150,20 +138,38 @@ empty `{}`.
 ```clojure
 ;; a real prop
 (defn row-group [id item] [:<> {:key id} [row item]])
+
+;; busy-reason may be nil; the map keeps the spinner in the same place
+(defn status [busy-reason]
+  [:<> {}
+   busy-reason
+   [spinner]])
+
+;; the map keeps the later child in place when the condition changes
+(defn actions [cancel?]
+  [:<> {}
+   (when cancel? [cancel-button])
+   [accept-button]])
 ```
 
 <details>
 <summary>Details</summary>
 
-Why: a fragment takes no props but `:key`, and a keyed fragment writes `{:key k}`. An empty `{}` reads as though
-something is configured when nothing is. All it changes is which child Reagent reads as props: Reagent reads a
-fragment's second element as its props when it is a map or `nil`. A map child cannot render anyway, so in practice the
-`{}` only keeps a `nil` first child from being read as props, which keeps the children after it in place. Code should
-not depend on that, so every empty `{}` is flagged, whatever follows it. A `#_` form is skipped wherever it sits.
+Why: a fragment takes no props but `:key`, and a keyed fragment writes `{:key k}`. Reagent reads a fragment's second
+item as props when it is a map or `nil`, and its children start after that item. An empty `{}` keeps a first child that
+may be `nil` in the children. Removing the map moves every later child when the first child switches between `nil` and a
+value. React matches children without keys by position, so those children mount again and lose their state.
+
+The rule flags the map only before a vector, string, number or keyword literal. These first children cannot be `nil` or
+a props map, so removing the empty map keeps the children in place. Other first children are left alone, even when they
+might always return a value.
 
 Left alone:
 
 - a `{}` holding anything, `:key` or otherwise, and a `{}` under metadata
+- a first child that is anything other than the four literal kinds above, including a symbol, call, `when`, `if`, deref,
+  reader conditional, discard, comment or metadata; these are not skipped or unwrapped to reach a literal
+- a fragment with no child after the map
 - a fragment that is quoted, discarded, or sits in a style declaration, the ns form or a
   [data `def`](../rules.md#data-defs), such as the Malli entry `[:<> {} :int]`
 

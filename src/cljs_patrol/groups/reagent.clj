@@ -177,15 +177,23 @@
      :col col}))
 
 (defn- empty-fragment-props?
-  "True when `loc` is `[:<> {} …]`.
+  "True when removing the empty props map cannot move a fragment's children.
 
-  A fragment takes no props but `:key`, so an empty `{}` configures nothing. All it changes
-  is which child Reagent reads as props, and code should not depend on that."
+  Reagent reads a nil second item as props. Keep the map unless the first written
+  child is a vector, string, number or keyword literal, without skipping comments or discards."
   [loc]
-  (let [[head props] (parser/written-child-locs loc)]
+  (let [[head props] (parser/written-child-locs loc)
+        child (z/skip z/right* z/whitespace? (some-> props z/right*))]
     (and (= ":<>" (some-> head parser/raw))
          (= :map (some-> props z/tag))
-         (empty? (parser/written-child-locs props)))))
+         (empty? (parser/written-child-locs props))
+         (case (some-> child z/tag)
+           :vector true
+           :multi-line true
+           :token (or (parser/kw-node? child)
+                      (let [value (z/sexpr child)]
+                        (or (string? value) (number? value))))
+           false))))
 
 (defn- empty-fragment-props-finding [loc file]
   (let [[row col] (parser/position loc)]

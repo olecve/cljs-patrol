@@ -1,7 +1,7 @@
 ---
 id: CP-0143
 title: "reagent: keep an empty fragment props map that holds children in place"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-11T12:00:00Z"
 labels:
@@ -46,6 +46,18 @@ Baseline identities of the findings that stay must not change; findings that go 
 write, as fixed.
 
 <!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+
+<!-- AC:BEGIN -->
+
+- [x] #1 Flag an empty fragment props map only before a vector, string, number or keyword literal
+- [x] #2 Leave other first children and missing children alone, and preserve the existing skips
+- [x] #3 Keep retained baseline identities unchanged and count removed findings as fixed
+- [x] #4 Move the value-first-child docs example to the left-alone list and explain child positions in plain words
+- [x] #5 Test each first-child kind, the transfer-status example, baseline behavior and executable docs examples
+
+<!-- AC:END -->
 
 ## Definition of Done
 

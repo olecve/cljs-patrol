@@ -148,13 +148,11 @@
             "a key on an element nested inside the produced one keys nothing")))
 
     (testing "detects an empty fragment props map"
-      (is (= ["[:<> {} [:span \"Saved\"] [accept-button]]"
-              "[:<> {} (when unsaved? [:span \"Unsaved\"])]"
-              "[:<> {} busy-reason [spinner]]"]
+      (is (= ["[:<> {} [:span \"Saved\"] [accept-button]]"]
              (->> reagent-result
                   :empty-fragment-props
                   (map :form)))
-          "a keyed fragment is left alone"))
+          "keyed fragments and first children that may be nil are left alone"))
 
     (testing "detects a fragment around a single element"
       (is (= ["[:<> [:ul {:class \"list\"} (for [x items] ^{:key x} [:li x])]]"
