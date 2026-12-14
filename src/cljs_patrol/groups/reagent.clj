@@ -786,54 +786,56 @@
 (def ^:private effect-heads #{'reagent.hooks/use-effect 'reagent.hooks/use-layout-effect})
 
 (defn- effect-setup-tail [setup ns-info]
-  (case (some-> setup z/tag)
-    :fn (when (and (heads/resolve-head setup ns-info #{'cljs.core/do})
-                   (not (first-in-subtree #(boolean (re-matches #"%(?:[1-9][0-9]*|&)?" (parser/raw %))) setup)))
-          (last (parser/written-child-locs setup)))
-    :list (when (heads/resolve-head setup ns-info #{'cljs.core/fn})
-            (let [[opening & more] (rest (parser/written-child-locs setup))
-                  [params & body] (if (parser/sym-name opening) more (cons opening more))]
-              (when (and (= :vector (some-> params z/tag))
-                         (empty? (parser/written-child-locs params))
-                         (not= :map (some-> body first heads/unwrap-meta z/tag)))
-                (last body))))
-    nil))
+  (let [body (case (some-> setup z/tag)
+               :fn (when (and (heads/resolve-head setup ns-info #{'cljs.core/do})
+                              (not (first-in-subtree #(and (parser/sym-name %)
+                                                           (str/starts-with? (parser/raw %) "%")) setup)))
+                     (rest (parser/written-child-locs setup)))
+               :list (when (heads/resolve-head setup ns-info #{'cljs.core/fn})
+                       (let [[params & body] (rest (parser/written-child-locs setup))]
+                         (when (and (= :vector (some-> params z/tag))
+                                    (empty? (parser/written-child-locs params)))
+                           body)))
+               nil)]
+    (when-not (contains? #{:map :namespaced-map} (some-> body first heads/unwrap-meta z/tag))
+      (last body))))
 
-(defn- effect-hook-rebound? [loc ns-info hook]
+(def ^:private effect-interop-heads #{"." ".." "->" "->>" "doto" "some->" "some->>" "cond->" "cond->>"})
+
+(def ^:private effect-rebinding-heads #{"with-redefs" "with-redefs-fn" "binding"})
+
+(defn- effect-enclosing-form? [loc ns-info]
   (some (fn [parent]
-          (when (contains? #{"with-redefs" "with-redefs-fn" "binding"}
-                           (some-> parent z/down parser/sym-name))
-            (let [bindings (second (parser/written-child-locs parent))]
-              ;; Unknown binding expressions may also replace the hook.
-              (or (not (contains? #{:map :vector} (some-> bindings z/tag)))
-                  (first-in-subtree
-                   (fn [at]
-                     (when (parser/sym-name at)
-                       (let [written (parser/raw at)]
-                         (= hook (or (parser/resolve-full-symbol written ns-info effect-heads)
-                                     (symbol written))))))
-                   bindings)))))
+          (when (contains? #{:list :fn} (z/tag parent))
+            (let [written (some-> parent z/down parser/sym-name)
+                  resolved (heads/resolve-head parent ns-info)
+                  core? (= "cljs.core" (some-> resolved namespace))
+                  resolved-name (some-> resolved name)]
+              (or (contains? effect-interop-heads written)
+                  (and core? (contains? effect-interop-heads resolved-name))
+                  (and core? (contains? effect-rebinding-heads resolved-name))
+                  (and (not (some-> resolved namespace))
+                       (contains? effect-rebinding-heads written))))))
         (->> (iterate z/up loc) rest (take-while some?))))
 
 (defn- handle-effect-returns-undefined [loc ns-info file]
-  (when-not (heads/member-position? loc)
-    (when-let [head (heads/resolve-head loc ns-info effect-heads)]
-      (when-not (or (inside-handler-data? loc ns-info)
-                    (effect-hook-rebound? loc ns-info head)
-                    (some hiccup/unrendered-form? (take-while some? (iterate z/up loc))))
-        (let [setup (some-> (second (parser/written-child-locs loc)) heads/unwrap-meta)
-              tail (effect-setup-tail setup ns-info)]
-          (when (and (= "js/undefined" (some-> tail parser/raw))
-                     (not (parser/inside-reader-conditional? tail)))
-            (let [[row col] (parser/position tail)]
-              {:decls [{:kw head
-                        :type :effect-returns-undefined
-                        :form (parser/normalize-form (parser/raw loc))
-                        :file file
-                        :row row
-                        :col col}]
-               :usages []
-               :dynamics []})))))))
+  (when-let [head (heads/resolve-head loc ns-info effect-heads)]
+    (when-not (or (inside-handler-data? loc ns-info)
+                  (effect-enclosing-form? loc ns-info)
+                  (some hiccup/unrendered-form? (take-while some? (iterate z/up loc))))
+      (let [setup (some-> (second (parser/written-child-locs loc)) heads/unwrap-meta)
+            tail (effect-setup-tail setup ns-info)]
+        (when (and (= "js/undefined" (some-> tail parser/raw))
+                   (not (parser/inside-reader-conditional? tail)))
+          (let [[row col] (parser/position tail)]
+            {:decls [{:kw head
+                      :type :effect-returns-undefined
+                      :form (parser/normalize-form (parser/raw loc))
+                      :file file
+                      :row row
+                      :col col}]
+             :usages []
+             :dynamics []}))))))
 
 (defn- inline-handler-findings [loc ns-info file]
   (when (and (hiccup-element? loc)

@@ -724,9 +724,14 @@ setup can use `nil` instead of a trailing `js/undefined`.
 
 **Left alone:**
 
-- React's own hooks through interop, including parenthesized member calls.
-- A local or another namespace's hook, or a hook named by an enclosing `with-redefs`, `with-redefs-fn` or `binding`.
-- Multi-arity functions, functions with parameters, or a body starting with a condition map.
+- React's own hooks, and a local or another namespace's hook.
+- Named setup functions, multi-arity functions and functions with parameters.
+- A setup whose first body form is any map, including a namespaced map.
+- A shorthand setup containing any symbol token starting with `%`.
+- A hook anywhere inside `.`, `..`, `->`, `->>`, `doto`, `some->`, `some->>`, `cond->` or `cond->>`, by written name or
+  resolved core head.
+- A hook anywhere inside a form resolving through aliases, refers or renames to core `with-redefs`, `with-redefs-fn` or
+  `binding`, whatever it rebinds. An unresolved head with one of these written names is also skipped.
 - `js/undefined` before the last body form, inside a branch, or written inside a reader conditional or splice.
 - A setup supplied as a symbol or call, whose body is not visible here.
 - Quoted or discarded code and `(comment ...)` blocks.
@@ -752,8 +757,24 @@ setup can use `nil` instead of a trailing `js/undefined`.
 ;; left alone branch result
 (reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])
 
-;; left alone named setup
+;; left alone setup symbol
 (reagent.hooks/use-effect setup [])
+
+;; left alone named setup
+(reagent.hooks/use-effect (fn setup [] (start) js/undefined) [])
+
+;; left alone namespaced map
+(reagent.hooks/use-effect (fn [] #:demo{:value 1} js/undefined) [])
+
+;; left alone shorthand argument
+(reagent.hooks/use-effect #(do (save %01) js/undefined))
+
+;; left alone enclosing thread
+(-> receiver (render (reagent.hooks/use-effect (fn [] js/undefined))))
+
+;; left alone unrelated rebinding
+(binding [*print-length* 10]
+  (reagent.hooks/use-effect (fn [] js/undefined)))
 
 ;; left alone computed setup
 (reagent.hooks/use-effect (make-setup) [])
@@ -789,7 +810,7 @@ setup can use `nil` instead of a trailing `js/undefined`.
 could expose a function returned by an earlier expression and register it as cleanup.
 
 The rule resolves hook calls through namespace aliases and refers. It checks only a directly supplied, single-arity,
-zero-argument `(fn [] ...)`, optionally named, or a zero-argument shorthand `#(do ...)`. It skips condition maps because
+zero-argument anonymous `(fn [] ...)` or a zero-argument shorthand `#(do ...)`. It skips initial maps because
 postconditions can observe the return value. It does not follow branches or computed setup functions. Findings point at
 `js/undefined`; baseline identities use the full normalized hook call so moving or reformatting it does not change them.
 

@@ -43,22 +43,30 @@ the trailing form could register that function as cleanup. Condition maps can ob
 
 ### Fix
 
-In the `reagent` group, report a directly supplied, single-arity, zero-argument `(fn [] ...)`, optionally named, or
-zero-argument `#(do ...)` setup whose last form is `js/undefined`, in a call that resolves to `reagent.hooks/use-effect`
-or `use-layout-effect`. Suggest replacing that form with `nil`.
+In the `reagent` group, report a directly supplied, single-arity, zero-argument anonymous `(fn [] ...)` or zero-argument
+`#(do ...)` setup whose last form is `js/undefined`, in a call that resolves to `reagent.hooks/use-effect` or
+`use-layout-effect`. Suggest replacing that form with `nil`.
 
 ### Left alone
 
-Skip multi-arity functions, parameterized functions and bodies starting with a condition map. Skip member positions,
-React interop and hooks named by an enclosing `with-redefs`, `with-redefs-fn` or `binding`. Skip `js/undefined` written
-inside a reader conditional or splice, including wrappers removed by ClojureScript projection. Skip branches, unknown
-setup bodies, quoted or discarded code and comments.
+Skip named setup functions, multi-arity functions and functions with parameters. Skip a setup whose first body form is
+any map, including a namespaced map. Skip shorthand setups containing any symbol token starting with `%`.
+
+Skip hooks anywhere inside `.`, `..`, `->`, `->>`, `doto`, `some->`, `some->>`, `cond->` or `cond->>`, by written name
+or resolved core head. Skip hooks anywhere inside forms resolving through aliases, refers or renames to core
+`with-redefs`, `with-redefs-fn` or `binding`, whatever they rebind. Skip an unresolved head with one of these written
+rebinding names too.
+
+Skip React interop and other hooks. Skip `js/undefined` written inside a reader conditional or splice, including
+wrappers removed by ClojureScript projection. Skip branches, unknown setup bodies, quoted or discarded code and
+comments.
 
 ### Acceptance
 
 - [x] Add `effect-returns-undefined` to the reagent group, in the cleanup tier with default level `:warning`.
 - [x] Resolve both Reagent effect hooks through aliases and refers using the existing head resolver.
-- [x] Read only directly supplied, single-arity, zero-argument `fn` or `#(do ...)` setups; inspect the last body form.
+- [x] Read only directly supplied, single-arity, zero-argument anonymous `fn` or `#(do ...)` setups; inspect the last
+      body form.
 - [x] Leave React interop, other hooks, unknown setup bodies, branches, quoted and discarded code and comments alone.
 - [x] Point findings at `js/undefined`, suggest replacing it with `nil`, and use the call as the stable baseline
       identity.
