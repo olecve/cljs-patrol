@@ -131,6 +131,14 @@
                                 "[:<> {} \"Line one\nLine two\" [row]]"]))
       "string first child cannot become nil"))
 
+(deftest fragment-with-invalid-string-escape-returns-findings
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group {"views.cljs" "[:<> {} \"\\q\"]"})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "string contents are not decoded during analysis")
+    (is (= ["[:<> {} \"\\q\"]"] (->> results :empty-fragment-props (mapv :form)))
+        "invalid string escape still produces a fragment props finding")))
+
 (deftest fragment-with-number-first-child-is-flagged
   (let [forms ["[:<> {} 0 [row]]"
                "[:<> {} -1 [row]]"
@@ -174,6 +182,15 @@
   (is (empty? (empty-fragment-props ["[:<> {} #?(:cljs [notice]) [row]]"
                                      "[:<> {} #?@(:cljs [[notice]]) [row]]"]))
       "reader conditional is not unwrapped to reach a literal"))
+
+(deftest fragment-with-reader-conditional-first-child-in-cljc-is-flagged
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group
+                                {"views.cljc" "(defn view [] [:<> {} #?(:cljs [notice]) [row]])"})]
+    (is (not (re-find #"(?i)warn|error" errors))
+        "reader conditional projects without warnings")
+    (is (= ["[:<> {} [notice] [row]]"] (->> results :empty-fragment-props (mapv :form)))
+        "cljs branch gives a vector first child after projection")))
 
 (deftest fragment-with-discard-first-child-is-left-alone
   (is (empty? (empty-fragment-props ["[:<> {} #_old [row]]"

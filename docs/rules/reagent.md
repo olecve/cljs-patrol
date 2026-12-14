@@ -168,10 +168,22 @@ Left alone:
 
 - a `{}` holding anything, `:key` or otherwise, and a `{}` under metadata
 - a first child that is anything other than the four literal kinds above, including a symbol, call, `when`, `if`, deref,
-  reader conditional, discard, comment or metadata; these are not skipped or unwrapped to reach a literal
+  discard, comment or metadata; these are not skipped or unwrapped to reach a literal
+- a written reader conditional in a `.cljs` file
 - a fragment with no child after the map
 - a fragment that is quoted, discarded, or sits in a style declaration, the ns form or a
   [data `def`](../rules.md#data-defs), such as the Malli entry `[:<> {} :int]`
+
+In a `.cljc` file, the ClojureScript branch is read before the rule runs. A branch that gives a vector, string, number
+or keyword is flagged:
+
+```clojure cljc
+;; flagged: the cljs branch gives a vector first child
+(defn view [] [:<> {} #?(:cljs [notice]) [row]])
+
+;; fix
+(defn view [] [:<> #?(:cljs [notice]) [row]])
+```
 
 </details>
 

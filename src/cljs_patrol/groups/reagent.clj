@@ -8,6 +8,7 @@
    [cljs-patrol.hiccup :as hiccup]
    [cljs-patrol.parser :as parser]
    [clojure.string :as str]
+   [rewrite-clj.node.protocols :as node]
    [rewrite-clj.zip :as z])
   (:import
    (java.util
@@ -187,12 +188,11 @@
     (and (= ":<>" (some-> head parser/raw))
          (= :map (some-> props z/tag))
          (empty? (parser/written-child-locs props))
-         (case (some-> child z/tag)
-           :vector true
-           :multi-line true
-           :token (or (parser/kw-node? child)
-                      (let [value (z/sexpr child)]
-                        (or (string? value) (number? value))))
+         (case (some-> child z/node node/node-type)
+           :seq (= :vector (z/tag child))
+           :string true
+           :keyword true
+           :token (number? (:value (z/node child)))
            false))))
 
 (defn- empty-fragment-props-finding [loc file]
