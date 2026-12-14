@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.0.71] - 2026-12-14
+
+* Keep an empty fragment props map when its first child may be nil by @olecve in https://github.com/olecve/cljs-patrol/pull/222
+* Flag an effect setup that ends in js/undefined by @olecve in https://github.com/olecve/cljs-patrol/pull/223
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.70...v0.0.71
+
 ## [v0.0.70] - 2026-12-14
 
 * Weight higher-order calls in our own sources by @olecve in https://github.com/olecve/cljs-patrol/pull/216
