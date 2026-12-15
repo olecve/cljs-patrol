@@ -26,7 +26,7 @@ does a token of another family:
 
 ;; not flagged: a border width used as an opacity
 (defclass memo-tone []
-  {:opacity tokens/border-2})
+  {:opacity app.tokens/border-2})
 ```
 
 ### Fix
@@ -42,13 +42,18 @@ qualified token symbols and a few raw values.
    :message "Use an app.tokens/opacity-* token."}]}
 ```
 
-- The rule reads the style maps of `defclass`, `defattrs`, `defglobal` and `defkeyframes`, and Hiccup `:style` maps,
-  plus the result branches of `if`, `if-not`, `when`, `when-not`, `case` and `cond`.
-- A raw value passes when it is on the list. A number matches its string form, a keyword matches by name, and a trailing
-  ` !important` is ignored.
-- A symbol resolves to its fully qualified name and passes when that name is on the list.
-- A local binding, a symbol that does not resolve, and a call are left alone.
-- A malformed config stops the run with a message that names it.
+- The rule reads the literal style maps of top-level `defclass`, `defattrs`, `defglobal` and `defkeyframes` forms, as
+  `style-blocks/style-maps` gives them, plus the result positions of `if`, `if-not`, `when`, `when-not`, `case` and
+  `cond` written with their core names.
+- A raw value passes when its text is on the list. `1` allows `"1"` and not `1.0`, a keyword matches by name, and a
+  trailing `!important` is removed first.
+- A symbol written with a namespace, through a declared alias or a full dotted name, passes when its full name is on the
+  list.
+- A symbol without a namespace, an undeclared alias, `nil`, booleans, collections and other calls are left alone. So are
+  Hiccup `:style` maps, `def` maps and maps inside calls such as `at-media`.
+- `:properties`, `:allow` and `:message` are required. A malformed config stops the run with a message that names it.
+- The baseline identity includes the selector path.
+- The release is a separate step after the merge, as for every rule.
 
 ### Tests
 
