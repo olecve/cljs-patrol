@@ -2080,11 +2080,66 @@
         "foreign or locally shadowed head has unknown result positions")))
 
 (deftest effect-undefined-resolved-core-tail-is-flagged
-  (doseq [source ["(reagent.hooks/use-effect (fn [] (cljs.core/let [] js/undefined)) [])"
-                  (str "(ns demo.view (:require-macros [cljs.core :refer [let] :rename {let bind}]))"
-                       " (reagent.hooks/use-effect (fn [] (bind [] js/undefined)) [])")]]
+  (doseq [[head args] [["let" "[]"] ["let*" "[]"] ["do" ""] ["when" "ready?"] ["when-not" "ready?"]
+                       ["when-let" "[value source]"] ["when-some" "[value source]"] ["if" "ready?"]
+                       ["if-not" "ready?"] ["if-let" "[value source]"] ["if-some" "[value source]"]]
+          prefix ["cljs.core" "clojure.core" "core"]
+          import [":require" ":require-macros"]
+          :let [source (str "(ns demo.view (" import " [cljs.core :as core]))"
+                            " (reagent.hooks/use-effect (fn [] (" prefix "/" head " " args " js/undefined)) [])")]]
     (is (= 1 (count (undefined-effects source)))
         "resolved core head supplies result position")))
+
+(deftest effect-undefined-bare-undefined-in-body-is-left-alone
+  (doseq [body ["(save undefined)" "(let [undefined (fn [] (stop))] (start))"
+                "'undefined" "[undefined]" "#_undefined (start)"
+                "(save (fn [undefined] undefined))" "^undefined (start)"]
+          setup [(str "(fn [] " body " js/undefined)") (str "#(do " body " js/undefined)")]]
+    (is (empty? (undefined-effects (str "(reagent.hooks/use-effect " setup " [])")))
+        "bare undefined token anywhere in body skips whole setup"))
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (save :undefined \"undefined\" demo/undefined) js/undefined) [])")))
+      "keyword string and qualified symbol do not name bare undefined"))
+
+(deftest effect-undefined-js-named-reference-is-left-alone
+  (doseq [body ["(js/setup)" "(save [js/setup])" "'js/setup"
+                "(let [setup other] (save js/setup))" "(save (fn [] js/setup))"]]
+    (is (empty? (undefined-effects
+                 (str "(reagent.hooks/use-effect (fn setup [] " body " js/undefined) [])")))
+        "js qualified name token anywhere in body skips named setup")))
+
+(deftest effect-undefined-renamed-core-tails-are-left-alone
+  (doseq [[head args] [["let" "[]"] ["let*" "[]"] ["do" ""] ["when" "ready?"] ["when-not" "ready?"]
+                       ["when-let" "[value source]"] ["when-some" "[value source]"] ["if" "ready?"]
+                       ["if-not" "ready?"] ["if-let" "[value source]"] ["if-some" "[value source]"]]
+          import [":require" ":require-macros"]
+          refer ["" (str " :refer [" head "]")]]
+    (is (empty? (undefined-effects
+                 (str "(ns demo.view (" import " [cljs.core" refer " :rename {" head " flow}]))"
+                      " (reagent.hooks/use-effect (fn [] (flow " args " js/undefined)) [])")))
+        "renamed core head has unknown result positions")))
+
+(deftest effect-undefined-reader-anywhere-in-setup-is-left-alone
+  (doseq [setup ["(fn [] (#?(:default consume :cljs when) ready? js/undefined))"
+                 "(fn [] (#?@(:cljs [when ready?]) js/undefined))"
+                 "(fn [] (save #?(:cljs value :clj other)) js/undefined)"
+                 "(fn [] (save #?@(:cljs [value])) js/undefined)"
+                 "(fn [] #?(:clj (save value)) js/undefined)"
+                 "(fn [] #?@(:cljs []) js/undefined)"
+                 "(fn [] #_#?(:cljs value) js/undefined)"
+                 "(fn [] '(#?(:cljs value)) js/undefined)"
+                 "^#?(:cljs :checked) (fn [] js/undefined)"
+                 "#(do (save #?(:cljs value)) js/undefined)"
+                 "#(do #?@(:cljs []) js/undefined)"]
+          findings [undefined-effects shared-undefined-effects]]
+    (is (empty? (findings (str "(reagent.hooks/use-effect " setup " [])")))
+        "reader conditional or splice anywhere skips whole setup")))
+
+(deftest effect-undefined-nested-shorthand-branches
+  (is (= 2 (count (undefined-effects
+                   (str "(ns demo.view (:require [reagent.hooks :as h]))"
+                        " (h/use-effect #(do (if ready? js/undefined js/undefined)) [])"))))
+      "nested shorthand reports both result branches"))
 
 (deftest effect-undefined-named-fn-self-reference-is-left-alone
   (doseq [body ["(setup)" "(save [setup])" "'setup" "(let [setup other] (start))"]]
