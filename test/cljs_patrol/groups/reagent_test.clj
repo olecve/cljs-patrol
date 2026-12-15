@@ -1413,10 +1413,10 @@
                    "(reagent.hooks/use-effect #(do js/undefined) [])")))
       "shorthand only undefined is reported"))
 
-(deftest effect-undefined-named-fn-is-left-alone
-  (is (empty? (undefined-effects
-               "(reagent.hooks/use-effect (fn setup [] (start) js/undefined) [])"))
-      "named fn is left alone even without self references"))
+(deftest effect-undefined-named-fn-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn setup [] (start) js/undefined) [])")))
+      "unused setup name permits replacement"))
 
 (deftest effect-undefined-alias-is-flagged
   (is (= 1 (count (undefined-effects
@@ -1511,10 +1511,10 @@
                "(reagent.hooks/use-effect #(do js/undefined (start)) [])"))
       "shorthand nonterminal is left alone"))
 
-(deftest effect-undefined-branch-is-left-alone
-  (is (empty? (undefined-effects
-               "(reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])"))
-      "branch is left alone"))
+(deftest effect-undefined-else-branch-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])")))
+      "else branch is reported independently"))
 
 (deftest effect-undefined-shorthand-branch-is-left-alone
   (is (empty? (undefined-effects
@@ -1623,7 +1623,7 @@
     (is (= "effect-returns-undefined" (:effect-returns-undefined (group/docs-anchors reagent/group)))
         "rule links to its documentation")
     (is (str/includes? (:effect-returns-undefined (group/suggestions reagent/group))
-                       "Replace the trailing js/undefined with nil")
+                       "Replace js/undefined with nil")
         "suggestion preserves non-function return with nil")
     (is (not (group/failed? reagent/group result))
         "cleanup rule does not fail group check")))
@@ -1674,7 +1674,7 @@
   (is (= 1 (count (undefined-effects
                    "(reagent.hooks/use-effect (fn [] (reset! callback stop!) js/undefined) [])")))
       "function-valued reset result is safe with nil hint")
-  (is (= "Reagent treats any non-function return value as no cleanup. Replace the trailing js/undefined with nil."
+  (is (= "Reagent treats any non-function return value as no cleanup. Replace js/undefined with nil."
          (:effect-returns-undefined (group/suggestions reagent/group)))
       "hint keeps preceding return value out of cleanup")
   (is (empty? (undefined-effects
@@ -1918,3 +1918,225 @@
   (is (= 1 (count (undefined-effects
                    "(reagent.hooks/use-effect #(do (save [\"%01\" :%value demo/%value]) js/undefined))")))
       "percent prefix in non-symbol text or qualified symbol does not name argument"))
+
+(deftest effect-undefined-let-tail
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (let [value 1] (start) js/undefined)) [])")))
+      "last body form is reported")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (let [value 1] js/undefined (start))) [])"))
+      "earlier body form is left alone")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (let [value 1])) [])"))
+      "empty body has no undefined result"))
+
+(deftest effect-undefined-let*-tail
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (let* [value 1] (start) js/undefined)) [])")))
+      "last body form is reported")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (let* [value 1] js/undefined (start))) [])"))
+      "earlier body form is left alone")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (let* [value 1])) [])"))
+      "empty body has no undefined result"))
+
+(deftest effect-undefined-do-tail
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (do (start) js/undefined)) [])")))
+      "last body form is reported")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (do js/undefined (start))) [])"))
+      "earlier body form is left alone")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (do )) [])"))
+      "empty body has no undefined result"))
+
+(deftest effect-undefined-when-tail
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (when ready? (start) js/undefined)) [])")))
+      "last body form is reported")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (when ready? js/undefined (start))) [])"))
+      "earlier body form is left alone")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (when ready?)) [])"))
+      "empty body has no undefined result"))
+
+(deftest effect-undefined-when-not-tail
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (when-not ready? (start) js/undefined)) [])")))
+      "last body form is reported")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (when-not ready? js/undefined (start))) [])"))
+      "earlier body form is left alone")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (when-not ready?)) [])"))
+      "empty body has no undefined result"))
+
+(deftest effect-undefined-when-let-tail
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (when-let [value source] (start) js/undefined)) [])")))
+      "last body form is reported")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (when-let [value source] js/undefined (start))) [])"))
+      "earlier body form is left alone")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (when-let [value source])) [])"))
+      "empty body has no undefined result"))
+
+(deftest effect-undefined-when-some-tail
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (when-some [value source] (start) js/undefined)) [])")))
+      "last body form is reported")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (when-some [value source] js/undefined (start))) [])"))
+      "earlier body form is left alone")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (when-some [value source])) [])"))
+      "empty body has no undefined result"))
+
+(deftest effect-undefined-if-branches
+  (is (= 2 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if ready? js/undefined js/undefined)) [])")))
+      "both result branches are reported")
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if ready? js/undefined (stop))) [])")))
+      "then branch is reported independently")
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if ready? js/undefined)) [])")))
+      "absent else is nil and leaves then finding")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if js/undefined (start) (stop))) [])"))
+      "condition is outside result position")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if ready? (start))) [])"))
+      "absent else adds no finding"))
+
+(deftest effect-undefined-if-not-branches
+  (is (= 2 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-not ready? js/undefined js/undefined)) [])")))
+      "both result branches are reported")
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-not ready? js/undefined (stop))) [])")))
+      "then branch is reported independently")
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-not ready? js/undefined)) [])")))
+      "absent else is nil and leaves then finding")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if-not js/undefined (start) (stop))) [])"))
+      "condition is outside result position")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if-not ready? (start))) [])"))
+      "absent else adds no finding"))
+
+(deftest effect-undefined-if-let-branches
+  (is (= 2 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-let [value source] js/undefined js/undefined)) [])")))
+      "both result branches are reported")
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-let [value source] js/undefined (stop))) [])")))
+      "then branch is reported independently")
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-let [value source] js/undefined)) [])")))
+      "absent else is nil and leaves then finding")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if-let [value js/undefined] (start) (stop))) [])"))
+      "condition is outside result position")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if-let [value source] (start))) [])"))
+      "absent else adds no finding"))
+
+(deftest effect-undefined-if-some-branches
+  (is (= 2 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-some [value source] js/undefined js/undefined)) [])")))
+      "both result branches are reported")
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-some [value source] js/undefined (stop))) [])")))
+      "then branch is reported independently")
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn [] (if-some [value source] js/undefined)) [])")))
+      "absent else is nil and leaves then finding")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if-some [value js/undefined] (start) (stop))) [])"))
+      "condition is outside result position")
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (if-some [value source] (start))) [])"))
+      "absent else adds no finding"))
+
+(deftest effect-undefined-let-binding-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (let [value js/undefined] value)) [])"))
+      "binding initializer is outside result position"))
+
+(deftest effect-undefined-non-core-tails-are-left-alone
+  (doseq [head ["let" "when" "when-not" "when-let" "when-some" "if-not" "if-let" "if-some"]
+          source [(str "(reagent.hooks/use-effect (fn [] (other/" head " [] js/undefined)) [])")
+                  (str "(let [" head " custom]"
+                       " (reagent.hooks/use-effect (fn [] (" head " [] js/undefined)) []))")
+                  (str "(ns demo.view (:require [demo.flow :refer [" head "]]))"
+                       " (reagent.hooks/use-effect (fn [] (" head " [] js/undefined)) [])")]]
+    (is (empty? (undefined-effects source))
+        "foreign or locally shadowed head has unknown result positions")))
+
+(deftest effect-undefined-resolved-core-tail-is-flagged
+  (doseq [source ["(reagent.hooks/use-effect (fn [] (cljs.core/let [] js/undefined)) [])"
+                  (str "(ns demo.view (:require-macros [cljs.core :refer [let] :rename {let bind}]))"
+                       " (reagent.hooks/use-effect (fn [] (bind [] js/undefined)) [])")]]
+    (is (= 1 (count (undefined-effects source)))
+        "resolved core head supplies result position")))
+
+(deftest effect-undefined-named-fn-self-reference-is-left-alone
+  (doseq [body ["(setup)" "(save [setup])" "'setup" "(let [setup other] (start))"]]
+    (is (empty? (undefined-effects
+                 (str "(reagent.hooks/use-effect (fn setup [] " body " js/undefined) [])")))
+        "name token anywhere in body keeps observed return value")))
+
+(deftest effect-undefined-named-fn-name-text-is-flagged
+  (is (= 1 (count (undefined-effects
+                   "(reagent.hooks/use-effect (fn setup [] (save :setup \"setup\" demo/setup) js/undefined) [])")))
+      "keyword string and qualified symbol do not reference setup name"))
+
+(deftest effect-undefined-nested-tail-position
+  (let [findings (undefined-effects
+                  (str "(reagent.hooks/use-effect\n"
+                       " (fn setup []\n"
+                       "   (let [value source]\n"
+                       "     (if value\n"
+                       "       (do (start) js/undefined)\n"
+                       "       (when ready? js/undefined)))) [])"))]
+    (is (= [[5 20] [6 21]] (mapv (juxt :row :col) findings))
+        "recursive tails point at each undefined token")))
+
+(deftest effect-undefined-nested-baseline-preserves-hook
+  (let [source "(reagent.hooks/use-effect (fn [] (let [] (if ready? js/undefined js/undefined))) [])"
+        findings (undefined-effects source)
+        formatted (-> source (str/replace "(if" "\n (if") undefined-effects first)
+        identity (baseline/issue->identity :effect-returns-undefined (first findings))]
+    (is (= {:rule :effect-returns-undefined
+            :kind 'reagent.hooks/use-effect
+            :file (:file (first findings))
+            :form source}
+           identity)
+        "nested finding retains full hook identity")
+    (is (= [identity identity] (mapv #(baseline/issue->identity :effect-returns-undefined %) findings))
+        "branch findings share normalized hook identity")
+    (is (= identity (baseline/issue->identity :effect-returns-undefined
+                                              (assoc formatted :file (:file (first findings)))))
+        "nested formatting preserves identity")))
+
+(deftest effect-undefined-nested-non-results-are-left-alone
+  (doseq [tail ["[do js/undefined]" "'(do js/undefined)" "(comment js/undefined)"
+                "(other/let [] js/undefined)" "(consume js/undefined)" "(-> value (save js/undefined))"]]
+    (is (empty? (undefined-effects (str "(reagent.hooks/use-effect (fn [] (let [] " tail ")) [])")))
+        "tail walk stops at data or unknown calls")))
+
+(deftest effect-undefined-nested-reader-is-left-alone
+  (is (empty? (shared-undefined-effects
+               "(reagent.hooks/use-effect (fn [] (let [] (if ready? #?(:cljs js/undefined) nil))) [])"))
+      "nested reader conditional preserves undefined result"))
+
+(deftest effect-undefined-nested-nil-fix-is-left-alone
+  (is (empty? (undefined-effects
+               "(reagent.hooks/use-effect (fn [] (let [] (if ready? (do (start) nil) (stop)))) [])"))
+      "nested nil replacement leaves cleanup behavior explicit"))

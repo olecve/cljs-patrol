@@ -792,13 +792,33 @@
                                                            (str/starts-with? (parser/raw %) "%")) setup)))
                      (rest (parser/written-child-locs setup)))
                :list (when (heads/resolve-head setup ns-info #{'cljs.core/fn})
-                       (let [[params & body] (rest (parser/written-child-locs setup))]
+                       (let [[opening & more] (rest (parser/written-child-locs setup))
+                             named? (parser/sym-name opening)
+                             [params & body] (if named? more (cons opening more))]
                          (when (and (= :vector (some-> params z/tag))
-                                    (empty? (parser/written-child-locs params)))
+                                    (empty? (parser/written-child-locs params))
+                                    (not (and named?
+                                              (some #(first-in-subtree
+                                                      (fn [loc] (and (parser/sym-name loc)
+                                                                     (= (parser/raw opening) (parser/raw loc)))) %)
+                                                    body))))
                            body)))
                nil)]
     (when-not (contains? #{:map :namespaced-map} (some-> body first heads/unwrap-meta z/tag))
       (last body))))
+
+(defn- effect-result-tails [loc ns-info]
+  (when loc
+    (let [children (parser/written-child-locs loc)
+          tails (case (some-> (when (= :list (z/tag loc)) (heads/resolve-head loc ns-info)) str)
+                  "cljs.core/do" [(last (rest children))]
+                  ("cljs.core/let" "cljs.core/let*" "cljs.core/when" "cljs.core/when-not"
+                                   "cljs.core/when-let" "cljs.core/when-some") [(last (drop 2 children))]
+                  ("cljs.core/if" "cljs.core/if-not" "cljs.core/if-let" "cljs.core/if-some") (take 2 (drop 2 children))
+                  nil)]
+      (if tails
+        (mapcat #(effect-result-tails % ns-info) tails)
+        [loc]))))
 
 (def ^:private effect-interop-heads #{"." ".." "->" "->>" "doto" "some->" "some->>" "cond->" "cond->>"})
 
@@ -824,18 +844,21 @@
                   (effect-enclosing-form? loc ns-info)
                   (some hiccup/unrendered-form? (take-while some? (iterate z/up loc))))
       (let [setup (some-> (second (parser/written-child-locs loc)) heads/unwrap-meta)
-            tail (effect-setup-tail setup ns-info)]
-        (when (and (= "js/undefined" (some-> tail parser/raw))
-                   (not (parser/inside-reader-conditional? tail)))
-          (let [[row col] (parser/position tail)]
-            {:decls [{:kw head
-                      :type :effect-returns-undefined
-                      :form (parser/normalize-form (parser/raw loc))
-                      :file file
-                      :row row
-                      :col col}]
-             :usages []
-             :dynamics []}))))))
+            tails (effect-result-tails (effect-setup-tail setup ns-info) ns-info)
+            findings (for [tail tails
+                           :when (and (= "js/undefined" (parser/raw tail))
+                                      (not (parser/inside-reader-conditional? tail)))
+                           :let [[row col] (parser/position tail)]]
+                       {:kw head
+                        :type :effect-returns-undefined
+                        :form (parser/normalize-form (parser/raw loc))
+                        :file file
+                        :row row
+                        :col col})]
+        (when (seq findings)
+          {:decls (vec findings)
+           :usages []
+           :dynamics []})))))
 
 (defn- inline-handler-findings [loc ns-info file]
   (when (and (hiccup-element? loc)
@@ -941,7 +964,7 @@
   (failed? [_ result] (failed?* result))
   (suggestions [_]
     {:effect-returns-undefined
-     "Reagent treats any non-function return value as no cleanup. Replace the trailing js/undefined with nil."
+     "Reagent treats any non-function return value as no cleanup. Replace js/undefined with nil."
      :defclass-as-sole-attr
      (str "Every use of this defclass is {:class (style-fn)}. Declare it with defattrs and pass (style-fn) as the props "
           "map, without the :class wrapper.")
