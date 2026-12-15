@@ -785,6 +785,10 @@
 
 (def ^:private effect-heads #{'reagent.hooks/use-effect 'reagent.hooks/use-layout-effect})
 
+(defn- effect-token-name [loc]
+  (when (or (parser/sym-name loc) (parser/kw-node? loc))
+    (str/replace (parser/raw loc) #"^.*/|^:+" "")))
+
 (defn- effect-setup-tail [setup ns-info]
   (let [body (case (some-> setup z/tag)
                :fn (when (and (heads/resolve-head setup ns-info #{'cljs.core/do})
@@ -799,16 +803,11 @@
                                     (empty? (parser/written-child-locs params))
                                     (not (and named?
                                               (some #(first-in-subtree
-                                                      (fn [loc] (and (parser/sym-name loc)
-                                                                     (contains? #{(parser/raw opening) (str "js/" (parser/raw opening))}
-                                                                                (parser/raw loc)))) %)
-                                                    body))))
+                                                      (fn [loc] (= named? (effect-token-name loc))) %)
+                                                    (parser/right-siblings params)))))
                            body)))
                nil)]
-    (when-not (or (contains? #{:map :namespaced-map} (some-> body first heads/unwrap-meta z/tag))
-                  (and setup
-                       (first-in-subtree #(and (parser/sym-name %)
-                                               (= "undefined" (parser/raw %))) setup)))
+    (when-not (contains? #{:map :namespaced-map} (some-> body first heads/unwrap-meta z/tag))
       (last body))))
 
 (defn- effect-result-tails [loc ns-info]
@@ -847,12 +846,14 @@
   (when-let [head (heads/resolve-head loc ns-info effect-heads)]
     (when-not (or (inside-handler-data? loc ns-info)
                   (effect-enclosing-form? loc ns-info)
+                  (first-in-subtree #(and (= "undefined" (effect-token-name %))
+                                          (not= "js/undefined" (parser/raw %)))
+                                    (parser/top-level-loc loc))
+                  (first-in-subtree #(or (::parser/contains-reader-conditional (meta (z/node %)))
+                                         (parser/reader-conditional-kind %)) loc)
                   (some hiccup/unrendered-form? (take-while some? (iterate z/up loc))))
       (let [setup (second (parser/written-child-locs loc))
-            tail (when-not (and setup
-                                (first-in-subtree #(or (::parser/contains-reader-conditional (meta (z/node %)))
-                                                       (parser/reader-conditional-kind %)) setup))
-                   (effect-setup-tail (some-> setup heads/unwrap-meta) ns-info))
+            tail (effect-setup-tail (some-> setup heads/unwrap-meta) ns-info)
             tails (effect-result-tails tail ns-info)
             findings (for [tail tails
                            :when (and (= "js/undefined" (parser/raw tail))

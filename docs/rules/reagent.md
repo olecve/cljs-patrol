@@ -753,12 +753,13 @@ setup can use `nil` instead of `js/undefined` in a result position.
 **Left alone:**
 
 - React's own hooks, and a local or another namespace's hook.
-- Named setup functions whose body contains their name as a bare symbol or `js/<name>`, multi-arity functions and
-  functions with parameters.
+- Named setup functions whose body contains a symbol or keyword token with the setup name as its name part (the text
+  after the last `/`, without leading keyword colons), multi-arity functions and functions with parameters.
 - Result-position calls whose head resolves outside core, including a local or another namespace's `let`, or reaches
   core through `:rename`. Only the plain core name or a qualified symbol with that name is followed.
-- A setup whose body contains a bare symbol token `undefined` anywhere.
-- A setup containing any reader conditional or splice anywhere in its subtree.
+- A hook whose whole top-level form contains any symbol or keyword token with the name part `undefined`, except the
+  symbol `js/undefined`. Strings are ignored.
+- A hook call containing any reader conditional or splice anywhere, including its head, setup or other arguments.
 - A setup whose first body form is any map, including a namespaced map.
 - A shorthand setup containing any symbol token starting with `%`.
 - A hook anywhere inside `.`, `..`, `->`, `->>`, `doto`, `some->`, `some->>`, `cond->` or `cond->>`, by written name or

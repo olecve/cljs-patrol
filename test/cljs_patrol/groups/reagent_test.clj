@@ -1790,7 +1790,11 @@
       "unrelated redefinition is outside supported context"))
 
 (defn- shared-undefined-effects [source]
-  (let [{:keys [results errors]} (temp-project/run-group reagent/group {"view.cljc" source})]
+  (let [{:keys [results errors]}
+        (temp-project/run-group reagent/group
+                                {"view.cljc" (if (str/starts-with? source "(ns ")
+                                               source
+                                               (str "(ns demo.view (:require [reagent.hooks :as h]))" source))})]
     (is (not (re-find #"(?i)warn|error" errors))
         "shared source parses without warnings")
     (:effect-returns-undefined results)))
@@ -2090,23 +2094,37 @@
     (is (= 1 (count (undefined-effects source)))
         "resolved core head supplies result position")))
 
-(deftest effect-undefined-bare-undefined-in-body-is-left-alone
-  (doseq [body ["(save undefined)" "(let [undefined (fn [] (stop))] (start))"
-                "'undefined" "[undefined]" "#_undefined (start)"
-                "(save (fn [undefined] undefined))" "^undefined (start)"]
+(deftest effect-undefined-name-part-in-top-level-is-left-alone
+  (doseq [body (concat ["(save undefined)" "(let [undefined (fn [] (stop))] (start))"
+                        "'undefined" "[undefined]" "#_undefined (start)"
+                        "(save (fn [undefined] undefined))" "^undefined (start)"
+                        "(let [{:keys [cleanup/undefined]} {:cleanup/undefined stop!}] (start))"]
+                       (map #(str "(save " % ")")
+                            [":undefined" "::undefined" ":demo/undefined" "::demo/undefined" "demo/undefined" ":js/undefined"]))
           setup [(str "(fn [] " body " js/undefined)") (str "#(do " body " js/undefined)")]]
     (is (empty? (undefined-effects (str "(reagent.hooks/use-effect " setup " [])")))
-        "bare undefined token anywhere in body skips whole setup"))
+        "undefined name part anywhere in body skips whole hook"))
+  (doseq [source ["(h/use-effect (fn [] (let [{:keys [cleanup/undefined]} {:cleanup/undefined stop!}] js/undefined)) [])"
+                  "(let [undefined stop!] (h/use-effect (fn [] (do js/undefined)) []))"
+                  "(let [{:keys [cleanup/undefined]} source] (h/use-effect (fn [] js/undefined) []))"
+                  "(defn view [] (save :demo/undefined) (h/use-effect (fn [] js/undefined) []))"
+                  "(h/use-effect (fn [] js/undefined) [:demo/undefined])"
+                  "^{:demo/undefined true} (h/use-effect (fn [] js/undefined) [])"]]
+    (is (empty? (undefined-effects (str "(ns demo.view (:require [reagent.hooks :as h]))" source)))
+        "undefined name part outside setup skips whole top-level form"))
   (is (= 1 (count (undefined-effects
-                   "(reagent.hooks/use-effect (fn [] (save :undefined \"undefined\" demo/undefined) js/undefined) [])")))
-      "keyword string and qualified symbol do not name bare undefined"))
+                   "(save undefined) (reagent.hooks/use-effect (fn [] (save \"undefined\" js/undefined) js/undefined) [])")))
+      "strings and undefined tokens in another top-level form leave finding"))
 
-(deftest effect-undefined-js-named-reference-is-left-alone
+(deftest effect-undefined-named-reference-name-part-is-left-alone
   (doseq [body ["(js/setup)" "(save [js/setup])" "'js/setup"
-                "(let [setup other] (save js/setup))" "(save (fn [] js/setup))"]]
+                "(let [setup other] (save js/setup))" "(save (fn [] js/setup))"
+                "(reset! saved (first (keys #:demo{_/setup true})))"
+                "(save :setup)" "(save ::setup)" "(save :demo/setup)" "(save ::demo/setup)"
+                "(save demo/setup)" "#_:demo/setup (start)" "^:demo/setup (start)"]]
     (is (empty? (undefined-effects
                  (str "(reagent.hooks/use-effect (fn setup [] " body " js/undefined) [])")))
-        "js qualified name token anywhere in body skips named setup")))
+        "symbol or keyword name part anywhere in body skips named setup")))
 
 (deftest effect-undefined-renamed-core-tails-are-left-alone
   (doseq [[head args] [["let" "[]"] ["let*" "[]"] ["do" ""] ["when" "ready?"] ["when-not" "ready?"]
@@ -2119,7 +2137,7 @@
                       " (reagent.hooks/use-effect (fn [] (flow " args " js/undefined)) [])")))
         "renamed core head has unknown result positions")))
 
-(deftest effect-undefined-reader-anywhere-in-setup-is-left-alone
+(deftest effect-undefined-reader-anywhere-in-hook-is-left-alone
   (doseq [setup ["(fn [] (#?(:default consume :cljs when) ready? js/undefined))"
                  "(fn [] (#?@(:cljs [when ready?]) js/undefined))"
                  "(fn [] (save #?(:cljs value :clj other)) js/undefined)"
@@ -2133,7 +2151,18 @@
                  "#(do #?@(:cljs []) js/undefined)"]
           findings [undefined-effects shared-undefined-effects]]
     (is (empty? (findings (str "(reagent.hooks/use-effect " setup " [])")))
-        "reader conditional or splice anywhere skips whole setup")))
+        "reader conditional or splice anywhere in setup skips whole hook"))
+  (doseq [source ["(#?(:default inspect-effect :cljs h/use-effect) (fn [] (do js/undefined)) [])"
+                  "(#?@(:cljs [h/use-effect]) (fn [] js/undefined) [])"
+                  "(h/use-effect (fn [] js/undefined) [#?(:cljs value)])"
+                  "(h/use-effect (fn [] js/undefined) #?@(:cljs []))"
+                  "(h/use-effect (fn [] js/undefined) #?(:clj value))"
+                  "(h/use-effect (fn [] js/undefined) #_#?(:cljs value) [])"]
+          findings [undefined-effects shared-undefined-effects]]
+    (is (empty? (findings (str "(ns demo.view (:require [reagent.hooks :as h]))" source)))
+        "reader conditional or splice outside setup skips whole hook"))
+  (is (= 1 (count (shared-undefined-effects "(h/use-effect (fn [] js/undefined) [])")))
+      "projected file without reader conditional reports explicit setup"))
 
 (deftest effect-undefined-nested-shorthand-branches
   (is (= 2 (count (undefined-effects
@@ -2149,8 +2178,8 @@
 
 (deftest effect-undefined-named-fn-name-text-is-flagged
   (is (= 1 (count (undefined-effects
-                   "(reagent.hooks/use-effect (fn setup [] (save :setup \"setup\" demo/setup) js/undefined) [])")))
-      "keyword string and qualified symbol do not reference setup name"))
+                   "(reagent.hooks/use-effect (fn setup [] (save \"setup\" :other demo/other) js/undefined) [])")))
+      "string and different name parts do not reference setup name"))
 
 (deftest effect-undefined-nested-tail-position
   (let [findings (undefined-effects
