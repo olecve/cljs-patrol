@@ -44,15 +44,17 @@ qualified token symbols and a few raw values.
 
 - The rule reads the literal style maps of top-level `defclass`, `defattrs`, `defglobal` and `defkeyframes` forms, as
   `style-blocks/style-maps` gives them, plus the result positions of `if`, `if-not`, `when`, `when-not`, `case` and
-  `cond` written with their core names.
+  `cond` whose head resolves to core and is written with its core name. The declaration head must resolve to
+  `spade.core`.
 - A raw value passes when its text is on the list. `1` allows `"1"` and not `1.0`, a keyword matches by name, and a
   trailing `!important` is removed first.
 - A symbol written with a namespace, through a declared alias or a full dotted name, passes when its full name is on the
   list.
-- A symbol without a namespace, an undeclared alias, `nil`, booleans, collections and other calls are left alone. So are
-  Hiccup `:style` maps, `def` maps and maps inside calls such as `at-media`.
+- A symbol without a namespace, a namespace part with no dot that is not a declared alias, `nil`, booleans, collections
+  and other calls are left alone. So are Hiccup `:style` maps, `def` maps and maps inside calls such as `at-media`.
 - `:properties`, `:allow` and `:message` are required. A malformed config stops the run with a message that names it.
-- The baseline identity includes the selector path.
+- The baseline identity includes the selector path, built from selector heads only.
+- Property keywords have no namespace.
 - The release is a separate step after the merge, as for every rule.
 
 ### Tests

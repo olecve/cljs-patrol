@@ -35,12 +35,14 @@ cljs-patrol is a static analysis tool for ClojureScript. It has these parts that
   call, such as `(at-media …)` or `(if …)`.
 - **Alias resolution.** `parser/resolve-full-symbol` resolves `alias/name` through the aliases of the `ns` form. It
   gives nil for an alias that the `ns` form does not declare.
-- **Core heads.** The `effect-returns-undefined` rule follows `if`, `when` and similar forms only when the head is
-  written with its core name
-  ([CP-0147](../../backlog/tasks/cp-0147%20-%20reagent-follow-let-and-do-tails-in-effect-returns-undefined.md)).
+- **Head resolution.** `heads/resolve-head` resolves the head of a call through the `ns` form, and checks local bindings
+  first. So a parameter named `when` does not resolve to core.
+  [CP-0147](../../backlog/tasks/cp-0147%20-%20reagent-follow-let-and-do-tails-in-effect-returns-undefined.md) proposes
+  that `effect-returns-undefined` follows `if`, `when` and similar forms only when the head resolves to core and is
+  written with its core name.
 - **Precedents.** `colors` ([ADR 0014](0014-flag-color-literals-outside-token-namespaces.md)) reports color literals
   outside the token namespaces. `forbid-props` ([ADR 0015](0015-replace-prefer-tab-index-with-forbid-props-config.md))
-  is a vector of config entries, each with its own message.
+  gives each config entry its own message.
 
 The `colors` approach does not work for these properties. A color literal has a shape that a rule can find in any
 string. A number such as `0.5` or a string such as `"4px"` has no such shape: it can be a size, a chart option or test
@@ -75,23 +77,26 @@ can read without a scope analysis, and leaves the rest alone.
      :message "Use an app.tokens/opacity-* token."}]}
   ```
 
-  - `:properties`: required. A non-empty set of keywords, such as `:opacity` or `:border-top-left-radius`.
+  - `:properties`: required. A non-empty set of keywords without a namespace, such as `:opacity` or
+    `:border-top-left-radius`.
   - `:allow`: required. A set of numbers, strings and symbols. Each symbol has a namespace. An empty set is valid: then
     every value that the rule checks is reported.
   - `:message`: required. A non-blank string. The finding says it.
 
   Any other shape stops the run with a message that names it. Examples: a list in place of the vector, an unknown key, a
-  missing key, a symbol without a namespace, or a property that another entry already names.
+  missing key, a symbol without a namespace, a property keyword with a namespace, or a property that another entry
+  already names.
 
-- **Where the rule reads.** The top-level `defclass`, `defattrs`, `defglobal` and `defkeyframes` forms of `.cljs` and
-  `.cljc` files. In a `.cljc` file, the rule reads the `:cljs` branch, as the other groups for the browser do. In each
-  form, it reads the maps that `style-blocks/style-maps` gives. It does not read Hiccup `:style` maps, `def` maps, data
-  maps or maps inside a call, such as `(at-media …)`, `(merge …)` or `(if p {…} {})`.
+- **Where the rule reads.** The top-level forms of `.cljs` and `.cljc` files whose head resolves to
+  `spade.core/defclass`, `defattrs`, `defglobal` or `defkeyframes`. A macro of another namespace with the same name is
+  not read. In a `.cljc` file, the rule reads the `:cljs` branch, as the other groups for the browser do. In each form,
+  it reads the maps that `style-blocks/style-maps` gives. It does not read Hiccup `:style` maps, `def` maps, data maps
+  or maps inside a call, such as `(at-media …)`, `(merge …)` or `(if p {…} {})`.
 - **Property keys.** A key matches a configured property when it is a keyword or a string with the same name. So
   `:opacity` and `"opacity"` both match `:opacity`. The case stays as written, also for a custom property such as
   `:--card-radius`.
-- **Branches.** When a value is an `if`, `if-not`, `when`, `when-not`, `case` or `cond` form, and its head is written
-  with its core name, the rule reads its result positions, to any depth:
+- **Branches.** When a value is an `if`, `if-not`, `when`, `when-not`, `case` or `cond` form, and its head resolves to
+  core and is written with its core name, the rule reads its result positions, to any depth:
   - `if` and `if-not`: the then and else forms.
   - `when` and `when-not`: the last body form.
   - `case`: the result of each clause and the default. Not the test constants.
@@ -107,13 +112,14 @@ can read without a scope analysis, and leaves the rest alone.
   - `full.namespace/name`, when the namespace has a dot and is not an alias. The rule takes it as written.
   - The symbol passes when its full name is on the list. Otherwise the rule reports it. So a token of another family,
     such as `app.tokens/border-2` as an opacity, is reported.
-- **Left alone.** A symbol without a namespace, such as a local, a `:refer` or a `def` of the same file. A symbol with
-  an alias that the `ns` form does not declare. `nil`, booleans, vectors, maps and calls other than the branch forms
-  above.
+- **Left alone.** A symbol without a namespace, such as a local, a `:refer` or a `def` of the same file. A symbol whose
+  namespace part has no dot and is not an alias that the `ns` form declares. `nil`, booleans, vectors, maps and calls
+  other than the branch forms above.
 - **The hint.** The entry's `:message`.
 - **Baseline identity.** The file, the name of the top-level form, the selector path, the property and the value text.
-  The line is not part of it. Two equal values with the same property under the same selector of one form have one
-  identity, as in ADR 0014.
+  The selector path holds only the selector head of each nested vector, so a change to another value in the same block
+  does not change it. The line is not part of it. Two equal values with the same property under the same selector of one
+  form have one identity, as in ADR 0014.
 
 ## Options
 
@@ -182,9 +188,9 @@ maps.
 
 ### Open point 1: a value with more than one part
 
-A value such as `"8px 8px 0 0"` is one string. The rule compares the whole string to the list, so the value is reported.
-The fix is `(str tokens/rounded-8 " " tokens/rounded-8 " 0 0")` or one longhand property for each corner. The rule does
-not read into `str`, so `(str "4px")` also passes.
+A value such as `"8px 8px 0 0"` is one string. The rule compares the whole string to the list, so the value is reported,
+unless the whole string is on the list. The fix is `(str tokens/rounded-8 " " tokens/rounded-8 " 0 0")` or one longhand
+property for each corner. The rule does not read into `str`, so `(str "4px")` also passes.
 
 #### Compare the whole value (chosen)
 
@@ -198,8 +204,11 @@ not read into `str`, so `(str "4px")` also passes.
 
 ### Open point 2: CSS custom properties
 
-A custom property such as `:--card-radius` is a property keyword. An entry can name it, and the rule then checks it. The
-rule does not follow `var(--card-radius)` to the property.
+#### A custom property is a property key (chosen)
+
+- Good, because an entry can name a custom property such as `:--card-radius`, and the rule then checks it with no extra
+  code.
+- Bad, because the rule does not follow `var(--card-radius)` to the property that sets it.
 
 ## Consequences
 
@@ -221,23 +230,26 @@ rule does not follow `var(--card-radius)` to the property.
 
 - The rule doc `docs/rules/style-values.md` leads with the examples of the Appendix. `docs_examples_test.clj` runs them.
 - A test for each form: `defclass`, `defattrs`, `defglobal` and `defkeyframes`, a base map and a nested selector, and a
-  `.cljc` file with a `:clj` branch that gives no finding.
+  `.cljc` file with a `:clj` branch that gives no finding. A form whose head resolves to another namespace, such as
+  `(other/defclass …)`, gives no finding.
 - A test for each position that is not read: a Hiccup `:style` map, a `def` map, a map in `at-media`, and a map in
   `(if p {…} {})`.
 - A test for property keys: a keyword key, a string key, and a custom property.
 - A test for each branch form and its result positions: the else of `if`, the last form of `when`, the default of
   `case`, a `case` test constant that gives no finding, a `cond` test that gives no finding, and a head written with
-  another name, such as `(other/when …)`, that gives no finding.
+  another name, such as `(other/when …)`, that gives no finding. A local named `when`, as in
+  `(defclass tone [when level] {:opacity (when level 0.5)})`, gives no finding.
 - A test for raw values: a number, a string and a keyword, on and off the list; `1` against `"1"` and `1.0`;
   `!important` with and without a space, in upper case.
 - A test for symbols: a listed token through an alias and through a full name; a token of another family; a symbol
-  without a namespace; an alias that the `ns` form does not declare.
+  without a namespace; a namespace part with no dot that the `ns` form does not declare.
 - A test that `nil`, a boolean and a vector give no finding.
 - A test that each malformed config stops the run with a message, that an empty `:allow` reports every checked value,
-  and that no config gives no finding.
+  that a property keyword with a namespace is refused, and that no config gives no finding.
 - A test that two entries for different properties both apply, and that a property is checked only by its own entry.
 - A baseline test: a second value under another selector of the same form is new, and a value that moves to another line
-  is not.
+  is not, and a change to another value of the same block, as in `[:section [:a {:opacity 0.5 :color :red}]]`, keeps the
+  identity.
 - Calibration on the test projects gives no finding without config.
 
 ## Implementation
@@ -294,7 +306,7 @@ rule does not follow `var(--card-radius)` to the property.
   [:&:hover {:opacity "0.8"}])
 
 ;; a keyframe
-(defkeyframes drift-in []
+(spade.core/defkeyframes drift-in []
   [:from {:opacity 0.2}]
   [:to {:opacity 1}])
 
@@ -307,7 +319,7 @@ rule does not follow `var(--card-radius)` to the property.
 
 ```clojure
 ;; left alone: a raw value on the list
-(defkeyframes ebb-out []
+(spade.core/defkeyframes ebb-out []
   [:from {:opacity 1}]
   [:to {:opacity 0}])
 
