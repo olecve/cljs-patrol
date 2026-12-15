@@ -27,6 +27,18 @@
 (defn selector-label [vector-loc]
   (->> vector-loc selector-head (map parser/raw) (str/join " ")))
 
+(defn selector-path
+  "Return selector heads above a style map, without child blocks or their values."
+  [map-loc]
+  (->> (iterate z/up (z/up map-loc))
+       (take-while #(= :vector (some-> % z/tag)))
+       reverse
+       (mapv #(->> %
+                   selector-head
+                   (take-while (fn [head] (not= :vector (z/tag head))))
+                   (map parser/raw)
+                   (str/join " ")))))
+
 (defn selector-block?
   "True when the vector carries a style map of its own.
   That is what separates a selector block from one of Garden's value vectors, such as the

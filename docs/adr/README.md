@@ -22,7 +22,7 @@ Each record states one decision, the options that were considered, and the condi
 | [0016](0016-extract-the-mutation-runner.md)                       | Move The Mutation Runner To A Project Of Its Own                               | Accepted                               | 2026-11-28 |
 | [0017](0017-tag-each-rule-with-its-platforms.md)                  | Tag Each Rule With The Platforms It Applies To                                 | Accepted                               | 2026-12-01 |
 | [0018](0018-set-each-rules-level-in-one-map.md)                   | Set Each Rule's Level In One Map                                               | Accepted                               | 2026-12-11 |
-| [0019](0019-allow-listed-values-for-style-properties.md)          | Allow Only Listed Values For Configured Style Properties                       | Proposed                               | 2026-12-15 |
+| [0019](0019-allow-listed-values-for-style-properties.md)          | Allow Only Listed Values For Configured Style Properties                       | Accepted                               | 2026-12-15 |
 
 ## Format
 

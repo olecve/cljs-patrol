@@ -155,6 +155,14 @@
         :name (:top-level issue)
         :literal (:literal issue)}
 
+       (= :unlisted-style-value rule)
+       {:rule rule
+        :file (rel (:file issue))
+        :name (:top-level issue)
+        :selector (:selector issue)
+        :property (:kw issue)
+        :value (:value issue)}
+
        (= :deprecated-effects rule)
        {:rule rule
         :effect (:effect issue)
@@ -253,7 +261,7 @@
   findings contiguous for readable diffs."
   [identity]
   (mapv #(str (get identity % ""))
-        [:rule :file :ns :key :var :effect :tag :form :selector :selectors :block :line]))
+        [:rule :file :ns :key :var :effect :tag :form :selector :selectors :block :line :name :property :value]))
 
 (defn- sort-issues [issues]
   (->> issues

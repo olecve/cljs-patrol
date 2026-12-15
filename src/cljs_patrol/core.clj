@@ -23,6 +23,7 @@
    [cljs-patrol.groups.react-testing-library-cljs :as react-testing-library-cljs]
    [cljs-patrol.groups.reagent :as reagent]
    [cljs-patrol.groups.spade :as spade]
+   [cljs-patrol.groups.style-values :as style-values]
    [cljs-patrol.groups.tests :as tests]
    [cljs-patrol.groups.typography :as typography]
    [cljs-patrol.parser :as parser]
@@ -51,6 +52,7 @@
    reagent/group
    typography/group
    (colors/make-group (:colors config) (get-in config [:tests :paths]))
+   (style-values/make-group (:style-values config))
    (focus-ring/make-group (get config :focus-ring))
    (forbid-props/make-group (get config :forbid-props))
    (a11y/make-group (get config :a11y))

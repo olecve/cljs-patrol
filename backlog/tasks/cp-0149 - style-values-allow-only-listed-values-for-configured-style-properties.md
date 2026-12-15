@@ -1,7 +1,7 @@
 ---
 id: CP-0149
 title: "style-values: allow only listed values for configured style properties"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-15T16:00:00Z"
 labels:
@@ -57,6 +57,15 @@ qualified token symbols and a few raw values.
 - Property keywords have no namespace.
 - The release is a separate step after the merge, as for every rule.
 
+### Implementation
+
+- [x] Config validation and opt-in group registration
+- [x] Literal style maps, core branch results and qualified token checks
+- [x] Stable selector paths and baseline identity
+- [x] Rule documentation and executable Appendix examples
+- [x] Confirmation tests, fixture baseline flow, calibration and required checks
+- [x] Mutation testing of the new namespace
+
 ### Tests
 
 The tests that the Confirmation section of ADR 0019 lists. The rule doc examples run as tests.
@@ -67,7 +76,7 @@ The tests that the Confirmation section of ADR 0019 lists. The rule doc examples
 
 <!-- DOD:BEGIN -->
 
-- [ ] #1 ADR 0019 status changes to Accepted, with an Outcome
+- [x] #1 ADR 0019 status changes to Accepted, with an Outcome
 - [ ] #2 After merge, delete the branch locally and on GitHub, and remove its worktree when the work used one
 
 <!-- DOD:END -->

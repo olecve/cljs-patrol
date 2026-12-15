@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-15
+Accepted, 2026-12-15
 
 ## Context
 
@@ -37,9 +37,9 @@ cljs-patrol is a static analysis tool for ClojureScript. It has these parts that
   gives nil for an alias that the `ns` form does not declare.
 - **Head resolution.** `heads/resolve-head` resolves the head of a call through the `ns` form, and checks local bindings
   first. So a parameter named `when` does not resolve to core.
-  [CP-0147](../../backlog/tasks/cp-0147%20-%20reagent-follow-let-and-do-tails-in-effect-returns-undefined.md) proposes
-  that `effect-returns-undefined` follows `if`, `when` and similar forms only when the head resolves to core and is
-  written with its core name.
+  [CP-0147](../../backlog/tasks/cp-0147%20-%20reagent-follow-let-and-do-tails-in-effect-returns-undefined.md) made
+  `effect-returns-undefined` follow `if`, `when` and similar forms only when the head resolves to core and is written
+  with its core name.
 - **Precedents.** `colors` ([ADR 0014](0014-flag-color-literals-outside-token-namespaces.md)) reports color literals
   outside the token namespaces. `forbid-props` ([ADR 0015](0015-replace-prefer-tab-index-with-forbid-props-config.md))
   gives each config entry its own message.
@@ -256,6 +256,13 @@ property for each corner. The rule does not read into `str`, so `(str "4px")` al
 
 1. The `style-values` group with the rule, the config validation, the tests and the rule doc.
 2. A release.
+
+## Outcome
+
+Implemented in CP-0149: the opt-in group validates its allow lists, reads the selected Spade style maps and core branch
+results, and reports values with the configured message. Selector paths use heads only, and baselines track written
+values without line numbers. Rule documentation examples, focused tests and a fixture cover the read boundary and
+baseline adoption. A release remains a separate step after merge.
 
 ## Revisit when
 
