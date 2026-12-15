@@ -1,7 +1,7 @@
 ---
 id: CP-0147
 title: "reagent: follow let and do tails in effect-returns-undefined"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-14T15:00:00Z"
 labels:
@@ -36,9 +36,10 @@ A `let` tail is the most common of these, because an effect often reads a ref or
 
 ### Fix
 
-Follow the result position of the setup body into `let`, `let*`, `do`, `when`, `when-let`, `when-some`, `if-let` and
-`if-some` bodies, and `if` with both branches, and report a `js/undefined` there. The fix stays "replace `js/undefined`
-with `nil`": `nil` is not a function, so Reagent still sees no cleanup, whatever the forms before it return.
+Follow the result position of the setup body into `let`, `let*`, `do`, `when`, `when-not`, `when-let` and `when-some`
+bodies, and `if`, `if-not`, `if-let` and `if-some` with both branches, and report a `js/undefined` there. The fix stays
+"replace `js/undefined` with `nil`": `nil` is not a function, so Reagent still sees no cleanup, whatever the forms
+before it return.
 
 Report a named single-arity setup when its name does not appear in its body; skip it when the body refers to the name,
 because then another caller can observe the return value.
@@ -50,6 +51,15 @@ conditionals. A head that resolves to something other than the core macro is not
 
 One test per followed form, flagged and left alone; a named setup with and without a reference to its name; the fix
 example runs as a test.
+
+### Acceptance criteria
+
+- [x] Follow core body tails recursively and inspect both conditional branches at their result positions.
+- [x] Flag named single-arity setups only when their name is absent from the body subtree.
+- [x] Keep existing skips and stop at shadowed or non-core heads.
+- [x] Point findings at each reached `js/undefined` and retain the full hook baseline identity.
+- [x] Document nested, conditional and named examples with `nil` fixes and executable examples.
+- [x] Cover followed forms, safe cases, nested positions and baseline identities in tests.
 
 <!-- SECTION:DESCRIPTION:END -->
 

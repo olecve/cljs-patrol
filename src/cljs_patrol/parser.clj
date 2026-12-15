@@ -238,7 +238,7 @@
                                                (->> projected
                                                     (remove n/whitespace-or-comment?)
                                                     count)))
-                                      [(n/replace-children node projected)]
+                                      [(vary-meta (n/replace-children node projected) assoc ::contains-reader-conditional true)]
                                       []))))
                               (catch Exception _
                                 ;; Keep the written form without trusting imports from its partial projection.

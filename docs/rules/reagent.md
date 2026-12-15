@@ -694,7 +694,7 @@ Links:
 ### Effect returns undefined
 
 `effect-returns-undefined` · default `:warning` · key `:reagent/effect-returns-undefined` · cleanup — A Reagent effect
-setup can use `nil` instead of a trailing `js/undefined`.
+setup can use `nil` instead of `js/undefined` in a result position.
 
 ```clojure
 ;; flagged
@@ -709,6 +709,20 @@ setup can use `nil` instead of a trailing `js/undefined`.
 (ns demo.panel (:require [reagent.hooks :refer [use-layout-effect]]))
 (use-layout-effect #(do (measure) js/undefined) [])
 
+;; let tail
+(reagent.hooks/use-effect
+ (fn []
+   (let [element (.-current gauge-ref)]
+     (.focus element)
+     js/undefined))
+ [shown?])
+
+;; if branch
+(reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])
+
+;; named setup
+(reagent.hooks/use-effect (fn focus-gauge [] (.focus element) js/undefined) [shown?])
+
 ;; fix
 (ns demo.player (:require [reagent.hooks :as hooks]))
 (hooks/use-effect
@@ -716,6 +730,20 @@ setup can use `nil` instead of a trailing `js/undefined`.
    (.play video)
    nil)
  [source])
+
+;; fix nested result
+(reagent.hooks/use-effect
+ (fn []
+   (let [element (.-current gauge-ref)]
+     (.focus element)
+     nil))
+ [shown?])
+
+;; fix branch
+(reagent.hooks/use-effect (fn [] (if ready? (start) nil)) [])
+
+;; fix named setup
+(reagent.hooks/use-effect (fn focus-gauge [] (.focus element) nil) [shown?])
 
 ;; fix
 (ns demo.panel (:require [reagent.hooks :refer [use-layout-effect]]))
@@ -725,16 +753,24 @@ setup can use `nil` instead of a trailing `js/undefined`.
 **Left alone:**
 
 - React's own hooks, and a local or another namespace's hook.
-- Named setup functions, multi-arity functions and functions with parameters.
+- Named setup functions whose body contains a symbol or keyword token with the setup name as its name part (the text
+  after the last `/`, without leading keyword colons), multi-arity functions and functions with parameters.
+- Result-position calls whose head resolves outside core, including a local or another namespace's `let`, or reaches
+  core through `:rename`. Only the plain core name or a qualified symbol with that name is followed.
+- A hook whose whole top-level form contains any symbol or keyword token with the name part `undefined`, except the
+  symbol `js/undefined`. Strings are ignored.
+- A hook call containing any reader conditional or splice anywhere, including its head, setup or other arguments.
 - A setup whose first body form is any map, including a namespaced map.
 - A shorthand setup containing any symbol token starting with `%`.
 - A hook anywhere inside `.`, `..`, `->`, `->>`, `doto`, `some->`, `some->>`, `cond->` or `cond->>`, by written name or
   resolved core head.
 - A hook anywhere inside a form resolving through aliases, refers or renames to core `with-redefs`, `with-redefs-fn` or
   `binding`, whatever it rebinds. An unresolved head with one of these written names is also skipped.
-- `js/undefined` before the last body form, inside a branch, or written inside a reader conditional or splice.
+- `js/undefined` outside a result position, or written inside a reader conditional or splice.
 - A setup supplied as a symbol or call, whose body is not visible here.
 - Quoted or discarded code and `(comment ...)` blocks.
+
+A baseline entry covers every finding in the same hook call.
 
 ```clojure
 ;; left alone React interop
@@ -754,14 +790,18 @@ setup can use `nil` instead of a trailing `js/undefined`.
 ;; left alone not the last body form
 (reagent.hooks/use-effect (fn [] js/undefined (start)) [])
 
-;; left alone branch result
-(reagent.hooks/use-effect (fn [] (if ready? (start) js/undefined)) [])
+;; left alone non-core let
+(reagent.hooks/use-effect (fn [] (other/let [] js/undefined)) [])
+
+;; left alone local let
+(let [let custom-bind]
+  (reagent.hooks/use-effect (fn [] (let [] js/undefined)) []))
 
 ;; left alone setup symbol
 (reagent.hooks/use-effect setup [])
 
-;; left alone named setup
-(reagent.hooks/use-effect (fn setup [] (start) js/undefined) [])
+;; left alone name used in body
+(reagent.hooks/use-effect (fn setup [] (save setup) js/undefined) [])
 
 ;; left alone namespaced map
 (reagent.hooks/use-effect (fn [] #:demo{:value 1} js/undefined) [])
@@ -810,9 +850,14 @@ setup can use `nil` instead of a trailing `js/undefined`.
 could expose a function returned by an earlier expression and register it as cleanup.
 
 The rule resolves hook calls through namespace aliases and refers. It checks only a directly supplied, single-arity,
-zero-argument anonymous `(fn [] ...)` or a zero-argument shorthand `#(do ...)`. It skips initial maps because
-postconditions can observe the return value. It does not follow branches or computed setup functions. Findings point at
-`js/undefined`; baseline identities use the full normalized hook call so moving or reformatting it does not change them.
+zero-argument `(fn [] ...)` or a zero-argument shorthand `#(do ...)`. A named fn is checked only when its name appears
+nowhere as a symbol token in its body. It skips initial maps because postconditions can observe the return value.
+
+From the last setup body form, it recursively follows the last body form of core `let`, `let*`, `do`, `when`,
+`when-not`, `when-let` and `when-some`, and both branches of core `if`, `if-not`, `if-let` and `if-some`. An absent else
+branch is `nil` and needs no change. Each branch ending in `js/undefined` gets a finding. Other calls stop the walk,
+including a shadowed or non-core macro. Computed setup functions stay unchecked. Findings point at `js/undefined`;
+baseline identities use the full normalized hook call so moving or reformatting it does not change them.
 
 </details>
 
