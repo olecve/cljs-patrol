@@ -2,7 +2,14 @@
 
 ## Status
 
-Accepted, 2026-12-15
+Accepted, 2026-12-15 (proposed 2026-12-15)
+
+## Outcome
+
+2026-12-15: Implemented in CP-0149: the opt-in group validates its allow lists, reads the selected Spade style maps and
+core branch results, and reports values with the configured message. Selector paths use heads only, and baselines track
+written values without line numbers. Rule documentation examples, focused tests and a fixture cover the read boundary
+and baseline adoption. A release remains a separate step after merge.
 
 ## Context
 
@@ -256,13 +263,6 @@ property for each corner. The rule does not read into `str`, so `(str "4px")` al
 
 1. The `style-values` group with the rule, the config validation, the tests and the rule doc.
 2. A release.
-
-## Outcome
-
-Implemented in CP-0149: the opt-in group validates its allow lists, reads the selected Spade style maps and core branch
-results, and reports values with the configured message. Selector paths use heads only, and baselines track written
-values without line numbers. Rule documentation examples, focused tests and a fixture cover the read boundary and
-baseline adoption. A release remains a separate step after merge.
 
 ## Revisit when
 
