@@ -1,0 +1,3 @@
+{:style-values [{:properties #{:opacity}
+                 :allow #{0 1 app.tokens/opacity-50}
+                 :message "Use an app.tokens/opacity-* token."}]}

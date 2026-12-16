@@ -53,7 +53,7 @@
 
 (deftest filter-groups-test
   (testing "no filters returns all groups"
-    (is (= 15 (count (filter-groups default-groups {})))))
+    (is (= 16 (count (filter-groups default-groups {})))))
 
   (testing "--only selects specific group"
     (let [groups (filter-groups default-groups {:only #{:re-frame}})]
@@ -62,9 +62,9 @@
 
   (testing "--disable removes specific group"
     (let [groups (filter-groups default-groups {:disable #{:spade}})]
-      (is (= 14 (count groups)))
+      (is (= 15 (count groups)))
       (is (= #{:re-frame :reagent :typography :focus-ring :forbid-props :a11y :docstrings :css-order :tests
-               :react-testing-library-cljs :layout :idioms :comments :colors}
+               :react-testing-library-cljs :layout :idioms :comments :colors :style-values}
              (->> groups
                   (map group/group-id)
                   set)))))
@@ -661,6 +661,7 @@
           :focus-ring #{:cljs}
           :forbid-props #{:cljs}
           :colors #{:cljs}
+          :style-values #{:cljs}
           :css-order #{:cljs}
           :typography #{:cljs}
           :react-testing-library-cljs #{:cljs}

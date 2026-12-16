@@ -15,6 +15,7 @@ code block splits into examples.
 - **[`spade`](rules/spade.md)**
 - **[`reagent`](rules/reagent.md)**
 - **[`typography`](rules/typography.md)**
+- **[`style-values`](rules/style-values.md)**
 - **[`colors`](rules/colors.md)**
 - **[`focus-ring`](rules/focus-ring.md)**
 - **[`forbid-props`](rules/forbid-props.md)**
@@ -145,8 +146,8 @@ A group is for ClojureScript, for Clojure, or mixed. Each rule inherits its grou
 mixed group can narrow them to one platform. `--list-rules` shows the effective platforms of each rule. `clj` means
 Clojure and `cljs` means ClojureScript.
 
-The ten UI groups, `re-frame`, `spade`, `reagent`, `typography`, `colors`, `focus-ring`, `forbid-props`, `a11y`,
-`react-testing-library-cljs` and `css-order`, apply only to ClojureScript.
+The eleven UI groups, `re-frame`, `spade`, `reagent`, `typography`, `colors`, `style-values`, `focus-ring`,
+`forbid-props`, `a11y`, `react-testing-library-cljs` and `css-order`, apply only to ClojureScript.
 
 The five language groups, `docstrings`, `tests`, `layout`, `idioms` and `comments`, apply to both languages, except
 `js-hint-in-test`, which applies only to ClojureScript: `^js` is an externs hint that only ClojureScript reads. It keeps

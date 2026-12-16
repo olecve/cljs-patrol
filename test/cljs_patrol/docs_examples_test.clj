@@ -41,7 +41,7 @@
 (def ^:private default-requires
   "Aliases an example may use without writing its own ns form."
   (str "(:require [re-frame.core :as rf]"
-       " [spade.core :refer [defclass defattrs]]"
+       " [spade.core :refer [defclass defattrs defglobal defkeyframes]]"
        " [clojure.string :as str]"
        " [clojure.test :refer [deftest is testing]]"
        " [react-testing-library-cljs.reagent.render :refer [render!]]"

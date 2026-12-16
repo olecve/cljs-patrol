@@ -58,6 +58,8 @@ Analysis is split into independent rule groups. By default all groups run.
   binding holding a component written inline, logic in an inline event handler, and a controlled text input that
   dispatches on change
 - **[`typography`](docs/rules/typography.md)** — mixed Figma typography token groups in a single style
+- **[`style-values`](docs/rules/style-values.md)** — unlisted values for configured style properties; off until
+  configured
 - **[`colors`](docs/rules/colors.md)**: color literals outside configured token namespaces; off until configured.
 - **[`focus-ring`](docs/rules/focus-ring.md)** — focus rings in Spade styles that lose the forced-colors outline or skip
   the design system's preset; off until configured
@@ -239,6 +241,9 @@ Every setting can live in `.cljs-patrol/config.edn`, where it persists for the p
                    my.test/testing clojure.test/testing}}
  :layout {:split-map-after-symbol true}
  :idioms {:min-calls 3 :higher-order-weight 1}
+ :style-values [{:properties #{:opacity}
+                 :allow #{0 1 app.tokens/opacity-50}
+                 :message "Use an app.tokens/opacity-* token."}]
  :colors {:allowed-namespaces #{my.ui.styles.tokens}}
  :focus-ring {:approved-shadows #{my.ui.styles.focus-rings/primary-shadow}}
  :forbid-props [{:prop :tabIndex
@@ -265,6 +270,7 @@ bare rule ids resolve to qualified keys. For example, with `{:rules {:idioms/* :
 [Test id elements](docs/rules/react-testing-library-cljs.md#test-id-elements) for `:react-testing-library-cljs`,
 [Test paths](docs/rules/tests.md#test-paths) for `:tests`, [Layout options](docs/rules/layout.md#layout-options) for
 `:layout`, [Colors options](docs/rules/colors.md#colors-options) for `:colors`,
+[Style values options](docs/rules/style-values.md#style-values-options) for `:style-values`,
 [Focus ring options](docs/rules/focus-ring.md#focus-ring-options) for `:focus-ring`,
 [Forbid props options](docs/rules/forbid-props.md#forbid-props-options) for `:forbid-props`,
 [Idioms options](docs/rules/idioms.md#idioms-options) for `:idioms`, and
