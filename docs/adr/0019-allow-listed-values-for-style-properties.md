@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-15 (proposed 2026-12-15)
+Accepted, 2026-12-15 (proposed 2026-12-15); partially superseded by ADR 0020
 
 ## Outcome
 

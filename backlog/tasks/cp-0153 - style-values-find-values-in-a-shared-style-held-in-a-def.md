@@ -1,7 +1,7 @@
 ---
 id: CP-0153
 title: "style-values: find values in a shared style held in a def"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-16T12:00:00Z"
 labels:
@@ -53,6 +53,10 @@ CP-0152 covers values in calls and component props. This task is about a style i
 - How common is this shape? Count it in a few projects first.
 - Is it enough to follow a name in the same file, or do most uses cross files?
 - Can the Spade rules that already follow a style across files share their lookup?
+
+### Decision
+
+[ADR 0020](../../docs/adr/0020-read-style-values-in-calls-shared-styles-and-props.md) answers the open questions.
 
 <!-- SECTION:DESCRIPTION:END -->
 
