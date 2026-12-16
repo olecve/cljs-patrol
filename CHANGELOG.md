@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.0.72] - 2026-12-16
+
+* Propose allow lists for configured style properties by @olecve in https://github.com/olecve/cljs-patrol/pull/225
+* Follow let and if tails in effect-returns-undefined by @olecve in https://github.com/olecve/cljs-patrol/pull/224
+* Add the style-values rule group by @olecve in https://github.com/olecve/cljs-patrol/pull/226
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.71...v0.0.72
+
 ## [v0.0.71] - 2026-12-14
 
 * Keep an empty fragment props map when its first child may be nil by @olecve in https://github.com/olecve/cljs-patrol/pull/222
