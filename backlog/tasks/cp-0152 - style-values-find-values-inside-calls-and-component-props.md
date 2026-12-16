@@ -1,7 +1,7 @@
 ---
 id: CP-0152
 title: "style-values: find values inside calls and component props"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-16T11:00:00Z"
 labels:
@@ -67,6 +67,10 @@ them without false positives is open.
 - How common is each case? Count them in a few projects first. A rare case can stay with review.
 - Are cases 1 to 3 worth doing without case 4?
 - For case 4, is a list of components in the config acceptable, or does it stay with review?
+
+### Decision
+
+[ADR 0020](../../docs/adr/0020-read-style-values-in-calls-shared-styles-and-props.md) answers the open questions.
 
 <!-- SECTION:DESCRIPTION:END -->
 

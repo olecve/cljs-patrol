@@ -39,6 +39,37 @@ Run this group alone with `--only style-values`. It does nothing until `:style-v
   [:from {:opacity 0.2}]
   [:to {:opacity 1}])
 
+;; a step of a thread
+(defclass latch-tone [latched?]
+  (cond-> {:display :flex}
+    latched? (assoc :opacity "0.45")))
+
+;; the body of a media query
+(defclass glow-tone []
+  (at-media {:prefers-reduced-motion :reduce}
+            {:opacity 0.6}))
+
+;; a shared style, reported at the def
+(def bare-lever
+  (list {:cursor :pointer}
+        [:&:disabled {:opacity 0.5}]))
+(defclass lever-tone []
+  bare-lever)
+
+;; a Hiccup :style map
+[:span {:style {:opacity 0.6}} label]
+
+;; a merged props map
+[:span (reagent.core/merge-props props {:style {:opacity 0.2}})]
+
+;; a string built by a call
+(defclass echo-tone []
+  {:opacity (str "0." 5)})
+
+;; a variable with a fallback that is not on the list
+(defclass panel-tone []
+  {:opacity "var(--panel-shown, 0.3)"})
+
 ;; fix
 (defclass whisper-tone []
   {:opacity app.tokens/opacity-50})
@@ -64,8 +95,13 @@ Run this group alone with `--only style-values`. It does nothing until `:style-v
 (defclass faded-style []
   {:opacity (fade-step 2)})
 
-;; a Hiccup :style map, not read in v1
-[:span {:style {:opacity 0.6}} label]
+;; a variable with a fallback on the list
+(defclass panel-tone []
+  {:opacity "var(--panel-shown, 0)"})
+
+;; text joined with a local
+(defclass scale-tone [level]
+  {:opacity (str "0." level)})
 
 ;; a data map
 (def gauge-options {:series [{:opacity 0.5}]})
@@ -86,24 +122,53 @@ The group reads `:style-values` from `.cljs-patrol/config.edn`, a vector of maps
    :message "Use an app.tokens/opacity-* token."}]}
 ```
 
-Every entry requires all three keys:
+Every entry requires `:properties`, `:allow` and `:message`:
 
 - `:properties` — a non-empty set of keywords without a namespace, such as `:opacity`, `:border-radius` or
   `:--card-radius`. A keyword or string property key matches by name, with case preserved.
 - `:allow` — a set of numbers, strings and symbols with a namespace. An empty set reports every checked value.
 - `:message` — a non-blank string, used as the finding's hint.
+- `:components` — optional. The components whose own props the entry also checks, for a component that passes a prop
+  such as `:opacity` to its style. Either a non-empty set of symbols with a namespace, where `app.glyphs/*` names every
+  component of a namespace, or `:all` for every component. With a set, a component in a data vector is checked too.
+- `:nested-props` — optional. A non-empty set of keywords without a namespace: the props that hold a props map for
+  another component, such as `:icon-props`. They are checked on every element, to any depth.
+
+```clojure
+;; config {:style-values [{:properties #{:opacity} :allow #{0 1} :components :all :nested-props #{:icon-props} :message "Use an app.tokens/opacity-* token."}]}
+
+;; flagged: a prop of a component
+[app.glyphs/spinner {:opacity 0.45}]
+
+;; flagged: a nested props map
+[app.glyphs/item {:icon-props {:opacity 0.2}}]
+
+;; left alone: a nested map that the config does not name
+[app.glyphs/chart {:options {:opacity 0.2}}]
+```
 
 Any other shape stops the run with a message that names it: a list instead of the vector, an entry that is not a map, an
 unknown or missing key, a namespaced property keyword, a symbol without a namespace, or a property named in two entries.
 
-The group reads `.cljs` and the `:cljs` view of `.cljc`. It checks only top-level forms whose head resolves to
-`spade.core/defclass`, `defattrs`, `defglobal` or `defkeyframes`, and only the literal maps that the shared style-map
-reader collects directly in those forms and their nested selector vectors.
+The group reads `.cljs` and the `:cljs` view of `.cljc`. It checks a map when the code shows that it is a style:
+
+- **In a Spade declaration**: a top-level form whose head resolves to `spade.core/defclass`, `defattrs`, `defglobal` or
+  `defkeyframes`. The rule reads its maps and nested selector vectors, and follows core `merge`, `list`, `assoc`, `->`
+  and `cond->` with `assoc` and `merge` steps, `reagent.core/merge-props`, the branch forms below, and `at-media`,
+  `at-supports` and `at-container`. It does not read a media query, a `cond->` test or any other call.
+- **In a shared style**: a `def` whose name stands in a style position, in the same file or in another file of the run.
+  The finding is at the `def`, once. A `def` that no style uses is data.
+- **In the `:style` prop** of a Hiccup element, with the same forms.
+- **In the props** that `:components` and `:nested-props` name.
 
 Numbers compare by their written text; strings by content; keywords by name. A number on the allow list uses its printed
 text: `1` allows `1` and `"1"`, but does not allow `1.0`. Text is trimmed after removing a trailing `!important`, in any
-case, with or without a preceding space. A string with several parts is compared as a whole. So is a `var(…)` string:
-put `"var(--panel-shown, 0)"` on the list to allow it.
+case, with or without a preceding space. A string passes when its whole text is on the list, or when each part is.
+Whitespace outside parentheses separates the parts. A part that is one `var(--name, fallback)` call counts as its
+fallback, so `0` allows `"var(--panel-shown, 0)"`. A variable without a fallback must be on the list as written.
+
+The text of a core `str` call is checked in the same way. A token in it counts as that token when it is a full part or a
+full fallback. Text joined with a local, a call or a token, such as `(str size "px")`, is left alone.
 
 A symbol written with a namespace is checked when its namespace is a declared alias or contains a dot. Aliases resolve
 to their full namespaces; dotted namespaces are taken as written. An unlisted token of another family is reported.
@@ -115,13 +180,13 @@ core macro is left alone.
 
 **Left alone:**
 
-- Hiccup `:style` maps, `def` maps, data maps, and maps inside calls such as `at-media`, `merge` or `if`.
+- Data maps, a `def` that no style uses, and maps inside calls that are not named above.
+- Props that `:components` and `:nested-props` do not name, such as the `:options` of a chart.
 - Symbols without a namespace, including locals, referred tokens and definitions of the same file.
 - Symbols whose namespace has no dot and is not a declared alias.
-- `nil`, booleans, collections and calls other than the listed core branches, such as `(str "4px")`.
+- `nil`, booleans, collections and calls other than the listed core branches and `str`.
 - Declarations and values with metadata, such as `^:generated (defclass …)` or `{:opacity ^number (when shown? 0.5)}`.
-- A branch form in a `defglobal` whose first selector calls the same core macro, such as
-  `[(when dark? :body) {:opacity (when shown? 0.5)}]`.
+- A call in the first block of a `defglobal`, such as `(defglobal page [:body (merge {:opacity 0.5})])`.
 - Properties with no config entry, and Garden `.clj` files.
 
 Use `--baseline-write` to record existing findings and `--baseline` to block new values. The identity holds the file,

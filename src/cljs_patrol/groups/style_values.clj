@@ -2,8 +2,8 @@
   (:require
    [cljs-patrol.group :as group]
    [cljs-patrol.heads :as heads]
+   [cljs-patrol.hiccup :as hiccup]
    [cljs-patrol.parser :as parser]
-   [cljs-patrol.style-blocks :as style-blocks]
    [clojure.string :as str]
    [rewrite-clj.zip :as z]))
 
@@ -12,6 +12,16 @@
 
 (def ^:private branches
   #{'cljs.core/if 'cljs.core/if-not 'cljs.core/when 'cljs.core/when-not 'cljs.core/case 'cljs.core/cond})
+
+(def ^:private style-calls
+  (into branches #{'cljs.core/merge 'cljs.core/assoc 'cljs.core/-> 'cljs.core/cond-> 'cljs.core/list
+                   'reagent.core/merge-props}))
+
+(def ^:private at-rules
+  "Garden's conditional at-rules. Spade accepts them without a require, and then they resolve as core names."
+  (set (for [namespace-name ["garden.stylesheet" "cljs.core"]
+             rule ["at-media" "at-supports" "at-container"]]
+         (symbol namespace-name rule))))
 
 (defn- literal [loc]
   (when (contains? #{:token :multi-line} (z/tag loc))
@@ -30,21 +40,138 @@
       (or (parser/resolve-full-symbol (str value) ns-info)
           (when (str/includes? (namespace value) ".") value)))))
 
+(defn- called-core-name
+  "Return the name of the candidate that loc calls. A core form counts only when written with its own name."
+  [loc ns-info candidates bound?]
+  (when (= :list (z/tag loc))
+    (let [resolved (heads/resolve-head loc ns-info candidates bound?)]
+      (when (and resolved
+                 (or (not= "cljs.core" (namespace resolved))
+                     (= (name resolved) (some-> loc z/down parser/sym-name))))
+        (name resolved)))))
+
+(defn- branch-results [branch args]
+  (case branch
+    ("if" "if-not") (drop 1 args)
+    ("when" "when-not") (take-last 1 (rest args))
+    "case" (let [clauses (rest args)]
+             (concat (take-nth 2 (rest clauses))
+                     (when (odd? (count clauses)) [(last clauses)])))
+    "cond" (take-nth 2 (rest args))))
+
 (defn- results [loc ns-info bound?]
   (if (= :list (z/tag loc))
-    (let [resolved (heads/resolve-head loc ns-info branches bound?)
-          written (some-> loc z/down parser/sym-name)
-          args (rest (parser/written-child-locs loc))]
-      (when (and resolved (= written (name resolved)))
-        (mapcat #(results % ns-info bound?)
-                (case (name resolved)
-                  ("if" "if-not") (drop 1 args)
-                  ("when" "when-not") (take-last 1 (rest args))
-                  "case" (let [clauses (rest args)]
-                           (concat (take-nth 2 (rest clauses))
-                                   (when (odd? (count clauses)) [(last clauses)])))
-                  "cond" (take-nth 2 (rest args))))))
+    (if-let [branch (called-core-name loc ns-info branches bound?)]
+      (mapcat #(results % ns-info bound?)
+              (branch-results branch (rest (parser/written-child-locs loc))))
+      (when (called-core-name loc ns-info '#{cljs.core/str} bound?) [loc]))
     [loc]))
+
+(defn- printed-number
+  "Return the text JavaScript prints for a number, or nil where it can use an exponent."
+  [value]
+  (let [exact (bigdec value)]
+    (when (or (zero? exact) (<= 1e-6M (abs exact) 1e15M))
+      (.toPlainString (.stripTrailingZeros exact)))))
+
+(defn- printed-literal
+  "Return the text ClojureScript's `str` gives for a literal, or nil for a form whose text is not known here."
+  [loc]
+  (let [value (literal loc)
+        source (parser/raw loc)]
+    (cond
+      (= "nil" source) ""
+      (number? value) (printed-number value)
+      (str/starts-with? source "::") nil
+      (or (string? value) (boolean? value) (keyword? value) (char? value)) (str value))))
+
+(defn- trim-important
+  "Drop a trailing `!important` from the last text of a value's items."
+  [items]
+  (let [written (reverse (take-while char? (rseq items)))
+        kept (str/replace (apply str written) #"(?i)\s*!important\s*$" "")]
+    (into (subvec items 0 (- (count items) (count written))) kept)))
+
+(defn- value-items
+  "Return a value as a vector of characters and forms, or nil for a value the rule leaves alone.
+
+  A form is `{:symbol full-name}`, with nil for a form whose text is not known. Keeping it apart from the
+  characters lets any character be text."
+  [loc ns-info]
+  (if (= :list (z/tag loc))
+    (->> loc
+         parser/written-child-locs
+         rest
+         (reduce (fn [items arg]
+                   (if-let [text (printed-literal arg)]
+                     (into items text)
+                     (conj items {:symbol (when (qualified-symbol? (literal arg)) (checked-value arg ns-info))})))
+                 [])
+         trim-important)
+    (when-some [checked (checked-value loc ns-info)]
+      (if (symbol? checked)
+        [{:symbol checked}]
+        (vec checked)))))
+
+(defn- split-items
+  "Split items at each separator outside quotes, escapes and parentheses. Keep empty parts."
+  [items separator?]
+  (loop [[item & remaining] items
+         depth 0
+         quote-mark nil
+         part []
+         parts []]
+    (cond
+      (nil? item) (conj parts part)
+      (= \\ item) (recur (rest remaining) depth quote-mark (into (conj part item) (take 1 remaining)) parts)
+      quote-mark (recur remaining depth (when (not= quote-mark item) quote-mark) (conj part item) parts)
+      (and (zero? depth) (separator? item)) (recur remaining depth nil [] (conj parts part))
+      :else (recur remaining
+                   (case item
+                     \( (inc depth)
+                     \) (max 0 (dec depth))
+                     depth)
+                   (when (contains? #{\" \'} item) item)
+                   (conj part item)
+                   parts))))
+
+(defn- blank-item? [item]
+  (and (char? item) (Character/isWhitespace ^char item)))
+
+(defn- items->text
+  "Return the trimmed text of items, or nil when a form is among them."
+  [items]
+  (when (every? char? items)
+    (str/trim (apply str items))))
+
+(defn- fallback
+  "Return the items of the fallback of a part that is one `var(--name, fallback)` call."
+  [part]
+  (when (and (= "var(" (some-> (items->text (take 4 part)) str/lower-case))
+             (= \) (peek part)))
+    (let [[variable & after] (split-items (subvec part 4 (dec (count part))) #{\,})]
+      (when (and (seq after) (some-> (items->text variable) (str/starts-with? "--")))
+        (->> after (mapcat #(cons \, %)) rest vec)))))
+
+(defn- allowed?
+  "True when a value is on the list, or each of its parts is.
+
+  A `var(…)` part counts as its fallback. A part that joins text and a form counts as allowed, since its text is not known."
+  [allow items]
+  (or (contains? allow (items->text items))
+      (let [parts (filter seq (split-items items blank-item?))]
+        (and (seq parts)
+             (every? (fn [part]
+                       (let [text (items->text part)
+                             inner (fallback part)]
+                         (cond
+                           (contains? allow text) true
+                           inner (allowed? allow inner)
+                           text false
+                           (= 1 (count part)) (let [full-name (:symbol (first part))]
+                                                (or (nil? full-name) (contains? allow full-name)))
+                           :else true)))
+                     parts)))))
 
 (defn- property-name [loc]
   (let [value (literal loc)]
@@ -52,40 +179,330 @@
       (keyword? value) (keyword (name value))
       (string? value) (keyword value))))
 
-(defn- handle-file [entries loc ns-info file]
-  {:usages
-   (for [form (take-while some? (iterate z/right loc))
-         :when (and (= :list (z/tag form)) (heads/resolve-head form ns-info declarations))
-         :let [bound? (->> (heads/arities (some-> form z/down z/right))
-                           (mapcat #(heads/binding-names (z/node (:params %))))
-                           set)]
-         {:keys [map-loc]} (style-blocks/style-maps form)
-         [key value] (partition 2 (parser/written-child-locs map-loc))
-         :let [property (property-name key)
-               entry (get entries property)]
-         :when entry
-         result (results value ns-info bound?)
-         :let [checked (checked-value result ns-info)]
-         :when (and (some? checked) (not (contains? (:allow entry) checked)))
-         :let [[row col] (parser/position result)]]
-     {:type :unlisted-style-value
-      :kw property
-      :top-level (some-> form parser/written-child-locs second heads/unwrap-meta parser/sym-name)
-      :selector (style-blocks/selector-path map-loc)
-      :value (parser/raw result)
-      :form (parser/raw result)
-      :file file
-      :row row
-      :col col
-      :hint (:message entry)})})
+(defn- style-call? [loc ns-info bound?]
+  (and (= :list (z/tag loc))
+       (or (called-core-name loc ns-info style-calls bound?)
+           (heads/resolve-head loc ns-info at-rules bound?))))
+
+(defn- selector-head
+  "Return the text of a selector vector's head: the forms before its first style map or block.
+
+  Without a map or block written in the vector, the head ends at the first call that gives a style."
+  [children ns-info bound?]
+  (let [block? #(contains? #{:map :vector :namespaced-map :meta} (z/tag %))
+        head (if (some block? children)
+               (take-while (complement block?) children)
+               (concat (take 1 children)
+                       (take-while #(not (style-call? % ns-info bound?)) (rest children))))]
+    (str/join " " (map parser/raw head))))
+
+(defn- local?
+  "True when a form around loc binds the bare name at that place."
+  [loc bare-name]
+  (boolean (some #(contains? (:platforms %) :cljs) (heads/binding-scopes loc bare-name))))
+
+(defn- style-name
+  "Return the full name a symbol in a style position refers to, or nil for a local.
+
+  No form that the rule follows binds a name, so in a declaration only its parameters can be locals."
+  [loc {:keys [ns-info bound? props?]}]
+  (let [value (literal loc)]
+    (when (symbol? value)
+      (if (namespace value)
+        (checked-value loc ns-info)
+        (when-not (or (bound? (name value)) (and props? (local? loc (name value))))
+          (or (parser/resolve-full-symbol (name value) ns-info)
+              (symbol (:ns-name ns-info) (name value))))))))
+
+(declare style-parts)
+
+(defn- pairs [locs selector]
+  (for [[key value] (partition 2 locs)]
+    {:key key
+     :value value
+     :selector selector}))
+
+(defn- step-parts
+  "Read one step of a `->` or `cond->` over a style map."
+  [step selector {:keys [ns-info bound?]
+                  :as context}]
+  (let [args (rest (parser/written-child-locs step))]
+    (case (called-core-name step ns-info '#{cljs.core/assoc cljs.core/merge reagent.core/merge-props} bound?)
+      "assoc" (pairs args selector)
+      ("merge" "merge-props") (mapcat #(style-parts % selector context) args)
+      nil)))
+
+(defn- call-parts [loc selector {:keys [ns-info bound?]
+                                 :as context}]
+  (let [args (rest (parser/written-child-locs loc))
+        read-all (partial mapcat #(style-parts % selector context))
+        call (called-core-name loc ns-info style-calls bound?)]
+    (case call
+      nil (when (heads/resolve-head loc ns-info at-rules bound?)
+            (read-all (rest args)))
+      ("merge" "list" "merge-props") (read-all args)
+      "assoc" (concat (read-all (take 1 args)) (pairs (rest args) selector))
+      "->" (concat (read-all (take 1 args))
+                   (mapcat #(step-parts % selector context) (rest args)))
+      "cond->" (concat (read-all (take 1 args))
+                       (mapcat #(step-parts % selector context) (take-nth 2 (drop 2 args))))
+      (read-all (branch-results call args)))))
+
+(defn- style-parts
+  "Return what a form in a style position holds.
+
+  That is `{:key :value :selector}` for each property, and `{:style full-name}` for each symbol
+  that can name a shared style. With `:props?` the form is a props map, so a vector is an element and not a block."
+  [loc selector {:keys [ns-info bound? props?]
+                 :as context}]
+  (case (z/tag loc)
+    :map (pairs (parser/written-child-locs loc) selector)
+    :vector (when-not props?
+              (let [children (parser/written-child-locs loc)
+                    selector (conj selector (selector-head children ns-info bound?))
+                    body (if (contains? #{:map :vector} (some-> children first z/tag)) children (rest children))]
+                (mapcat #(style-parts % selector context) body)))
+    :list (call-parts loc selector context)
+    :token (when-let [full-name (style-name loc context)]
+             [{:style full-name}])
+    nil))
+
+(defn- written-text
+  "Return the source of a value, with a call on one line so that its layout is no part of a baseline identity."
+  [loc]
+  (cond-> (parser/raw loc)
+    (= :list (z/tag loc)) (str/replace #"\s*\n\s*" " ")))
+
+(defn- findings [entries parts {:keys [ns-info bound? file top-level]}]
+  (for [{:keys [key value selector]} parts
+        :when key
+        :let [property (property-name key)
+              entry (get entries property)]
+        :when entry
+        result (results value ns-info bound?)
+        :let [items (value-items result ns-info)]
+        :when (and items (not (allowed? (:allow entry) items)))
+        :let [[row col] (parser/position result)]]
+    {:type :unlisted-style-value
+     :kw property
+     :top-level top-level
+     :selector selector
+     :value (written-text result)
+     :form (written-text result)
+     :file file
+     :row row
+     :col col
+     :hint (:message entry)}))
+
+(defn- style-uses
+  "Return the shared styles that parts name, for one property, or for every property when it is nil."
+  [parts property]
+  (->> parts
+       (keep :style)
+       distinct
+       (map (fn [style]
+              {:type ::style-use
+               :style style
+               :property property}))))
+
+(defn- top-level-name [form]
+  (some-> form parser/written-child-locs second heads/unwrap-meta parser/sym-name))
+
+(defn- read-declaration [entries form ns-info file]
+  (let [bound? (if (= 'spade.core/defglobal (heads/resolve-head form ns-info declarations))
+                 #{}
+                 (->> (heads/arities (some-> form z/down z/right))
+                      (mapcat #(heads/binding-names (z/node (:params %))))
+                      set))
+        context {:ns-info ns-info
+                 :bound? bound?
+                 :file file
+                 :top-level (top-level-name form)}
+        parts (->> form
+                   parser/written-child-locs
+                   (drop 2)
+                   (filter #(contains? #{:map :vector :list :token} (z/tag %)))
+                   (mapcat #(style-parts % [] context)))]
+    (concat (findings entries parts context)
+            (style-uses parts nil))))
+
+(defn- read-def
+  "Return the values of a `def` as one held record, which counts only when a style uses the name."
+  [entries form ns-info file]
+  (let [context {:ns-info ns-info
+                 :bound? #{}
+                 :file file
+                 :top-level (top-level-name form)}
+        value (->> form parser/written-child-locs (drop 2) last)
+        parts (when (contains? #{:map :vector :list :token} (some-> value z/tag))
+                (style-parts value [] context))
+        found (findings entries parts context)
+        styles (keep :style parts)]
+    (when (and (:top-level context) (or (seq found) (seq styles)))
+      [{:type ::shared-style
+        :style (symbol (:ns-name ns-info) (:top-level context))
+        :findings (vec found)
+        :styles (vec styles)}])))
+
+(defn- handle-file
+  "Read the Spade declarations and the `def` forms of a file. A name with more than one `def` is ambiguous and is not read."
+  [entries loc ns-info file]
+  (let [forms (->> (iterate z/right loc)
+                   (take-while some?)
+                   (filter #(= :list (z/tag %))))
+        defs (filter #(heads/resolve-head % ns-info '#{cljs.core/def}) forms)
+        name-counts (frequencies (map top-level-name defs))]
+    {:usages
+     (vec (concat (->> forms
+                       (filter #(heads/resolve-head % ns-info declarations))
+                       (mapcat #(read-declaration entries % ns-info file)))
+                  (->> defs
+                       (filter #(= 1 (get name-counts (top-level-name %))))
+                       (mapcat #(read-def entries % ns-info file)))))}))
+
+(defn- component
+  "Return the full name of a Hiccup vector's component, or nil for a tag, a local or an unknown head."
+  [loc ns-info]
+  (let [head (z/down loc)
+        value (some-> head literal)]
+    (when (and (symbol? value)
+               (not (and (nil? (namespace value)) (local? loc (name value)))))
+      (or (parser/resolve-full-symbol (parser/raw head) ns-info)
+          (when (some-> (namespace value) (str/includes? ".")) value)
+          (when-not (namespace value) (symbol (:ns-name ns-info) (name value)))))))
+
+(defn- names-component? [{:keys [components]} full-name]
+  (and (set? components)
+       full-name
+       (or (contains? components full-name)
+           (contains? components (symbol (namespace full-name) "*")))))
+
+(defn- enclosing-top-level [loc]
+  (->> (iterate z/up loc)
+       (take-while #(and % (not= :forms (z/tag %))))
+       last
+       top-level-name))
+
+(def ^:private binding-heads
+  #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first" "binding" "with-redefs"
+    "with-open" "with-let" "with-local-vars" "doseq" "for" "dotimes" "go-loop"})
+
+(defn- binding-vector?
+  "True for the bindings of a form such as `let`, and for those after `:let` in a `for` or `doseq`."
+  [loc]
+  (let [form (z/up loc)]
+    (case (some-> form z/tag)
+      :list (and (contains? binding-heads (parser/sym-name (z/down form)))
+                 (identical? (z/node loc) (some-> form parser/written-child-locs second z/node)))
+      :vector (= :let (some-> loc z/left literal))
+      false)))
+
+(defn- element-head
+  "Return the head of a vector that can be an element with props, or nil.
+
+  Most vectors are data, so this looks only at two tags before it reads anything."
+  [loc]
+  (let [head (z/down loc)]
+    (when (and (= :token (some-> head z/tag))
+               (contains? #{:map :list} (some-> loc parser/written-child-locs second z/tag))
+               (or (symbol? (literal head))
+                   (hiccup/html-tag? (hiccup/parse-tag (parser/raw head))))
+               (not (binding-vector? loc)))
+      head)))
+
+(defn- prop-pairs
+  "Return the parts of a props map whose key is a keyword without a namespace."
+  [loc selector context]
+  (filter #(some-> (:key %) literal simple-keyword?)
+          (style-parts loc selector context)))
+
+(defn- nested-style-parts
+  "Return the style parts in the `:style` prop and in the props that `nested-props` names.
+
+  A nested props map can hold a `:style` prop of its own."
+  [parts nested-props context]
+  (mapcat (fn [{:keys [key value selector]}]
+            (let [prop (literal key)
+                  inside (conj selector (parser/raw key))]
+              (when (contains? #{:map :list :token} (z/tag value))
+                (cond
+                  (= :style prop) (style-parts value inside context)
+                  (contains? nested-props prop)
+                  (let [nested (prop-pairs value inside context)]
+                    (concat nested (nested-style-parts nested nested-props context)))))))
+          parts))
+
+(defn- prop-usages
+  "Return the findings and style uses in an element's props, as `:named` for a component in a set and `:hiccup` for the rest."
+  [entries parts head context]
+  (let [component-name (component (z/up head) (:ns-info context))
+        entries-where (fn [checked?] (into {} (filter (comp checked? val)) entries))]
+    {:named (findings (entries-where #(names-component? % component-name)) parts context)
+     :hiccup (concat (when (symbol? (literal head))
+                       (findings (entries-where #(= :all (:components %))) parts context))
+                     (mapcat (fn [[nested-props same-props]]
+                               (let [nested (nested-style-parts parts nested-props context)]
+                                 (concat (findings (into {} same-props) nested context)
+                                         (mapcat #(style-uses nested %) (map key same-props)))))
+                             (group-by (comp :nested-props val) entries)))}))
+
+(defn- handle-vector [entries loc ns-info file]
+  (when-let [head (element-head loc)]
+    (let [context {:ns-info ns-info
+                   :bound? #{}
+                   :props? true
+                   :file file
+                   :top-level (enclosing-top-level loc)}
+          parts (prop-pairs (second (parser/written-child-locs loc)) [(parser/raw head)] context)]
+      (when (seq parts)
+        (let [{:keys [named hiccup]} (prop-usages entries parts head context)]
+          (when (or (seq named) (seq hiccup))
+            (let [enclosing (hiccup/enclosing-forms loc)
+                  rendered? (and (not-any? enclosing [:unrendered :style-decl :ns])
+                                 (not (hiccup/re-frame-vector? loc ns-info)))]
+              {:usages
+               (vec (concat (when rendered? named)
+                            (when (and rendered? (not (contains? enclosing :data-def))) hiccup)))})))))))
+
+(defn- shared-findings
+  "Return the findings in the shared styles that a style uses, directly or through another shared style.
+
+  A use can count for one property only, so the walk follows pairs of a style and a property."
+  [usages]
+  (let [shared (group-by :style (filter #(= ::shared-style (:type %)) usages))]
+    (loop [pending (into [] (comp (filter #(= ::style-use (:type %))) (map (juxt :style :property))) usages)
+           seen #{}
+           found #{}]
+      (if-let [[style property :as use] (peek pending)]
+        (if (contains? seen use)
+          (recur (pop pending) seen found)
+          (let [definitions (get shared style)]
+            (recur (into (pop pending) (for [inner (mapcat :styles definitions)] [inner property]))
+                   (conj seen use)
+                   (into found (filter #(or (nil? property) (= property (:kw %)))) (mapcat :findings definitions)))))
+        found))))
+
+(defn- unlisted-values
+  "Return every finding once. A vector in a style can also look like an element, and then both readers report its value."
+  [usages]
+  (->> (concat (filter #(= :unlisted-style-value (:type %)) usages)
+               (shared-findings usages))
+       (group-by (juxt :file :row :col :kw))
+       vals
+       (map #(apply min-key (comp count :selector) %))
+       (sort-by (juxt :file :row :col))
+       vec))
 
 (defrecord StyleValuesGroup [entries]
   group/RuleGroup
   (group-id [_] :style-values)
   (group-name [_] "Style values")
-  (parse-handlers [_] (if (seq entries) {:handle-file (partial handle-file entries)} {}))
+  (parse-handlers [_] (if (seq entries)
+                        {:handle-file (partial handle-file entries)
+                         :handle-vector (partial handle-vector entries)}
+                        {}))
   (analyze [_ {:keys [usages]}]
-    {:unlisted-style-value (filterv #(= :unlisted-style-value (:type %)) usages)})
+    {:unlisted-style-value (unlisted-values usages)})
   (summary-lines [_ result]
     (when (seq entries) [["Unlisted style values:" (count (:unlisted-style-value result))]]))
   (failed? [_ _] false)
@@ -103,13 +520,20 @@
 (defn- read-entry [entry]
   (when-not (map? entry)
     (invalid-config "entry must be a map" entry))
-  (when-let [unknown (->> entry keys (remove #{:properties :allow :message}) seq)]
+  (when-let [unknown (->> entry keys (remove #{:properties :allow :components :nested-props :message}) seq)]
     (invalid-config (str "entry has unknown keys " (str/join ", " unknown)) entry))
-  (let [{:keys [properties allow message]} entry]
+  (let [{:keys [properties allow components nested-props message]} entry]
     (when-not (and (set? properties) (seq properties) (every? simple-keyword? properties))
       (invalid-config ":properties must be a non-empty set of keywords without a namespace" entry))
     (when-not (and (set? allow) (every? #(or (number? %) (string? %) (qualified-symbol? %)) allow))
       (invalid-config ":allow must be a set of numbers, strings and symbols with a namespace" entry))
+    (when-not (or (not (contains? entry :components))
+                  (= :all components)
+                  (and (set? components) (seq components) (every? qualified-symbol? components)))
+      (invalid-config ":components must be :all or a non-empty set of symbols with a namespace" entry))
+    (when-not (or (not (contains? entry :nested-props))
+                  (and (set? nested-props) (seq nested-props) (every? simple-keyword? nested-props)))
+      (invalid-config ":nested-props must be a non-empty set of keywords without a namespace" entry))
     (when-not (and (string? message) (not (str/blank? message)))
       (invalid-config ":message must be a non-blank string" entry))
     (assoc entry :allow (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) allow))))

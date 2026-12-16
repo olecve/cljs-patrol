@@ -73,28 +73,12 @@
   (is (= [] (findings "(do (defclass whisper-tone [] {:opacity 0.5}))"))
       "shape outside the read boundary is left alone"))
 
-(deftest hiccup-style-map-left-alone
-  (is (= [] (findings "[:span {:style {:opacity 0.5}} label]"))
-      "shape outside the read boundary is left alone"))
-
 (deftest def-map-left-alone
   (is (= [] (findings "(def gauge-options {:opacity 0.5})"))
       "shape outside the read boundary is left alone"))
 
 (deftest data-map-left-alone
   (is (= [] (findings "{:opacity 0.5}"))
-      "shape outside the read boundary is left alone"))
-
-(deftest at-media-map-left-alone
-  (is (= [] (findings "(defclass whisper-tone [] (at-media {:opacity 0.5} {:opacity 0.4}))"))
-      "shape outside the read boundary is left alone"))
-
-(deftest conditional-map-left-alone
-  (is (= [] (findings "(defclass whisper-tone [] (if p {:opacity 0.5} {}))"))
-      "shape outside the read boundary is left alone"))
-
-(deftest merge-map-left-alone
-  (is (= [] (findings "(defclass whisper-tone [] (merge {:opacity 0.5} extra))"))
       "shape outside the read boundary is left alone"))
 
 (deftest other-property-left-alone
@@ -238,7 +222,7 @@
       "only checked result values are reported"))
 
 (deftest other-call
-  (is (= [] (values "(str \"0.5\")"))
+  (is (= [] (values "(fade-step \"0.5\")"))
       "only checked result values are reported"))
 
 (deftest multi-part-string
@@ -641,3 +625,513 @@
 (deftest selector-path-excludes-discarded-form
   (is (= [[":section" ":a"]] (selector-paths "#_:old"))
       "discarded form stays out of the path"))
+
+(defn- found-values
+  ([source] (found-values source entries))
+  ([source config] (mapv :value (findings source config))))
+
+(defn- project-values [files]
+  (->> (temp-project/run-group (style-values/make-group entries) files)
+       :results
+       :unlisted-style-value
+       (mapv (juxt :top-level :selector :value))))
+
+(deftest merge-arguments
+  (is (= ["0.4" "0.7"] (found-values "(defclass plinth-tone [hoisted?] (merge {:opacity 0.4} (when hoisted? {:opacity 0.7})))"))
+      "every argument of merge is read"))
+
+(deftest conditional-maps
+  (is (= ["0.4" "0.7"] (found-values "(defclass plinth-tone [hoisted?] (if hoisted? {:opacity 0.4} {:opacity 0.7}))"))
+      "both results are read"))
+
+(deftest cond-thread-steps
+  (is (= ["0.3" "0.45" "0.6"]
+         (found-values "(defclass latch-tone [latched? dim?] (cond-> {:opacity 0.3} latched? (assoc :color :red :opacity 0.45) dim? (merge {:opacity 0.6})))"))
+      "base map and assoc and merge steps are read"))
+
+(deftest cond-thread-test-left-alone
+  (is (empty? (found-values "(defclass latch-tone [props] (cond-> {:color :red} (= props {:opacity 0.45}) (assoc :opacity 1)))"))
+      "map in a test is no style"))
+
+(deftest thread-steps
+  (is (= ["0.3" "0.45"] (found-values "(defclass latch-tone [] (-> {:opacity 0.3} (assoc :opacity 0.45)))"))
+      "first form and assoc step are read"))
+
+(deftest unknown-thread-step-left-alone
+  (is (empty? (found-values "(defclass latch-tone [] (-> {:color :red} (other/tint {:opacity 0.45})))"))
+      "step with another head is not read"))
+
+(deftest assoc-call
+  (is (= ["0.3" "0.45"] (found-values "(defclass latch-tone [] (assoc {:opacity 0.3} :opacity 0.45))"))
+      "map and added value are read"))
+
+(deftest at-media-body
+  (is (= ["0.6"] (found-values "(defattrs glow-tone [] (at-media {:opacity 0.2} {:opacity 0.6}))"))
+      "body is read and the query is not"))
+
+(deftest at-media-required-from-garden
+  (is (= ["0.6"] (found-values (str "(ns app.core (:require [garden.stylesheet :as sheet] [spade.core :refer [defattrs]]))\n"
+                                    "(defattrs glow-tone [] (sheet/at-media {:opacity 0.2} [:a {:opacity 0.6}]))")))
+      "aliased at-rule is read"))
+
+(deftest at-media-of-another-namespace-left-alone
+  (is (empty? (found-values "(defattrs glow-tone [] (other/at-media {:min-width 1} {:opacity 0.6}))"))
+      "another at-media is not read"))
+
+(deftest local-merge-left-alone
+  (is (empty? (found-values "(defclass plinth-tone [merge] (merge {:opacity 0.4}))"))
+      "local named merge is not core merge"))
+
+(deftest unknown-call-left-alone
+  (is (empty? (found-values "(defclass plinth-tone [] (other/mix {:opacity 0.4}))"))
+      "call that is not on the fixed list is not read"))
+
+(deftest selector-around-call
+  (is (= [["plinth-tone" [":&:hover"] "0.4"]]
+         (map (juxt :top-level :selector :value)
+              (findings "(defclass plinth-tone [p] [:&:hover (when p {:opacity 0.4})])")))
+      "selector holds the head and not the call"))
+
+(deftest selector-call-left-alone
+  (is (empty? (found-values "(defclass plinth-tone [p] [(when p {:opacity 0.4}) {:color :red}])"))
+      "first form of a selector vector is a selector"))
+
+(deftest variable-with-allowed-fallback
+  (is (empty? (values "\"var(--panel-shown, 0)\""))
+      "allowed fallback passes"))
+
+(deftest variable-with-unlisted-fallback
+  (is (= ["\"var(--panel-shown, 0.3)\""] (values "\"var(--panel-shown, 0.3)\""))
+      "unlisted fallback is reported"))
+
+(deftest variable-with-nested-fallback
+  (is (= ["\"var(--a, var(--b, 0.3))\""]
+         (concat (values "\"var(--a, var(--b, 0))\"") (values "\"var(--a, var(--b, 0.3))\"")))
+      "innermost fallback decides"))
+
+(deftest variable-without-fallback
+  (is (= ["\"var(--panel-shown)\""] (values "\"var(--panel-shown)\""))
+      "variable without a fallback has nothing to check"))
+
+(deftest variable-with-empty-fallback
+  (is (= ["\"var(--panel-shown,)\""] (values "\"var(--panel-shown,)\""))
+      "empty fallback is not on the list"))
+
+(deftest two-variables-in-one-string
+  (is (= ["\"var(--a, 0) var(--b, 0.3)\""]
+         (concat (values "\"var(--a, 0) var(--b, 0)\"") (values "\"var(--a, 0) var(--b, 0.3)\"")))
+      "each fallback is checked"))
+
+(deftest shared-style-in-same-file
+  (is (= [["bare-lever" [":&:disabled"] "0.5"]]
+         (map (juxt :top-level :selector :value)
+              (findings "(def bare-lever (list {:cursor :pointer} [:&:disabled {:opacity 0.5}]))\n(defclass lever-tone [] bare-lever {:display :flex})\n(defclass crank-tone [] bare-lever)")))
+      "shared style is reported once at its def"))
+
+(deftest shared-style-in-other-file
+  (is (= [["bare-lever" [] "0.5"]]
+         (project-values {"app/shared.cljs" "(ns app.shared)\n(def bare-lever {:opacity 0.5})"
+                          "app/core.cljs" "(ns app.core (:require [app.shared :as shared] [spade.core :refer [defclass]]))\n(defclass lever-tone [] shared/bare-lever)"}))
+      "use through an alias reaches the def"))
+
+(deftest referred-shared-style
+  (is (= [["bare-lever" [] "0.5"]]
+         (project-values {"app/shared.cljs" "(ns app.shared)\n(def bare-lever {:opacity 0.5})"
+                          "app/core.cljs" "(ns app.core (:require [app.shared :refer [bare-lever]] [spade.core :refer [defclass]]))\n(defclass lever-tone [] bare-lever)"}))
+      "use through a refer reaches the def"))
+
+(deftest shared-style-through-shared-style
+  (is (= ["0.5"] (found-values "(def base {:opacity 0.5})\n(def bare-lever (merge base {:color :red}))\n(defclass lever-tone [] bare-lever)"))
+      "chain of shared styles is followed"))
+
+(deftest shared-style-cycle
+  (is (= ["0.5"] (found-values "(def a (list b {:opacity 0.5}))\n(def b (list a))\n(defclass lever-tone [] a)"))
+      "cycle ends"))
+
+(deftest unused-def-left-alone
+  (is (empty? (found-values "(def gauge-options {:opacity 0.5})\n(defclass lever-tone [] {:color :red})"))
+      "def that no style uses is data"))
+
+(deftest parameter-named-like-def
+  (is (empty? (found-values "(def gauge-options {:opacity 0.5})\n(defclass lever-tone [gauge-options] gauge-options)"))
+      "parameter hides the def"))
+
+(deftest inline-style-map
+  (is (= [["badge" [":span.note" ":style"] "0.6"]]
+         (map (juxt :top-level :selector :value) (findings "(defn badge [label] [:span.note {:style {:opacity 0.6}} label])")))
+      "style prop of an element is read"))
+
+(deftest inline-style-call
+  (is (= ["0.6"] (found-values "(defn badge [p] [:span {:style (merge {:color :red} (when p {:opacity 0.6}))}])"))
+      "call in a style prop is read"))
+
+(deftest inline-style-on-component
+  (is (= ["0.6"] (found-values "(defn badge [] [other/panel {:style {:opacity 0.6}}])"))
+      "style prop of a component is read"))
+
+(deftest inline-shared-style
+  (is (= ["0.6"] (found-values "(def faint {:opacity 0.6})\n(defn badge [] [:span {:style faint}])"))
+      "style prop reaches a shared style"))
+
+(deftest local-inline-style-left-alone
+  (is (empty? (found-values "(def faint {:opacity 0.6})\n(defn badge [faint] [:span {:style faint}])"))
+      "parameter hides the def"))
+
+(deftest event-vector-left-alone
+  (is (empty? (found-values "(defn save [] (re-frame.core/dispatch [:save {:style {:opacity 0.6}}]))"))
+      "event payload is data"))
+
+(deftest chart-options-left-alone
+  (is (empty? (found-values "(defn chart [] [other/chart {:options {:series [{:opacity 0.5 :lineStyle {:opacity 0.8}}]}}])"))
+      "chart options are data"))
+
+(def ^:private component-entries
+  (assoc-in entries [0 :components] '#{app.glyphs/spinner}))
+
+(defn- glyph-values [source]
+  (found-values (str "(ns app.core (:require [app.glyphs :as glyphs :refer [spinner]]))\n" source) component-entries))
+
+(deftest component-prop-in-data-map
+  (is (= ["\"0.45\""] (glyph-values "(def stage->symbol {:waiting [glyphs/spinner {:size 16 :opacity \"0.45\"}]})"))
+      "listed component is read in a data map"))
+
+(deftest component-prop-in-data-vector
+  (is (= ["0.45"] (glyph-values "(def symbols [[glyphs/spinner {:opacity 0.45}]])"))
+      "listed component is read in a data vector"))
+
+(deftest referred-component-prop
+  (is (= ["0.45"] (glyph-values "(defn wait [] [spinner {:opacity 0.45}])"))
+      "referred component is read"))
+
+(deftest other-component-left-alone
+  (is (empty? (glyph-values "(defn wait [] [glyphs/arrow {:opacity 0.45}])"))
+      "component that is not listed is not read"))
+
+(deftest local-component-left-alone
+  (is (empty? (glyph-values "(defn wait [spinner] [spinner {:opacity 0.45}])"))
+      "parameter hides the component"))
+
+(deftest quoted-component-left-alone
+  (is (empty? (glyph-values "(def sample '[glyphs/spinner {:opacity 0.45}])"))
+      "quoted vector is data"))
+
+(deftest component-wildcard
+  (is (= ["0.45"] (found-values "(ns app.core (:require [app.glyphs :as glyphs]))\n(defn wait [] [glyphs/arrow {:opacity 0.45}])"
+                                (assoc-in entries [0 :components] '#{app.glyphs/*})))
+      "wildcard covers every component of the namespace"))
+
+(deftest components-vector-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":components must be"
+                        (style-values/make-group (assoc-in entries [0 :components] '[app.glyphs/spinner])))
+      "components are a set"))
+
+(deftest components-bare-symbol-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":components must be"
+                        (style-values/make-group (assoc-in entries [0 :components] '#{spinner})))
+      "component has a namespace"))
+
+(def ^:private reagent-imports
+  "(ns app.core (:require [app.tokens :as tokens] [reagent.core :as r] [app.glyphs :as glyphs]))\n")
+
+(defn- hiccup-values [options source]
+  (found-values (str reagent-imports source) (update entries 0 merge options)))
+
+(deftest merge-props-call
+  (is (= ["0.2"] (hiccup-values {} "(defn glyph [props] [glyphs/bar (r/merge-props props {:style {:opacity 0.2}})])"))
+      "style in a merged props map is read"))
+
+(deftest merge-props-on-component
+  (is (= ["0.2"] (hiccup-values {:components '#{app.glyphs/bar}} "(defn glyph [props] [glyphs/bar (r/merge-props props {:opacity 0.2})])"))
+      "prop in a merged props map is read"))
+
+(deftest nested-props-map
+  (is (= [["menu" ["glyphs/item" ":icon-props"] "0.2"]]
+         (map (juxt :top-level :selector :value)
+              (findings (str reagent-imports "(defn menu [] [glyphs/item {:icon-props {:weight :fill :opacity 0.2}}])")
+                        (assoc-in entries [0 :nested-props] #{:icon-props}))))
+      "named nested prop is read on any component"))
+
+(deftest nested-props-with-style
+  (is (= ["0.2"] (hiccup-values {:nested-props #{:icon-props}} "(defn menu [] [glyphs/item {:icon-props {:style {:opacity 0.2}}}])"))
+      "style inside a nested prop is read"))
+
+(deftest nested-props-inside-nested-props
+  (is (= ["0.2"] (hiccup-values {:nested-props #{:icon-props :row-props}} "(defn menu [] [glyphs/item {:row-props {:icon-props {:opacity 0.2}}}])"))
+      "nested props are followed to any depth"))
+
+(deftest unnamed-nested-props-left-alone
+  (is (empty? (hiccup-values {:nested-props #{:icon-props}} "(defn menu [] [glyphs/item {:options {:opacity 0.2}}])"))
+      "nested prop without config is data"))
+
+(deftest all-components
+  (is (= ["0.05"] (hiccup-values {:components :all} "(defn menu [] [glyphs/row {:opacity 0.05}])"))
+      "every component is read"))
+
+(deftest all-components-same-namespace
+  (is (= ["0.05"] (hiccup-values {:components :all} "(defn row [props] [:div])\n(defn menu [] [row {:opacity 0.05}])"))
+      "component of the same file is read"))
+
+(deftest all-components-nested-data-left-alone
+  (is (empty? (hiccup-values {:components :all} "(defn menu [] [glyphs/chart {:options {:series [{:opacity 0.05}]}}])"))
+      "nested data is not a prop"))
+
+(deftest all-components-binding-vector-left-alone
+  (is (empty? (hiccup-values {:components :all} "(defn menu [] (let [options {:opacity 0.05}] (draw options)))"))
+      "let vector is no element"))
+
+(deftest inline-style-binding-vector-left-alone
+  (is (empty? (hiccup-values {} "(defn menu [] (let [options {:style {:opacity 0.05}}] (draw options)))"))
+      "let vector is no element"))
+
+(deftest all-components-event-left-alone
+  (is (empty? (hiccup-values {:components :all} "(defn menu [] (re-frame.core/dispatch [glyphs/event {:opacity 0.05}]))"))
+      "event vector is data"))
+
+(deftest all-components-tag-left-alone
+  (is (empty? (hiccup-values {:components :all} "(defn menu [] [:rect {:opacity 0.05}])"))
+      "attribute of a tag is no component prop"))
+
+(deftest string-call-of-one-literal
+  (is (= ["(str \"0.5\")"] (values "(str \"0.5\")"))
+      "str does not hide a raw value"))
+
+(deftest string-call-joins-literals
+  (is (= ["(str \"0.\" 5)"] (values "(str \"0.\" 5)"))
+      "joined text is checked"))
+
+(deftest string-call-with-listed-text
+  (is (empty? (values "(str \"0\" \" !important\")"))
+      "joined text on the list passes"))
+
+(deftest string-call-with-token-fallback
+  (is (= ["(str \"var(--a, \" tokens/border-2 \")\")"]
+         (concat (values "(str \"var(--a, \" tokens/opacity-50 \")\")")
+                 (values "(str \"var(--a, \" tokens/border-2 \")\")")))
+      "token in a fallback is checked"))
+
+(deftest string-call-parts
+  (is (= ["(str tokens/opacity-50 \" 4px\")"]
+         (concat (values "(str tokens/opacity-50 \" 0 \" tokens/opacity-50 \" 1\")")
+                 (values "(str tokens/opacity-50 \" 4px\")")))
+      "each part is checked"))
+
+(deftest string-call-with-unknown-part
+  (is (= ["(str level \" 4px\")"]
+         (concat (values "(str level \"px\")") (values "(str level)") (values "(str (scale 2) \" 0\")") (values "(str level \" 4px\")")))
+      "text joined to a local is unknown and a full part beside it is checked"))
+
+(deftest string-call-with-calculation
+  (is (empty? (values "(str \"calc(\" tokens/border-2 \" - 1px)\")"))
+      "calculation with a form is unknown"))
+
+(deftest string-call-in-branch
+  (is (= ["(str \"0.5\")"] (values "(if p (str \"0.5\") 0)"))
+      "str in a result is checked"))
+
+(deftest empty-string-call
+  (is (= ["(str)"] (values "(str)"))
+      "empty text is not on the list"))
+
+(deftest local-str-left-alone
+  (is (empty? (found-values "(defclass tone [str] {:opacity (str \"0.5\")})"))
+      "local named str is not core str"))
+
+(deftest string-with-listed-parts
+  (is (empty? (values "\"0 1\""))
+      "string passes when each part is on the list"))
+
+(deftest string-with-unlisted-part
+  (is (= ["\"0 4px\""] (values "\"0 4px\""))
+      "one unlisted part is enough"))
+
+(deftest split-keeps-parentheses-together
+  (is (= ["\"calc(0 + 1)\""] (values "\"calc(0 + 1)\""))
+      "function is one part"))
+
+(deftest multiline-string-call
+  (is (= ["(str \"0\" \".5\")"] (values "(str \"0\"\n     \".5\")"))
+      "line break is not part of the value text"))
+
+(deftest nested-props-vector-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":nested-props must be"
+                        (style-values/make-group (assoc-in entries [0 :nested-props] [:icon-props])))
+      "nested props are a set"))
+
+(deftest nested-props-namespaced-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":nested-props must be"
+                        (style-values/make-group (assoc-in entries [0 :nested-props] #{:app/icon-props})))
+      "nested prop has no namespace"))
+
+(deftest declaration-without-parameters
+  (is (= ["0.5"] (found-values "(defglobal page {:opacity 0.5})"))
+      "first form after the name is read"))
+
+(deftest shared-style-with-docstring
+  (is (= ["0.5"] (found-values "(def bare-lever \"Shared lever.\" {:opacity 0.5})\n(defclass lever-tone [] bare-lever)"))
+      "docstring is not the value"))
+
+(deftest selector-with-two-heads
+  (is (= [[":a :b"]] (map :selector (findings "(defclass tile-tone [] [:a :b {:opacity 0.5}])")))
+      "every selector is in the path"))
+
+(deftest nested-parentheses-stay-in-one-part
+  (is (empty? (found-values "(defclass tile-tone [] {:opacity \"0 calc((1) + 2)\"})"
+                            (update-in entries [0 :allow] conj "calc((1) + 2)")))
+      "listed function is one part"))
+
+(deftest component-by-full-name
+  (is (= ["0.45"] (found-values "(defn wait [] [app.glyphs/spinner {:opacity 0.45}])" component-entries))
+      "full namespace needs no require"))
+
+(deftest undeclared-alias-left-alone
+  (is (empty? (found-values "(defn wait [] [nowhere/spinner {:opacity 0.45}])" (assoc-in entries [0 :components] '#{nowhere/spinner})))
+      "unknown alias names no component"))
+
+(deftest all-components-in-data-map
+  (is (= ["0.45"] (hiccup-values {:components :all} "(def stage->symbol {:waiting {:icon [glyphs/spinner {:opacity 0.45}]}})"))
+      "component in a data map is read"))
+
+(deftest components-mixed-set-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":components must be"
+                        (style-values/make-group (assoc-in entries [0 :components] '#{app.glyphs/spinner spinner})))
+      "every component has a namespace"))
+
+(deftest nested-props-mixed-set-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":nested-props must be"
+                        (style-values/make-group (assoc-in entries [0 :nested-props] #{:icon-props "icon-props"})))
+      "every nested prop is a keyword"))
+
+(deftest icon-font-character
+  (is (= ["\"\\ue900\"" "\"\\ue000\""] (concat (values "\"\\ue900\"") (values "\"\\ue000\"")))
+      "private-use character is text"))
+
+(deftest string-call-with-many-arguments
+  (is (empty? (values (str "(str " (str/join " " (repeat 9000 "level")) ")")))
+      "number of arguments has no limit"))
+
+(deftest string-call-symbol-is-not-text
+  (is (= ["(str tokens/border-2)"]
+         (found-values "(defclass tone [] {:opacity (str tokens/border-2)})" (update-in entries [0 :allow] conj "\\ue000")))
+      "symbol never equals a listed text"))
+
+(deftest string-call-literal-text
+  (is (= ["(str nil \"0.5\")" "(str true)" "(str 1.5)"]
+         (mapcat values ["(str 0x01)" "(str 1.0)" "(str nil \"0.5\")" "(str true)" "(str 1.5)"]))
+      "literals have the text that ClojureScript prints"))
+
+(deftest fallback-with-quotes-and-escapes
+  (is (empty? (found-values "(defclass tone [] {:opacity \"var(--x, 'a)b c')\"} [:a {:opacity \"var(--a\\\\ b, 1)\"}])"
+                            (update-in entries [0 :allow] conj "'a)b c'")))
+      "quoted parenthesis and escaped space are text"))
+
+(deftest fallback-with-comma
+  (is (empty? (found-values "(defclass tone [] {:opacity \"var(--x, a, b)\"})" (update-in entries [0 :allow] conj "a, b")))
+      "fallback is everything after the first comma"))
+
+(deftest two-variables-without-space
+  (is (= ["\"var(--a, 0)var(--b, 0)\""] (values "\"var(--a, 0)var(--b, 0)\""))
+      "two joined calls are not one call"))
+
+(deftest conditional-child-is-no-props-map
+  (is (= ["0.6"] (hiccup-values {:components :all} "(defn view [p] [glyphs/panel (when p [:span {:opacity 0.3 :style {:opacity 0.6}}])])"))
+      "child element is read once and as itself"))
+
+(deftest named-component-in-event-left-alone
+  (is (empty? (glyph-values "(defn save [] (re-frame.core/dispatch [spinner {:opacity 0.5}]))"))
+      "event payload is data"))
+
+(deftest named-component-in-declaration
+  (is (= 1 (count (found-values "(defclass tone [] [app.glyphs/spinner {:opacity 0.5}])" component-entries)))
+      "value in a declaration is reported once"))
+
+(deftest qualified-binding-left-alone
+  (is (empty? (hiccup-values {:components :all} "(defn view [] (binding [glyphs/*options* {:opacity 0.5}] 1))"))
+      "binding vector is no element"))
+
+(deftest local-component-inline-style
+  (is (= ["0.5"] (found-values "(defn render [component] [component {:style {:opacity 0.5}}])"))
+      "style prop needs no known component"))
+
+(deftest def-used-before-local-of-same-name
+  (is (= ["0.5"] (found-values "(def faint {:opacity 0.5})\n(defn view [] (let [element [:div {:style faint}] faint {}] element))"))
+      "later binding does not hide the def"))
+
+(deftest namespaced-props-left-alone
+  (is (empty? (hiccup-values {:components :all
+                              :nested-props #{:icon}}
+                             "(defn view [] [glyphs/panel {:chart/style {:opacity 0.5} :chart/icon {:opacity 0.5} :chart/opacity 0.5}])"))
+      "prop with a namespace is data"))
+
+(deftest global-style-uses-shared-style
+  (is (= ["0.5"] (found-values "(def faint {:opacity 0.5})\n(defglobal page [:body faint])"))
+      "first selector is no parameter list"))
+
+(deftest nested-shared-style-keeps-its-entry
+  (is (= ["0.5"]
+         (found-values "(def shade {:opacity 0.5 :width 0.7})\n(defn view [] [:span {:icon {:style shade}}])"
+                       [(assoc (first entries) :nested-props #{:icon})
+                        {:properties #{:width}
+                         :allow #{}
+                         :message "Use a token."}]))
+      "shared style is read for the entry that reached it"))
+
+(deftest literal-with-line-break-keeps-its-text
+  (is (= ["\"a\n b\""] (values "\"a\n b\""))
+      "value text of a literal is the source"))
+
+(deftest selector-call-before-map-stays-in-path
+  (is (= [[":a (when p :b)"]] (map :selector (findings "(defclass tone [p] [:a (when p :b) {:opacity 0.5}])")))
+      "path of a map written in the vector holds every form before it"))
+
+(deftest redefined-shared-style-left-alone
+  (is (empty? (found-values "(def faint {:opacity 0.5})\n(def faint {})\n(defclass tone [] faint)"))
+      "name with two defs is ambiguous"))
+
+(deftest renamed-merge-props
+  (is (= ["0.5"] (found-values "(ns app.core (:require [reagent.core :refer [merge-props] :rename {merge-props combine}]))\n(defn view [props] [:div (combine props {:style {:opacity 0.5}})])"))
+      "renamed Reagent call is followed"))
+
+(deftest threaded-merge-props
+  (is (= ["0.5"] (found-values "(defclass tone [] (-> {} (reagent.core/merge-props {:opacity 0.5})))"))
+      "merge-props step is read"))
+
+(deftest other-at-rules
+  (is (= ["0.6" "0.7"] (found-values "(defclass tone [] (at-supports {:opacity 0.2} {:opacity 0.6}) (at-container {:opacity 0.2} {:opacity 0.7}))"))
+      "bodies are read and conditions are not"))
+
+(deftest escaped-space-stays-in-its-part
+  (is (empty? (found-values "(defclass tone [] {:opacity \"0 a\\\\ b\"})" (update-in entries [0 :allow] conj "a\\ b")))
+      "escape keeps the next character in the part"))
+
+(deftest other-function-has-no-fallback
+  (is (= ["\"url(--x, 0)\""] (values "\"url(--x, 0)\""))
+      "only var has a fallback"))
+
+(deftest variable-name-starts-with-two-dashes
+  (is (= ["\"var(x, 0)\""] (values "\"var(x, 0)\""))
+      "other name makes no variable"))
+
+(deftest shared-block-that-looks-like-an-element
+  (is (= ["0.5"] (found-values "(def tag :a)\n(def block [tag {:opacity 0.5}])\n(defclass link [] block)" (assoc-in entries [0 :components] :all)))
+      "value is reported once"))
+
+(deftest renamed-declaration-with-symbol-selector
+  (is (= ["0.5"] (found-values "(ns app.core (:require [spade.core :refer [defclass] :rename {defclass css}]))\n(def tag :a)\n(css link [] [tag {:opacity 0.5}])" (assoc-in entries [0 :components] :all)))
+      "value is reported once"))
+
+(deftest for-let-bindings-left-alone
+  (is (empty? (found-values "(defn view [xs] (for [x xs :let [options {:style {:opacity 0.5}}]] options))"))
+      "bindings after :let are no element"))
+
+(deftest local-component-with-all
+  (is (= ["0.5"] (hiccup-values {:components :all} "(defn view [component] [component {:opacity 0.5}])"))
+      "component passed as an argument is a component"))
+
+(deftest string-call-number-text
+  (is (= ["(str 1e-2)"] (values "(str 1e-2)"))
+      "number off the list is reported"))
+
+(deftest string-call-number-text-on-list
+  (is (empty? (found-values "(defclass tone [] {:opacity (str 1e-2)} [:a {:opacity (str 0.0)}] [:b {:opacity (str ::auto)}])"
+                            (update-in entries [0 :allow] conj 0.01)))
+      "number has its plain text and an auto-resolved keyword is unknown"))
