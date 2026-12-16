@@ -308,9 +308,14 @@
                                 [(assoc (first entries) :allow #{})])))
       "empty allow list reports every checked value"))
 
-(deftest no-config
-  (is (empty? (findings "(defclass whisper-tone [] {:opacity 0.5})" nil))
-      "unconfigured group gives no finding"))
+(deftest no-config-registers-no-handler
+  (is (= {} (group/parse-handlers (style-values/make-group)))
+      "unconfigured group reads no file"))
+
+(deftest nil-config-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":style-values must be a vector"
+                        (style-values/make-group nil))
+      "explicit nil is a malformed shape"))
 
 (deftest empty-config
   (is (empty? (findings "(defclass whisper-tone [] {:opacity 0.5})" []))
@@ -498,8 +503,13 @@
   (let [exit (atom nil)
         out (with-out-str
               (binding [*err* (java.io.StringWriter.)]
-                (with-redefs [core/exit! (fn [_ code] (reset! exit code))]
-                  (apply core/-main args))))]
+                (with-redefs [core/exit! (fn [_ code]
+                                           (reset! exit code)
+                                           (throw (ex-info "exit" {::exit true})))]
+                  (try
+                    (apply core/-main args)
+                    (catch clojure.lang.ExceptionInfo e
+                      (when-not (::exit (ex-data e)) (throw e)))))))]
     {:exit @exit
      :out out}))
 
@@ -528,6 +538,28 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #":style-values must be a vector"
                           (core/-main "--only" "style-values" "--list-rules"))
         "cli stops before running with an invalid config")))
+
+(deftest explicit-nil-config-stops-cli
+  (with-redefs [baseline/read-config (constantly {:style-values nil})]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #":style-values must be a vector"
+                          (core/-main "--only" "style-values" "--list-rules"))
+        "explicit nil reaches the config check")))
+
+(def ^:private styled-projects
+  ["test-projects/style-values-app/src" "test-projects/spade-selector-app/src" "test-projects/re-frame-spade-app/src"])
+
+(deftest configured-test-projects-report-values
+  (with-redefs [baseline/read-config (constantly {:style-values entries})]
+    (is (str/includes? (:out (apply run-main "--only" "style-values" styled-projects)) "unlisted-style-value")
+        "projects hold unlisted values")))
+
+(deftest unconfigured-test-projects-report-nothing
+  (with-redefs [baseline/read-config (constantly {})]
+    (let [{:keys [exit out]} (apply run-main "--only" "style-values" styled-projects)]
+      (is (= 0 exit)
+          "run succeeds")
+      (is (not (str/includes? out "unlisted-style-value"))
+          "no value is reported without config"))))
 
 (deftest list-rules-shows-style-values
   (with-redefs [baseline/read-config (constantly {})]
@@ -572,3 +604,40 @@
   (is (= ["whisper-tone"]
          (mapv :top-level (findings "(defclass ^:private whisper-tone [] {:opacity 0.5})")))
       "declaration name excludes its metadata"))
+
+(deftest discarded-form-before-value
+  (is (= ["0.5"] (values "#_0.4 0.5"))
+      "value after a discarded form is read"))
+
+(deftest discarded-form-before-key
+  (is (= ["0.5"] (mapv :value (findings "(defclass whisper-tone [] {#_:color :opacity 0.5})")))
+      "key after a discarded form is read"))
+
+(deftest discarded-form-in-case
+  (is (empty? (values "(case level #_:old 0.5 1)"))
+      "discarded form does not turn a case constant into a result"))
+
+(deftest discarded-form-in-if
+  (is (= ["0.4"] (values "(if #_0.5 hushed? 0.4 1)"))
+      "discarded form does not shift the results"))
+
+(deftest discarded-form-before-declaration-name
+  (is (= ["whisper-tone"] (mapv :top-level (findings "(defclass #_old whisper-tone [] {:opacity 0.5})")))
+      "name after a discarded form is recorded"))
+
+(defn- selector-paths [block]
+  (->> (str "(defclass tile-tone [] [:section " block " [:a {:opacity 0.5}]])")
+       findings
+       (mapv :selector)))
+
+(deftest selector-path-excludes-namespaced-map
+  (is (= [[":section" ":a"]] (selector-paths "#:css{\"color\" :red}"))
+      "namespaced sibling map stays out of the path"))
+
+(deftest selector-path-excludes-annotated-map
+  (is (= [[":section" ":a"]] (selector-paths "^:wide {:color :red}"))
+      "sibling map with metadata stays out of the path"))
+
+(deftest selector-path-excludes-discarded-form
+  (is (= [[":section" ":a"]] (selector-paths "#_:old"))
+      "discarded form stays out of the path"))

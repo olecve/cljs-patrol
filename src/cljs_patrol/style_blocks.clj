@@ -35,7 +35,8 @@
        reverse
        (mapv #(->> %
                    selector-head
-                   (take-while (fn [head] (not= :vector (z/tag head))))
+                   (take-while (fn [head] (not (contains? #{:vector :namespaced-map :meta} (z/tag head)))))
+                   (remove (fn [head] (= :uneval (z/tag head))))
                    (map parser/raw)
                    (str/join " ")))))
 

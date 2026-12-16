@@ -52,7 +52,7 @@
    reagent/group
    typography/group
    (colors/make-group (:colors config) (get-in config [:tests :paths]))
-   (style-values/make-group (:style-values config))
+   (style-values/make-group (get config :style-values []))
    (focus-ring/make-group (get config :focus-ring))
    (forbid-props/make-group (get config :forbid-props))
    (a11y/make-group (get config :a11y))

@@ -34,7 +34,7 @@
   (if (= :list (z/tag loc))
     (let [resolved (heads/resolve-head loc ns-info branches bound?)
           written (some-> loc z/down parser/sym-name)
-          args (rest (parser/child-locs loc))]
+          args (rest (parser/written-child-locs loc))]
       (when (and resolved (= written (name resolved)))
         (mapcat #(results % ns-info bound?)
                 (case (name resolved)
@@ -60,7 +60,7 @@
                            (mapcat #(heads/binding-names (z/node (:params %))))
                            set)]
          {:keys [map-loc]} (style-blocks/style-maps form)
-         [key value] (partition 2 (parser/child-locs map-loc))
+         [key value] (partition 2 (parser/written-child-locs map-loc))
          :let [property (property-name key)
                entry (get entries property)]
          :when entry
@@ -70,7 +70,7 @@
          :let [[row col] (parser/position result)]]
      {:type :unlisted-style-value
       :kw property
-      :top-level (some-> form parser/declared-name-loc parser/sym-name)
+      :top-level (some-> form parser/written-child-locs second heads/unwrap-meta parser/sym-name)
       :selector (style-blocks/selector-path map-loc)
       :value (parser/raw result)
       :form (parser/raw result)
@@ -115,9 +115,9 @@
     (assoc entry :allow (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) allow))))
 
 (defn make-group
-  ([] (make-group nil))
+  ([] (make-group []))
   ([config]
-   (when-not (or (nil? config) (vector? config))
+   (when-not (vector? config)
      (invalid-config "must be a vector of entries" config))
    (let [entries (mapv read-entry config)
          properties (mapcat :properties entries)]

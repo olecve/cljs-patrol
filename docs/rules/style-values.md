@@ -119,6 +119,9 @@ core macro is left alone.
 - Symbols without a namespace, including locals, referred tokens and definitions of the same file.
 - Symbols whose namespace has no dot and is not a declared alias.
 - `nil`, booleans, collections and calls other than the listed core branches, such as `(str "4px")`.
+- Declarations and values with metadata, such as `^:generated (defclass …)` or `{:opacity ^number (when shown? 0.5)}`.
+- A branch form in a `defglobal` whose first selector calls the same core macro, such as
+  `[(when dark? :body) {:opacity (when shown? 0.5)}]`.
 - Properties with no config entry, and Garden `.clj` files.
 
 Use `--baseline-write` to record existing findings and `--baseline` to block new values. The identity holds the file,
