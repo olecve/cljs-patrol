@@ -1,7 +1,7 @@
 ---
 id: CP-0157
 title: "a11y: follow an id that a root component gives to its trigger"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-16T14:55:00Z"
 labels:

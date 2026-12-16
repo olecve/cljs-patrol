@@ -1136,3 +1136,98 @@
                                   (defprotocol P (run [this shell]))"})]
     (is (empty? (get-in result [:results :empty-interactive-element]))
         "protocol parameter declaration does not count as live use of private shell")))
+
+(def ^:private trigger-config
+  {:component-aliases {'example.ui/input :input
+                       'example.ui/trigger {:tag :combobox
+                                            :id-from 'example.ui/root}}
+   :label-components {'example.ui/field :label}})
+
+(defn- unnamed-forms [source]
+  (let [{:keys [results]} (temp-project/run-group
+                           (a11y/make-group trigger-config)
+                           {"app/view.cljs" (str "(ns app.view (:require [example.ui :as ui]))\n" source)})]
+    (->> results :missing-accessible-name (mapv :form))))
+
+(deftest native-form-control-without-name-is-reported
+  (doseq [form ["[:input {:placeholder \"City\"}]"
+                "[:input {:type \"range\" :min 0 :max 10}]"
+                "[:input {:type \"checkbox\"}]"
+                "[:input {:type :checkbox :checked on?}]"
+                "[:input {:type \"file\" :accept \".csv\"}]"
+                "[:input {:type \"text\" :style {:display \"block\"}}]"
+                "[:select {:value size} [:option \"S\"]]"
+                "[:select [:option \"S\"]]"
+                "[:textarea {:rows 3}]"
+                "[ui/input {:size 3}]"]]
+    (is (= [form] (unnamed-forms (str "(defn view [on? size] [:div " form "])")))
+        form)))
+
+(deftest named-form-control-is-left-alone
+  (doseq [form ["[:input {:aria-label \"City\" :type \"text\"}]"
+                "[:input {:title \"City\" :type \"text\"}]"
+                "[:select {:aria-labelledby \"size\"} [:option \"S\"]]"
+                "[:label \"City\" [:input {:type \"text\"}]]"
+                "[:div [:label {:for \"city\"} \"City\"] [:input {:id \"city\" :type \"text\"}]]"
+                "[:input {:id id :type \"text\"}]"
+                "[ui/field {:label \"City\"} [:input {:type \"text\"}]]"
+                "[:input (merge {:type \"text\"} props)]"
+                "[:input props]"]]
+    (is (empty? (unnamed-forms (str "(defn view [id props] [:div " form "])")))
+        form)))
+
+(deftest form-control-no-label-names-is-left-alone
+  (doseq [form ["[:input {:type \"hidden\" :value token}]"
+                "[:input {:type \"submit\" :value \"Save\"}]"
+                "[:input {:type \"SUBMIT\" :value \"Save\"}]"
+                "[:input {:type :button :value \"Save\"}]"
+                "[:input {:type kind}]"
+                "[:input {:type \"text\" :aria-hidden true}]"
+                "[:input {:type \"text\" :hidden true}]"
+                "[:div {:hidden true} [:input {:type \"text\"}]]"
+                "[:input {:type \"file\" :style {:display \"none\"}}]"
+                "[:select {:value 1 :style {:display :none}} [:option \"S\"]]"
+                "[:input {:type \"file\" :class (hidden-style)}]"
+                "[:input.hidden {:type :file}]"]]
+    (is (empty? (unnamed-forms (str "(defn view [token kind] [:div " form "])")))
+        form)))
+
+(deftest form-control-tag-in-data-is-left-alone
+  (doseq [source ["(defn shared [] (list [:input {:width \"100%\"}] [:select {:color :red}]))"
+                  "(defn shared [] (list [:input {:width 1} [:&:hover {:color :red}]]))"
+                  "(defn schema [] [:map [:input {:optional true} :string] [:select {:min 1} :int]])"
+                  "(defn read-size [db] (get-in db [:select :value]))"
+                  "(defn path [] [:input])"
+                  "(defn entry [] [:input {}])"]]
+    (is (empty? (unnamed-forms source)) source)))
+
+(deftest form-control-id-no-label-points-at-is-reported
+  (is (= ["[:input {:id \"city\" :type \"text\"}]"]
+         (unnamed-forms "(defn view [] [:input {:id \"city\" :type \"text\"}])"))))
+
+(deftest id-from-root-names-the-trigger
+  (doseq [form ["[:div [:label {:for \"size\"} \"Size\"] [ui/root {:id \"size\"} [ui/trigger {:class \"c\"}]]]"
+                "[:div [:label {:for \"size\"} \"Size\"] [ui/root {:id \"size\"} [:div [ui/trigger]]]]"
+                "[ui/root {:id id} [ui/trigger {:class \"c\"}]]"
+                "[ui/root {:id id} [ui/trigger]]"
+                "[ui/root (assoc props :id id) [ui/trigger]]"
+                "[ui/root (merge {:value 1} props) [ui/trigger]]"
+                "[ui/root props [ui/trigger]]"]]
+    (is (empty? (unnamed-forms (str "(defn view [id props] " form ")")))
+        form)))
+
+(deftest trigger-its-root-gives-no-label-is-reported
+  (doseq [form ["[ui/root {:value 1} [ui/trigger]]"
+                "[ui/root [ui/trigger]]"
+                "[ui/root {:id \"size\"} [ui/trigger]]"
+                "[ui/root {:id id} [ui/root {:value 1} [ui/trigger]]]"
+                "[:div {:id id} [ui/trigger]]"]]
+    (is (= ["[ui/trigger]"] (unnamed-forms (str "(defn view [id] " form ")")))
+        form)))
+
+(deftest make-group-id-from-test
+  (doseq [id-from [:root "my.ui/root" 'root]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #":id-from must be a fully qualified symbol"
+                          (a11y/make-group {:component-aliases {'my.ui/trigger {:id-from id-from
+                                                                                :tag :combobox}}}))
+        (pr-str id-from))))
