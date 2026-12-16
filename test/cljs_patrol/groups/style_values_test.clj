@@ -984,7 +984,7 @@
       "full namespace needs no require"))
 
 (deftest undeclared-alias-left-alone
-  (is (empty? (hiccup-values {:components :all} "(defn wait [] [nowhere/spinner {:opacity 0.45}])"))
+  (is (empty? (found-values "(defn wait [] [nowhere/spinner {:opacity 0.45}])" (assoc-in entries [0 :components] '#{nowhere/spinner})))
       "unknown alias names no component"))
 
 (deftest all-components-in-data-map
@@ -1110,3 +1110,28 @@
 (deftest variable-name-starts-with-two-dashes
   (is (= ["\"var(x, 0)\""] (values "\"var(x, 0)\""))
       "other name makes no variable"))
+
+(deftest shared-block-that-looks-like-an-element
+  (is (= ["0.5"] (found-values "(def tag :a)\n(def block [tag {:opacity 0.5}])\n(defclass link [] block)" (assoc-in entries [0 :components] :all)))
+      "value is reported once"))
+
+(deftest renamed-declaration-with-symbol-selector
+  (is (= ["0.5"] (found-values "(ns app.core (:require [spade.core :refer [defclass] :rename {defclass css}]))\n(def tag :a)\n(css link [] [tag {:opacity 0.5}])" (assoc-in entries [0 :components] :all)))
+      "value is reported once"))
+
+(deftest for-let-bindings-left-alone
+  (is (empty? (found-values "(defn view [xs] (for [x xs :let [options {:style {:opacity 0.5}}]] options))"))
+      "bindings after :let are no element"))
+
+(deftest local-component-with-all
+  (is (= ["0.5"] (hiccup-values {:components :all} "(defn view [component] [component {:opacity 0.5}])"))
+      "component passed as an argument is a component"))
+
+(deftest string-call-number-text
+  (is (= ["(str 1e-2)"] (values "(str 1e-2)"))
+      "number off the list is reported"))
+
+(deftest string-call-number-text-on-list
+  (is (empty? (found-values "(defclass tone [] {:opacity (str 1e-2)} [:a {:opacity (str 0.0)}] [:b {:opacity (str ::auto)}])"
+                            (update-in entries [0 :allow] conj 0.01)))
+      "number has its plain text and an auto-resolved keyword is unknown"))

@@ -186,8 +186,7 @@ core macro is left alone.
 - Symbols whose namespace has no dot and is not a declared alias.
 - `nil`, booleans, collections and calls other than the listed core branches and `str`.
 - Declarations and values with metadata, such as `^:generated (defclass …)` or `{:opacity ^number (when shown? 0.5)}`.
-- A branch form in a `defglobal` whose first selector calls the same core macro, such as
-  `[(when dark? :body) {:opacity (when shown? 0.5)}]`.
+- A call in the first block of a `defglobal`, such as `(defglobal page [:body (merge {:opacity 0.5})])`.
 - Properties with no config entry, and Garden `.clj` files.
 
 Use `--baseline-write` to record existing findings and `--baseline` to block new values. The identity holds the file,

@@ -67,17 +67,23 @@
       (when (called-core-name loc ns-info '#{cljs.core/str} bound?) [loc]))
     [loc]))
 
+(defn- printed-number
+  "Return the text JavaScript prints for a number, or nil where it can use an exponent."
+  [value]
+  (let [exact (bigdec value)]
+    (when (or (zero? exact) (<= 1e-6M (abs exact) 1e15M))
+      (.toPlainString (.stripTrailingZeros exact)))))
+
 (defn- printed-literal
-  "Return the text ClojureScript's `str` gives for a literal, or nil for any other form."
+  "Return the text ClojureScript's `str` gives for a literal, or nil for a form whose text is not known here."
   [loc]
-  (let [value (literal loc)]
+  (let [value (literal loc)
+        source (parser/raw loc)]
     (cond
-      (= "nil" (parser/raw loc)) ""
-      (string? value) value
-      (integer? value) (str value)
-      (and (float? value) (== value (Math/rint value)) (< (abs value) 1e15)) (str (long value))
-      (number? value) (parser/raw loc)
-      (or (boolean? value) (keyword? value) (char? value)) (str value))))
+      (= "nil" source) ""
+      (number? value) (printed-number value)
+      (str/starts-with? source "::") nil
+      (or (string? value) (boolean? value) (keyword? value) (char? value)) (str value))))
 
 (defn- trim-important
   "Drop a trailing `!important` from the last text of a value's items."
@@ -145,7 +151,7 @@
              (= \) (peek part)))
     (let [[variable & after] (split-items (subvec part 4 (dec (count part))) #{\,})]
       (when (and (seq after) (some-> (items->text variable) (str/starts-with? "--")))
-        (vec (rest (mapcat #(cons \, %) after)))))))
+        (->> after (mapcat #(cons \, %)) rest vec)))))
 
 (defn- allowed?
   "True when a value is on the list, or each of its parts is.
@@ -365,10 +371,10 @@
           (when (some-> (namespace value) (str/includes? ".")) value)
           (when-not (namespace value) (symbol (:ns-name ns-info) (name value)))))))
 
-(defn- checks-component? [{:keys [components]} full-name]
-  (and full-name
-       (or (= :all components)
-           (contains? components full-name)
+(defn- names-component? [{:keys [components]} full-name]
+  (and (set? components)
+       full-name
+       (or (contains? components full-name)
            (contains? components (symbol (namespace full-name) "*")))))
 
 (defn- enclosing-top-level [loc]
@@ -381,11 +387,15 @@
   #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first" "binding" "with-redefs"
     "with-open" "with-let" "with-local-vars" "doseq" "for" "dotimes" "go-loop"})
 
-(defn- binding-vector? [loc]
+(defn- binding-vector?
+  "True for the bindings of a form such as `let`, and for those after `:let` in a `for` or `doseq`."
+  [loc]
   (let [form (z/up loc)]
-    (and (= :list (some-> form z/tag))
-         (contains? binding-heads (parser/sym-name (z/down form)))
-         (identical? (z/node loc) (some-> form parser/written-child-locs second z/node)))))
+    (case (some-> form z/tag)
+      :list (and (contains? binding-heads (parser/sym-name (z/down form)))
+                 (identical? (z/node loc) (some-> form parser/written-child-locs second z/node)))
+      :vector (= :let (some-> loc z/left literal))
+      false)))
 
 (defn- element-head
   "Return the head of a vector that can be an element with props, or nil.
@@ -424,13 +434,12 @@
 
 (defn- prop-usages
   "Return the findings and style uses in an element's props, as `:named` for a component in a set and `:hiccup` for the rest."
-  [entries parts component-name context]
-  (let [checked-by (fn [components?]
-                     (into {} (filter (fn [[_ entry]]
-                                        (and (components? (:components entry)) (checks-component? entry component-name)))
-                                      entries)))]
-    {:named (findings (checked-by set?) parts context)
-     :hiccup (concat (findings (checked-by #{:all}) parts context)
+  [entries parts head context]
+  (let [component-name (component (z/up head) (:ns-info context))
+        entries-where (fn [checked?] (into {} (filter (comp checked? val)) entries))]
+    {:named (findings (entries-where #(names-component? % component-name)) parts context)
+     :hiccup (concat (when (symbol? (literal head))
+                       (findings (entries-where #(= :all (:components %))) parts context))
                      (mapcat (fn [[nested-props same-props]]
                                (let [nested (nested-style-parts parts nested-props context)]
                                  (concat (findings (into {} same-props) nested context)
@@ -446,7 +455,7 @@
                    :top-level (enclosing-top-level loc)}
           parts (prop-pairs (second (parser/written-child-locs loc)) [(parser/raw head)] context)]
       (when (seq parts)
-        (let [{:keys [named hiccup]} (prop-usages entries parts (component loc ns-info) context)]
+        (let [{:keys [named hiccup]} (prop-usages entries parts head context)]
           (when (or (seq named) (seq hiccup))
             (let [enclosing (hiccup/enclosing-forms loc)
                   rendered? (and (not-any? enclosing [:unrendered :style-decl :ns])
@@ -473,9 +482,14 @@
                    (into found (filter #(or (nil? property) (= property (:kw %)))) (mapcat :findings definitions)))))
         found))))
 
-(defn- unlisted-values [usages]
-  (->> (shared-findings usages)
-       (concat (filter #(= :unlisted-style-value (:type %)) usages))
+(defn- unlisted-values
+  "Return every finding once. A vector in a style can also look like an element, and then both readers report its value."
+  [usages]
+  (->> (concat (filter #(= :unlisted-style-value (:type %)) usages)
+               (shared-findings usages))
+       (group-by (juxt :file :row :col :kw))
+       vals
+       (map #(apply min-key (comp count :selector) %))
        (sort-by (juxt :file :row :col))
        vec))
 

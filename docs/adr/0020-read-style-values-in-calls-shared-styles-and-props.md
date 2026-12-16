@@ -114,9 +114,10 @@ part that is one `var(--name, fallback)` call counts as its fallback, which can 
 `var(--name)` without a fallback is reported, unless it is on the list.
 
 **A string built by `str`.** The rule joins the literal arguments of a core `str` call and checks the parts of the text.
-An argument that is a symbol with a namespace counts as that symbol when it is a full part or a full fallback. A literal
-has the text that ClojureScript prints, so `(str 1.0)` is `"1"` and `(str nil)` is empty. A part that joins text with a
-local, a call or a symbol, such as `(str size "px")`, is unknown and is left alone.
+An argument that is a symbol with a namespace counts as that symbol when it is a full part or a full fallback. A number,
+string, keyword, character, boolean or `nil` has the text that ClojureScript prints, so `(str 1.0)` is `"1"` and
+`(str nil)` is empty. A part that joins text with a local, a call or a symbol, such as `(str size "px")`, is unknown and
+is left alone.
 
 **Baseline identity.** The fields stay the same. For a shared style, the name is the name of the `def`. For a prop, the
 selector holds the element head, and `:style` for an inline style. A value that the rule already reported keeps its
@@ -161,6 +162,9 @@ Rejected because the list then grows with each variable, and the entry says noth
 - A project that uses the rule can need a baseline refresh after the upgrade. The release notes must say so.
 - These values are still not checked: a value from a local or an unknown call, text joined with one, such as
   `(str size "px")`, a prop that the config does not name, a form with `#_` before its head, and Garden `.clj` files.
+- The rule does not model every odd form. It can miss a call in the first block of a `defglobal`, a string key of a
+  component prop, and a namespaced map literal. It can report a Hiccup-shaped vector that is a lookup key or a `case`
+  constant, and a shared style whose name gets a second `def` inside another form.
 - The shared Hiccup check reads a vector in `(quote …)`, `#js` or `comment` as an element. CP-0155 covers it for every
   rule.
 
