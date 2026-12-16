@@ -83,16 +83,16 @@ stays unread.
 
 - **A name in a style position.** A symbol there can name a `def` in the same file or in another file of the run. The
   rule reads the value of that `def` with the same list of forms, and follows names in it too. It reports the value
-  once, at the `def`. A `def` that no style uses is data and is not reported. A local with the same name is not
-  followed.
+  once, at the `def`. A `def` that no style uses is data and is not reported. A name with more than one `def` in a file
+  is ambiguous and is not read. A local with the same name is not followed.
 - **The `:style` prop of a Hiccup element.** The element has a known HTML or SVG tag or a symbol as its head. The shared
   Hiccup checks exclude quoted forms, re-frame event vectors and data `def` vectors.
 - **A prop that the config names.** The rule cannot know which props a component passes to its style, so the config says
   it. An entry takes two optional keys. The rule then reads the literal props map, or a call from the list above.
   - `:components` says whose own props count: a non-empty set of symbols with a namespace, where `app.glyphs/*` names
     every component of a namespace, or `:all` for every component. With a set, the rule also reads a component in a data
-    vector. With `:all`, the shared Hiccup checks apply, and a binding vector such as `[options {…}]` in a `let` is no
-    component. An attribute of an HTML or SVG tag is not a component prop.
+    vector. With `:all`, it does not. A binding vector, such as `[options {…}]` in a `let`, is no component, and an
+    attribute of an HTML or SVG tag is not a component prop.
   - `:nested-props` names the props that hold a props map for another component, such as `:icon-props`: a non-empty set
     of keywords without a namespace. They count on every element, to any depth, and so does a `:style` in them.
 
@@ -105,7 +105,8 @@ stays unread.
      :message "Use an app.tokens/opacity-* token."}]}
   ```
 
-  A prop that holds other data, such as `:options` of a chart, is not read, also with `:all`.
+  A prop that holds other data, such as `:options` of a chart, is not read, also with `:all`. A prop key with a
+  namespace is data.
 
 **The parts of a value.** A string passes when the whole text is on the list, or when each part is. The parts are
 separated by whitespace outside parentheses, so `"0 0"` passes when `0` is on the list, and `calc(…)` is one part. A
@@ -113,12 +114,14 @@ part that is one `var(--name, fallback)` call counts as its fallback, which can 
 `var(--name)` without a fallback is reported, unless it is on the list.
 
 **A string built by `str`.** The rule joins the literal arguments of a core `str` call and checks the parts of the text.
-An argument that is a symbol with a namespace counts as that symbol when it is a full part or a full fallback. A part
-that joins text with a local, a call or a symbol, such as `(str size "px")`, is unknown and is left alone.
+An argument that is a symbol with a namespace counts as that symbol when it is a full part or a full fallback. A literal
+has the text that ClojureScript prints, so `(str 1.0)` is `"1"` and `(str nil)` is empty. A part that joins text with a
+local, a call or a symbol, such as `(str size "px")`, is unknown and is left alone.
 
 **Baseline identity.** The fields stay the same. For a shared style, the name is the name of the `def`. For a prop, the
-selector holds the element head, and `:style` for an inline style. A call in a selector vector is not part of the
-selector path. The text of a `str` call has no line breaks.
+selector holds the element head, and `:style` for an inline style. A value that the rule already reported keeps its
+identity. A call that gives a style in a selector vector is not part of the selector path, unless the vector also holds
+a map or a block. The text of a `str` call has no line breaks.
 
 ## Options
 
@@ -157,7 +160,9 @@ Rejected because the list then grows with each variable, and the entry says noth
 - A config can drop its `var(…)` entries when the fallbacks are on the list.
 - A project that uses the rule can need a baseline refresh after the upgrade. The release notes must say so.
 - These values are still not checked: a value from a local or an unknown call, text joined with one, such as
-  `(str size "px")`, a prop that the config does not name, and Garden `.clj` files.
+  `(str size "px")`, a prop that the config does not name, a form with `#_` before its head, and Garden `.clj` files.
+- The shared Hiccup check reads a vector in `(quote …)`, `#js` or `comment` as an element. CP-0155 covers it for every
+  rule.
 
 ## Confirmation
 

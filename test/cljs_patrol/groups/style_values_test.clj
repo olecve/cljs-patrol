@@ -1004,3 +1004,109 @@
 (deftest icon-font-character
   (is (= ["\"\\ue900\"" "\"\\ue000\""] (concat (values "\"\\ue900\"") (values "\"\\ue000\"")))
       "private-use character is text"))
+
+(deftest string-call-with-many-arguments
+  (is (empty? (values (str "(str " (str/join " " (repeat 9000 "level")) ")")))
+      "number of arguments has no limit"))
+
+(deftest string-call-symbol-is-not-text
+  (is (= ["(str tokens/border-2)"]
+         (found-values "(defclass tone [] {:opacity (str tokens/border-2)})" (update-in entries [0 :allow] conj "\\ue000")))
+      "symbol never equals a listed text"))
+
+(deftest string-call-literal-text
+  (is (= ["(str nil \"0.5\")" "(str true)" "(str 1.5)"]
+         (mapcat values ["(str 0x01)" "(str 1.0)" "(str nil \"0.5\")" "(str true)" "(str 1.5)"]))
+      "literals have the text that ClojureScript prints"))
+
+(deftest fallback-with-quotes-and-escapes
+  (is (empty? (found-values "(defclass tone [] {:opacity \"var(--x, 'a)b c')\"} [:a {:opacity \"var(--a\\\\ b, 1)\"}])"
+                            (update-in entries [0 :allow] conj "'a)b c'")))
+      "quoted parenthesis and escaped space are text"))
+
+(deftest fallback-with-comma
+  (is (empty? (found-values "(defclass tone [] {:opacity \"var(--x, a, b)\"})" (update-in entries [0 :allow] conj "a, b")))
+      "fallback is everything after the first comma"))
+
+(deftest two-variables-without-space
+  (is (= ["\"var(--a, 0)var(--b, 0)\""] (values "\"var(--a, 0)var(--b, 0)\""))
+      "two joined calls are not one call"))
+
+(deftest conditional-child-is-no-props-map
+  (is (= ["0.6"] (hiccup-values {:components :all} "(defn view [p] [glyphs/panel (when p [:span {:opacity 0.3 :style {:opacity 0.6}}])])"))
+      "child element is read once and as itself"))
+
+(deftest named-component-in-event-left-alone
+  (is (empty? (glyph-values "(defn save [] (re-frame.core/dispatch [spinner {:opacity 0.5}]))"))
+      "event payload is data"))
+
+(deftest named-component-in-declaration
+  (is (= 1 (count (found-values "(defclass tone [] [app.glyphs/spinner {:opacity 0.5}])" component-entries)))
+      "value in a declaration is reported once"))
+
+(deftest qualified-binding-left-alone
+  (is (empty? (hiccup-values {:components :all} "(defn view [] (binding [glyphs/*options* {:opacity 0.5}] 1))"))
+      "binding vector is no element"))
+
+(deftest local-component-inline-style
+  (is (= ["0.5"] (found-values "(defn render [component] [component {:style {:opacity 0.5}}])"))
+      "style prop needs no known component"))
+
+(deftest def-used-before-local-of-same-name
+  (is (= ["0.5"] (found-values "(def faint {:opacity 0.5})\n(defn view [] (let [element [:div {:style faint}] faint {}] element))"))
+      "later binding does not hide the def"))
+
+(deftest namespaced-props-left-alone
+  (is (empty? (hiccup-values {:components :all
+                              :nested-props #{:icon}}
+                             "(defn view [] [glyphs/panel {:chart/style {:opacity 0.5} :chart/icon {:opacity 0.5} :chart/opacity 0.5}])"))
+      "prop with a namespace is data"))
+
+(deftest global-style-uses-shared-style
+  (is (= ["0.5"] (found-values "(def faint {:opacity 0.5})\n(defglobal page [:body faint])"))
+      "first selector is no parameter list"))
+
+(deftest nested-shared-style-keeps-its-entry
+  (is (= ["0.5"]
+         (found-values "(def shade {:opacity 0.5 :width 0.7})\n(defn view [] [:span {:icon {:style shade}}])"
+                       [(assoc (first entries) :nested-props #{:icon})
+                        {:properties #{:width}
+                         :allow #{}
+                         :message "Use a token."}]))
+      "shared style is read for the entry that reached it"))
+
+(deftest literal-with-line-break-keeps-its-text
+  (is (= ["\"a\n b\""] (values "\"a\n b\""))
+      "value text of a literal is the source"))
+
+(deftest selector-call-before-map-stays-in-path
+  (is (= [[":a (when p :b)"]] (map :selector (findings "(defclass tone [p] [:a (when p :b) {:opacity 0.5}])")))
+      "path of a map written in the vector holds every form before it"))
+
+(deftest redefined-shared-style-left-alone
+  (is (empty? (found-values "(def faint {:opacity 0.5})\n(def faint {})\n(defclass tone [] faint)"))
+      "name with two defs is ambiguous"))
+
+(deftest renamed-merge-props
+  (is (= ["0.5"] (found-values "(ns app.core (:require [reagent.core :refer [merge-props] :rename {merge-props combine}]))\n(defn view [props] [:div (combine props {:style {:opacity 0.5}})])"))
+      "renamed Reagent call is followed"))
+
+(deftest threaded-merge-props
+  (is (= ["0.5"] (found-values "(defclass tone [] (-> {} (reagent.core/merge-props {:opacity 0.5})))"))
+      "merge-props step is read"))
+
+(deftest other-at-rules
+  (is (= ["0.6" "0.7"] (found-values "(defclass tone [] (at-supports {:opacity 0.2} {:opacity 0.6}) (at-container {:opacity 0.2} {:opacity 0.7}))"))
+      "bodies are read and conditions are not"))
+
+(deftest escaped-space-stays-in-its-part
+  (is (empty? (found-values "(defclass tone [] {:opacity \"0 a\\\\ b\"})" (update-in entries [0 :allow] conj "a\\ b")))
+      "escape keeps the next character in the part"))
+
+(deftest other-function-has-no-fallback
+  (is (= ["\"url(--x, 0)\""] (values "\"url(--x, 0)\""))
+      "only var has a fallback"))
+
+(deftest variable-name-starts-with-two-dashes
+  (is (= ["\"var(x, 0)\""] (values "\"var(x, 0)\""))
+      "other name makes no variable"))
