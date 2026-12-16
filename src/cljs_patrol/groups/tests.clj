@@ -235,6 +235,46 @@
              (remove #(inside-any? % loc actual-nodes))
              first)))))
 
+(defn- asserted-condition
+  "Return the source of what the guard at loc tests, as an `is` form would assert it, or nil."
+  [loc]
+  (let [[head condition] (parser/written-child-locs loc)]
+    (when condition
+      (case (parser/sym-name head)
+        "when" (parser/normalize-form (parser/raw condition))
+        "when-not" (str "(not " (parser/normalize-form (parser/raw condition)) ")")
+        nil))))
+
+(def ^:private sequential-body-heads
+  "Forms whose body runs every form in turn."
+  #{"deftest" "deftest-" "do" "doseq" "let" "testing" "when" "when-let" "when-not" "when-some"})
+
+(defn- preceding-assertions
+  "Return the `is` forms directly before loc in a body that runs its forms in turn."
+  [lint-as loc ns-info]
+  (let [parent (z/up loc)]
+    (when (and (= :list (some-> parent z/tag))
+               (contains? sequential-body-heads
+                          (or (test-head lint-as parent ns-info) (parser/sym-name (z/down parent)))))
+      (->> (parser/written-child-locs parent)
+           (take-while #(not (identical? (z/node loc) (z/node %))))
+           reverse
+           (take-while #(and (= :list (z/tag %)) (= "is" (test-head lint-as % ns-info))))))))
+
+(defn- guard-asserted-before?
+  "True when the guard's condition is an assertion, or one directly before the guard at loc checks it.
+
+  When the condition does not hold, that assertion fails, so the test cannot pass having
+  skipped the guarded ones. Any other form in between may change what the condition reads."
+  [lint-as loc ns-info]
+  (let [condition (asserted-condition loc)
+        condition-loc (second (parser/written-child-locs loc))]
+    (boolean
+     (and condition
+          (or (and (= :list (z/tag condition-loc)) (= "is" (test-head lint-as condition-loc ns-info)))
+              (some #(= condition (some-> (second (parser/written-child-locs %)) parser/raw parser/normalize-form))
+                    (preceding-assertions lint-as loc ns-info)))))))
+
 (def ^:private branch-heads #{"if" "if-not" "cond" "condp" "case"})
 
 (defn- conditional-around-assertion
@@ -242,11 +282,14 @@
 
   `:picks` for a form with arms, where the test chooses between assertions rather than
   stating one. `:skips` for a guard, which is the worse of the two: when it does not
-  hold, the test runs no assertion and passes without having checked anything."
+  hold, the test runs no assertion and passes without having checked anything. A guard
+  whose condition is asserted just before it cannot do that, so it is left alone."
   [lint-as loc ns-info]
   (when-let [head (some-> loc z/down parser/sym-name)]
     (when (and (contains? conditional-heads head) (holds-assertion? lint-as loc ns-info))
-      (if (contains? branch-heads head) :picks :skips))))
+      (cond
+        (contains? branch-heads head) :picks
+        (not (guard-asserted-before? lint-as loc ns-info)) :skips))))
 
 (def ^:private conditional-hints
   {:computes "The expected value is computed here. State it instead, one case per row of a table."

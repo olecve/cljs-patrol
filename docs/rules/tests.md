@@ -155,6 +155,12 @@ convention is about, and an assertion with no message says nothing either way.
 (is (= :order/empty
        (when (map? result)
          (:code result))))
+
+;; the assertion just before the guard fails when the guard does not hold
+(deftest order-response
+  (is (= 200 status))
+  (when (= 200 status)
+    (is (= :order/empty (:code body)))))
 ```
 
 <details>
@@ -171,7 +177,10 @@ works it out.
   shared with the code under test passes unnoticed, and a reader cannot see the expectation without simulating it
 - **A conditional picks between assertions** — `(if owner? (is …) (is …))`, the same thing spread over two branches
 - **A guard can skip the assertion** — `(when title-link (is …))`. When it does not hold the test runs no assertion at
-  all and reports success having checked nothing
+  all and reports success having checked nothing. A `when` or `when-not` is left alone when an `is` directly before it,
+  or before other `is` forms directly before it, asserts the same condition: the test then fails instead. The two
+  conditions must be written the same way, and `(is (not x))` goes with `(when-not x …)`. A guard on an assertion,
+  `(when (is x) …)`, is left alone too
 
 Write a table instead: pair each input with the value it should produce and walk it with `doseq`, so every case states
 its own expectation. A conditional inside a function literal is left alone — `#(when (= 1 (:id %)) %)` handed to `some`
