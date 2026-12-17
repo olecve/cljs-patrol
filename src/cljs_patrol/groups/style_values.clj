@@ -68,11 +68,12 @@
     [loc]))
 
 (defn- printed-number
-  "Return the text JavaScript prints for a number, or nil where it can use an exponent."
+  "Return the text JavaScript prints for a number, or nil for a ratio, an infinite number, and where it can use an exponent."
   [value]
-  (let [exact (bigdec value)]
-    (when (or (zero? exact) (<= 1e-6M (abs exact) 1e15M))
-      (.toPlainString (.stripTrailingZeros exact)))))
+  (when (and (not (ratio? value)) (Double/isFinite (double value)))
+    (let [exact (bigdec value)]
+      (when (or (zero? exact) (<= 1e-6M (abs exact) 1e15M))
+        (.toPlainString (.stripTrailingZeros exact))))))
 
 (defn- printed-literal
   "Return the text ClojureScript's `str` gives for a literal, or nil for a form whose text is not known here."
@@ -157,40 +158,44 @@
                      (->> after (mapcat #(cons \, %)) rest vec))}))))
 
 (defn- references
-  "Return what must still be looked up before a value is allowed, or nil when a part of it is not on the list.
+  "Return what keeps a value from being allowed as written. An empty set means that it is allowed.
 
-  A reference is `{:symbol full-name}` for a token that is not on the list, or `{:variable name :fallback? boolean}`.
-  A part that joins text and a form needs no lookup, since its text is not known."
+  An element is `:raw` for text that is not on the list, `{:symbol full-name}` for a token that is not on it, or
+  `{:variable name :fallback? boolean}`. A part that joins text and a form adds nothing, since its text is not known."
   [allow items]
   (if (contains? allow (items->text items))
     #{}
     (let [parts (filter seq (split-items items blank-item?))]
-      (when (seq parts)
-        (reduce (fn [found part]
-                  (let [text (items->text part)
-                        {:keys [variable fallback]} (variable-call part)
-                        needed (cond
-                                 (contains? allow text) #{}
-                                 fallback (some-> (references allow fallback)
-                                                  (conj {:variable variable
-                                                         :fallback? true}))
-                                 variable #{{:variable variable
-                                             :fallback? false}}
-                                 text nil
-                                 (= 1 (count part)) (let [full-name (:symbol (first part))]
-                                                      (if (or (nil? full-name) (contains? allow full-name))
-                                                        #{}
-                                                        #{{:symbol full-name}}))
-                                 :else #{})]
-                    (if needed (into found needed) (reduced nil))))
-                #{}
-                parts)))))
+      (if (seq parts)
+        (into #{}
+              (mapcat (fn [part]
+                        (let [text (items->text part)
+                              {:keys [variable fallback]} (variable-call part)]
+                          (cond
+                            (contains? allow text) nil
+                            variable (conj (if fallback (references allow fallback) #{})
+                                           {:variable variable
+                                            :fallback? (some? fallback)})
+                            text [:raw]
+                            (= 1 (count part)) (let [full-name (:symbol (first part))]
+                                                 (when-not (or (nil? full-name) (contains? allow full-name))
+                                                   [{:symbol full-name}]))))))
+              parts)
+        #{:raw}))))
 
 (defn- property-name [loc]
   (let [value (literal loc)]
     (cond
       (keyword? value) (keyword (name value))
       (string? value) (keyword value))))
+
+(defn- variable-name
+  "Return the name of the CSS variable that a key sets, or nil for another key."
+  [loc]
+  (let [value (literal loc)
+        text (if (keyword? value) (name value) value)]
+    (when (and (string? text) (str/starts-with? text "--"))
+      text)))
 
 (defn- style-call? [loc ns-info bound?]
   (and (= :list (z/tag loc))
@@ -313,7 +318,7 @@
         :let [entry (get entries (property-name key))]
         :when entry
         found (read-values part context)
-        :when (not= #{} (references (:allow entry) (:items found)))]
+        :when (seq (references (:allow entry) (:items found)))]
     (assoc found :entry entry)))
 
 (defn- variables
@@ -321,8 +326,8 @@
   [parts context]
   (for [{:keys [key]
          :as part} parts
-        :let [variable (some-> key property-name name)]
-        :when (some-> variable (str/starts-with? "--"))]
+        :let [variable (some-> key variable-name)]
+        :when variable]
     {:type ::variable
      :variable variable
      :values (vec (read-values part context))}))
@@ -378,10 +383,9 @@
       (let [full-name (symbol (:ns-name ns-info) (:top-level context))]
         (concat (variables parts context)
                 (when (= :token (some-> value z/tag))
-                  (for [style styles]
-                    {:type ::alias
-                     :symbol full-name
-                     :target style}))
+                  [{:type ::alias
+                    :symbol full-name
+                    :target (first styles)}])
                 (when (or (seq found) (seq styles))
                   [{:type ::shared-style
                     :style full-name
@@ -482,7 +486,7 @@
   (let [component-name (component (z/up head) (:ns-info context))
         entries-where (fn [checked?] (into {} (filter (comp checked? val)) entries))]
     {:named (findings (entries-where #(names-component? % component-name)) parts context)
-     :hiccup (concat (variables (nested-style-parts parts #{} context) context)
+     :hiccup (concat (variables (nested-style-parts parts (into #{} (mapcat :nested-props) (vals entries)) context) context)
                      (when (symbol? (literal head))
                        (findings (entries-where #(= :all (:components %))) parts context))
                      (mapcat (fn [[nested-props same-props]]
@@ -537,37 +541,52 @@
       (or (nil? current) (contains? seen current)) false
       :else (recur (get aliases current) (conj seen current)))))
 
+(defn- alias-targets
+  "Return the token that each `def` names. A name with different definitions is ambiguous and is left out."
+  [usages]
+  (into {}
+        (for [[full-name definitions] (group-by :symbol (filter #(= ::alias (:type %)) usages))
+              :let [targets (distinct (map :target definitions))]
+              :when (= 1 (count targets))]
+          [full-name (first targets)])))
+
 (defn- looked-up-findings
-  "Return the found values that stay unlisted after a lookup of their variables and tokens.
+  "Return the found values that stay unlisted after a lookup of their variables and tokens, in the order found.
 
   A variable that the files set is checked at each place that sets it, against the list of the property that uses it."
   [usages found]
   (let [assigned (group-by :variable (filter #(= ::variable (:type %)) usages))
-        aliases (into {} (comp (filter #(= ::alias (:type %))) (map (juxt :symbol :target))) usages)]
-    (loop [pending (vec found)
+        aliases (alias-targets usages)
+        reported? (fn [allow {:keys [variable fallback?]
+                              full-name :symbol
+                              :as reference}]
+                    (cond
+                      (= :raw reference) true
+                      variable (not (or fallback? (contains? assigned variable)))
+                      :else (not (listed-alias? aliases allow full-name))))]
+    (loop [pending (into clojure.lang.PersistentQueue/EMPTY found)
            seen #{}
            unlisted []]
       (if-let [{:keys [entry items]
                 :as current} (peek pending)]
         (let [needed (references (:allow entry) items)
-              reported? (or (nil? needed)
-                            (some (fn [{:keys [variable fallback?]
-                                        full-name :symbol}]
-                                    (if variable
-                                      (not (or fallback? (contains? assigned variable)))
-                                      (not (listed-alias? aliases (:allow entry) full-name))))
-                                  needed))
               followed (->> needed
                             (keep :variable)
-                            (map (juxt identity (constantly entry)))
+                            (map #(vector % entry))
                             (remove seen))]
           (recur (into (pop pending)
                        (for [[variable] followed
                              value (mapcat :values (get assigned variable))]
                          (assoc value :entry entry)))
                  (into seen followed)
-                 (cond-> unlisted reported? (conj current))))
+                 (cond-> unlisted (some #(reported? (:allow entry) %) needed) (conj current))))
         (map #(-> % (assoc :hint (:message (:entry %))) (dissoc :entry :items)) unlisted)))))
+
+(defn- merge-findings
+  "Return one finding for the findings at one place, with the hint of each list that the value is not on."
+  [findings]
+  (assoc (apply min-key (comp count :selector) findings)
+         :hint (str/join " " (sort (distinct (keep :hint findings))))))
 
 (defn- unlisted-values
   "Return every finding once. A vector in a style can also look like an element, and then both readers report its value."
@@ -577,9 +596,15 @@
        (looked-up-findings usages)
        (group-by (juxt :file :row :col :kw))
        vals
-       (map #(apply min-key (comp count :selector) %))
+       (map merge-findings)
        (sort-by (juxt :file :row :col))
        vec))
+
+(defn- analyze*
+  "Look up shared styles, variables and tokens in the whole run, and keep the findings in the files of this root."
+  [{:keys [usages usages-in-run]}]
+  (let [files (into #{} (mapcat #(map :file (concat [%] (:values %) (:findings %)))) usages)]
+    (filterv #(contains? files (:file %)) (unlisted-values (or usages-in-run usages)))))
 
 (defrecord StyleValuesGroup [entries]
   group/RuleGroup
@@ -589,8 +614,8 @@
                         {:handle-file (partial handle-file entries)
                          :handle-vector (partial handle-vector entries)}
                         {}))
-  (analyze [_ {:keys [usages]}]
-    {:unlisted-style-value (unlisted-values usages)})
+  (analyze [_ evidence]
+    {:unlisted-style-value (analyze* evidence)})
   (summary-lines [_ result]
     (when (seq entries) [["Unlisted style values:" (count (:unlisted-style-value result))]]))
   (failed? [_ _] false)

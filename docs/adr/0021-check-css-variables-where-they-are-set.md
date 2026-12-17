@@ -33,7 +33,9 @@ The question is how to check such a value without an entry for each variable.
 **Follow the variable.** When a configured property reads `var(--name)`, the rule checks every value that the files of
 the run give to `--name`. It uses the list of the property that reads the variable.
 
-- A variable can be set in a Spade declaration, in a `def` or in a `:style` prop, with the forms of ADR 0020.
+- A variable can be set in a Spade declaration, in a `def` or in a `:style` prop, with the forms of ADR 0020. A `def`
+  counts also when no style uses it.
+- The files of all source directories of the run count together.
 - The finding is at the place that sets the variable, once. Its property in the baseline identity is the variable.
 - A value can read another variable. The rule follows it too, and stops at a variable that it already followed.
 - A value that the rule cannot read, such as a local or a call, is left alone. The variable still counts as set.

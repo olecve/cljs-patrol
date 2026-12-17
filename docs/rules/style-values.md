@@ -190,7 +190,8 @@ The rule also looks up a variable that a configured property reads, with or with
 
 - It checks every value that the files of the run give to the variable, in a Spade declaration, a `def` or a `:style`
   prop. The list is that of the property that reads the variable. The finding is at the place that sets the variable,
-  and its property is the variable.
+  and its property is the variable. A `def` counts also when no style uses it, since such a key has no other meaning.
+  All source directories of the run count together.
 - A value can be another variable, and the rule follows that one too. A value that is not known here, such as a local,
   is left alone.
 - A variable without a fallback that no file of the run sets is reported where the property reads it.
@@ -212,7 +213,8 @@ core macro is left alone.
 
 **Left alone:**
 
-- Data maps, a `def` that no style uses, and maps inside calls that are not named above.
+- Data maps, a `def` that no style uses, and maps inside calls that are not named above. A CSS variable in such a `def`
+  is still checked when a configured property reads it.
 - Props that `:components` and `:nested-props` do not name, such as the `:options` of a chart.
 - Symbols without a namespace, including locals, referred tokens and definitions of the same file.
 - Symbols whose namespace has no dot and is not a declared alias.
