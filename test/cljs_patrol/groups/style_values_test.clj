@@ -210,8 +210,8 @@
       "only checked result values are reported"))
 
 (deftest vector-value
-  (is (= [] (values "[0.5]"))
-      "only checked result values are reported"))
+  (is (= ["[0.5]"] (concat (values "[0.5]") (values "[0]")))
+      "Garden prints the only element of a vector"))
 
 (deftest map-value
   (is (= [] (values "{:opacity 0.5}"))
@@ -380,8 +380,13 @@
     (is (= {} (group/parse-handlers off))
         "disabled group installs no handler")
     (is (= {:unlisted-style-value [{:type :unlisted-style-value
-                                    :hint ""}]}
-           (group/analyze g {:usages [{:type :other} {:type :unlisted-style-value}]}))
+                                    :hint "Use a token."}]}
+           (group/analyze g {:usages [{:type :other}
+                                      {:type :unlisted-style-value
+                                       :entry {:allow #{}
+                                               :message "Use a token."}
+                                       :property :opacity
+                                       :renderings [[\1]]}]}))
         "analysis keeps only this rule's usages")))
 
 (deftest config-map-stops-run
@@ -1319,3 +1324,106 @@
 (deftest string-call-with-smallest-plain-number
   (is (= ["(str 0.000001)"] (values "(str 0.000001)"))
       "smallest number that prints without an exponent has a known text"))
+
+(def ^:private radius-entries
+  '[{:properties #{:border-radius :transition}
+     :allow #{0 app.tokens/radius-4 "1px solid"}
+     :message "Use a radius token."}])
+
+(defn- radius-findings
+  ([value] (radius-findings ":border-radius" value))
+  ([property value]
+   (mapv (juxt :value :hint) (findings (str "(defclass tone [on? size] {" property " " value "})") radius-entries))))
+
+(def ^:private comma-hint
+  "Garden joins a flat vector with commas. Write [[…]] for spaces.")
+
+(deftest nested-vector-with-listed-values
+  (is (empty? (mapcat radius-findings ["[[tokens/radius-4 tokens/radius-4 0 0]]"
+                                       "[[tokens/radius-4 \"0\" :!important]]"
+                                       "[[\"1px\" :solid]]"
+                                       "[[0 \"0 0\"]]"
+                                       "[[(if on? tokens/radius-4 0) 0]]"]))
+      "each element is checked against the list"))
+
+(deftest nested-vector-with-raw-value
+  (is (= [["[[tokens/radius-4 \"5px\"]]" "Use a radius token."]
+          ["[[tokens/border-2 0]]" "Use a radius token."]
+          ["[[(if on? \"5px\" 0) 0]]" "Use a radius token."]
+          ["[[(str \"5\" \"px\") 0]]" "Use a radius token."]]
+         (mapcat radius-findings ["[[tokens/radius-4 \"5px\"]]"
+                                  "[[tokens/border-2 0]]"
+                                  "[[(if on? \"5px\" 0) 0]]"
+                                  "[[(str \"5\" \"px\") 0]]"]))
+      "value that is not on the list is reported with the whole vector"))
+
+(deftest vector-with-unknown-elements
+  (is (empty? (mapcat radius-findings ["[[size 0]]" "[[(other/size) 0]]" "[[nil 0]]" "[]" "[[]]"]))
+      "element without a known text is left alone"))
+
+(deftest branches-in-vector
+  (is (= [["[[(if on? \"1px\" \"2px\") :solid]]" "Use a radius token."]
+          ["[[0 (if on? 0 \"5px\")]]" "Use a radius token."]
+          ["[[(if on? (str size \"\\\\\") \"5px\")]]" "Use a radius token."]]
+         (mapcat radius-findings ["[[(if on? \"1px\" \"1px\") :solid]]"
+                                  "[[(if on? \"1px\" \"2px\") :solid]]"
+                                  "[[0 (if on? 0 \"5px\")]]"
+                                  "[[(if on? (str size \"\\\\\") \"5px\")]]"]))
+      "each result is checked together with the other elements"))
+
+(deftest branch-that-gives-a-vector
+  (is (= [["[(if on? [0 0] [0 \"5px\"])]" "Use a radius token."] ["[0 0]" comma-hint]]
+         (mapcat radius-findings ["[(if on? [0 0] [0 tokens/radius-4])]" "[(if on? [0 0] [0 \"5px\"])]" "(if on? [0 0] 0)"]))
+      "place of the branch decides between spaces and commas"))
+
+(deftest listed-element-with-a-space
+  (is (= [["[\"1px solid\" \"1px dashed\"]" "Use a radius token."]]
+         (mapcat #(radius-findings ":transition" %) ["[\"1px solid\" 0]" "[\"1px solid\" \"1px dashed\"]"]))
+      "element is on the list as a whole"))
+
+(deftest empty-text-in-vector
+  (is (= [["[\"\"]" "Use a radius token."] ["[[\"\" \"\"]]" "Use a radius token."]]
+         (mapcat radius-findings ["[\"\"]" "[[\"\" \"\"]]"]))
+      "empty text is not on the list"))
+
+(deftest flat-vector-by-property
+  (is (= [:flex-flow]
+         (mapv :kw (findings "(defclass tone [] {:flex-flow [0 0] :outline-offset [0 0] :font-family [0 0]})"
+                             [{:properties #{:flex-flow :outline-offset :font-family}
+                               :allow #{0}
+                               :message "Use a token."}])))
+      "only a property that takes values with spaces gets the hint"))
+
+(deftest flat-vector-for-property-with-spaces
+  (is (= [["[tokens/radius-4 0]" comma-hint]
+          ["[\"5px\" 0]" (str comma-hint " Use a radius token.")]
+          ["[[0 0] [0 0]]" comma-hint]]
+         (mapcat radius-findings ["[tokens/radius-4 0]" "[\"5px\" 0]" "[[0 0] [0 0]]" "[0]"]))
+      "commas are reported, and a raw value beside them too"))
+
+(deftest flat-vector-for-property-with-commas
+  (is (= [["[0 \"5px\"]" "Use a radius token."]]
+         (mapcat #(radius-findings ":transition" %) ["[0 tokens/radius-4]" "[0 \"5px\"]"]))
+      "commas are right for other properties"))
+
+(deftest vector-in-variable
+  (is (= [["[[\"5px\" 0]]" "Use a radius token."] ["[0 0]" comma-hint]]
+         (mapcat #(radius-findings ":border-radius \"var(--r)\" :--r" %) ["[[\"5px\" 0]]" "[0 0]" "[[0 0]]"]))
+      "variable is checked for the property that reads it"))
+
+(deftest variable-in-vector
+  (is (= [["\"5px\"" "Use a radius token."]] (radius-findings ":--r \"5px\" :border-radius" "[[\"var(--r)\" 0]]"))
+      "variable in an element is followed"))
+
+(deftest vector-with-separator-after-open-quote
+  (is (= [["[[\"'\" \"5px\"]]" "Use a radius token."]] (radius-findings "[[\"'\" \"5px\"]]"))
+      "elements stay apart"))
+
+(deftest vector-in-props-left-alone
+  (is (empty? (findings "(defn view [] [other/item {:opacity [0 0.5] :style {:opacity [0.5]}}])" (assoc-in entries [0 :components] :all)))
+      "vector in a props map is data"))
+
+(deftest vector-layout-is-no-part-of-identity
+  (is (= (repeat 3 ["[[\"5px\" 0]]" "Use a radius token."])
+         (mapcat radius-findings ["[[\"5px\"\n 0]]" "[[\"5px\" 0\n  ]\n]" "[\n [\n\"5px\" 0]]"]))
+      "line breaks do not change the text of a vector"))

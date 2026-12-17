@@ -114,6 +114,33 @@
         [{:symbol checked}]
         (vec checked)))))
 
+(declare renderings)
+
+(defn- vector-renderings
+  "Return the possible values of a vector, where the elements that have a choice change one at a time."
+  [loc separator {:keys [ns-info bound?]
+                  :as context}]
+  (let [elements (for [element (parser/written-child-locs loc)]
+                   (or (seq (mapcat #(renderings % :space context) (results element ns-info bound?)))
+                       [[{:symbol nil}]]))
+        usual (mapv first elements)
+        others (for [[index choices] (map-indexed vector elements)
+                     choice (rest choices)]
+                 (assoc usual index choice))]
+    (when (seq usual)
+      (map #(into [] cat (interpose [separator] %)) (cons usual others)))))
+
+(defn- renderings
+  "Return the items of each value that a form can give.
+
+  Garden joins a vector with commas, and a vector inside it with spaces. The items then hold the separator as a keyword.
+  A vector in a props map is data, since Garden does not read it."
+  [loc separator {:keys [ns-info props?]
+                  :as context}]
+  (if (= :vector (z/tag loc))
+    (when-not props? (vector-renderings loc separator context))
+    (some-> (value-items loc ns-info) vector)))
+
 (defn- split-items
   "Split items at each separator outside quotes, escapes and parentheses. Keep empty parts."
   [items separator?]
@@ -142,8 +169,11 @@
 (defn- items->text
   "Return the trimmed text of items, or nil when a form is among them."
   [items]
-  (when (every? char? items)
-    (str/trim (apply str items))))
+  (let [separators {:comma ", "
+                    :space " "}
+        texts (map #(if (char? %) % (separators %)) items)]
+    (when (every? some? texts)
+      (str/trim (apply str texts)))))
 
 (defn- variable-call
   "Read a part that is one `var(--name)` or `var(--name, fallback)` call. The fallback is nil when none is written."
@@ -157,6 +187,27 @@
          :fallback (when (seq after)
                      (->> after (mapcat #(cons \, %)) rest vec))}))))
 
+(declare references)
+
+(defn- part-references [allow part]
+  (let [text (items->text part)
+        {:keys [variable fallback]} (variable-call part)]
+    (cond
+      (contains? allow text) nil
+      variable (conj (if fallback (references allow fallback) #{})
+                     {:variable variable
+                      :fallback? (some? fallback)})
+      text [:raw]
+      (= 1 (count part)) (let [full-name (:symbol (first part))]
+                           (when-not (or (nil? full-name) (contains? allow full-name))
+                             [{:symbol full-name}])))))
+
+(defn- element-references [allow element]
+  (when-not (contains? allow (items->text element))
+    (if-let [parts (seq (filter seq (split-items element blank-item?)))]
+      (mapcat #(part-references allow %) parts)
+      [:raw])))
+
 (defn- references
   "Return what keeps a value from being allowed as written.
 
@@ -166,23 +217,8 @@
   [allow items]
   (if (contains? allow (items->text items))
     #{}
-    (let [parts (filter seq (split-items items blank-item?))]
-      (if (seq parts)
-        (into #{}
-              (mapcat (fn [part]
-                        (let [text (items->text part)
-                              {:keys [variable fallback]} (variable-call part)]
-                          (cond
-                            (contains? allow text) nil
-                            variable (conj (if fallback (references allow fallback) #{})
-                                           {:variable variable
-                                            :fallback? (some? fallback)})
-                            text [:raw]
-                            (= 1 (count part)) (let [full-name (:symbol (first part))]
-                                                 (when-not (or (nil? full-name) (contains? allow full-name))
-                                                   [{:symbol full-name}]))))))
-              parts)
-        #{:raw}))))
+    (let [elements (remove (comp keyword? first) (partition-by keyword? items))]
+      (into #{} (mapcat #(element-references allow %)) (or (seq elements) [[]])))))
 
 (defn- property-name [loc]
   (let [value (literal loc)]
@@ -287,17 +323,25 @@
     nil))
 
 (defn- written-text
-  "Return the source of a value, with a call on one line so that its layout is no part of a baseline identity."
+  "Return the source of a value, with a call or a vector on one line so that its layout is no part of a baseline identity."
   [loc]
-  (cond-> (parser/raw loc)
-    (= :list (z/tag loc)) (str/replace #"\s*\n\s*" " ")))
+  (let [on-one-line #(str/replace % #"\s*\n\s*" " ")]
+    (case (z/tag loc)
+      :list (on-one-line (parser/raw loc))
+      :vector (-> (parser/raw loc)
+                  (str/replace #"\[\s*\n\s*" "[")
+                  (str/replace #"\s*\n\s*\]" "]")
+                  on-one-line)
+      (parser/raw loc))))
 
 (defn- read-values
   "Return each value that a part can take, with its place and its items, for a value the rule checks."
-  [{:keys [key value selector]} {:keys [ns-info bound? file top-level]}]
+  [{:keys [key value selector]}
+   {:keys [ns-info bound? file top-level]
+    :as context}]
   (for [result (results value ns-info bound?)
-        :let [items (value-items result ns-info)]
-        :when items
+        :let [possible (renderings result :comma context)]
+        :when (seq possible)
         :let [[row col] (parser/position result)]]
     {:type :unlisted-style-value
      :kw (property-name key)
@@ -308,7 +352,25 @@
      :file file
      :row row
      :col col
-     :items items}))
+     :renderings possible}))
+
+(def ^:private space-separated
+  "The properties that take more than one value, with spaces and never with commas."
+  #{:border :border-block :border-block-color :border-block-end :border-block-start :border-block-style
+    :border-block-width :border-bottom :border-bottom-left-radius :border-bottom-right-radius :border-color
+    :border-end-end-radius :border-end-start-radius :border-inline :border-inline-color :border-inline-end
+    :border-inline-start :border-inline-style :border-inline-width :border-left :border-radius :border-right
+    :border-spacing :border-start-end-radius :border-start-start-radius :border-style :border-top
+    :border-top-left-radius :border-top-right-radius :border-width :flex :flex-flow :gap :inset :inset-block
+    :inset-inline :margin :margin-block :margin-inline :outline :overflow :padding :padding-block :padding-inline
+    :place-content :place-items :place-self})
+
+(defn- problems
+  "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake."
+  [allow property possible]
+  (cond-> (into #{} (mapcat #(references allow %)) possible)
+    (and (contains? space-separated property) (some #(some #{:comma} %) possible))
+    (conj :comma)))
 
 (defn- findings
   "Return the values that are not allowed as written. [[unlisted-values]] looks up the variables and tokens in them."
@@ -316,11 +378,12 @@
   (for [{:keys [key]
          :as part} parts
         :when key
-        :let [entry (get entries (property-name key))]
+        :let [property (property-name key)
+              entry (get entries property)]
         :when entry
         found (read-values part context)
-        :when (seq (references (:allow entry) (:items found)))]
-    (assoc found :entry entry)))
+        :when (seq (problems (:allow entry) property (:renderings found)))]
+    (assoc found :entry entry :property property)))
 
 (defn- variables
   "Return a record for each CSS variable that parts set, with the values that the rule can read."
@@ -562,36 +625,42 @@
                               full-name :symbol
                               :as reference}]
                     (cond
+                      (= :comma reference) false
                       (= :raw reference) true
                       variable (not (or fallback? (contains? assigned variable)))
                       :else (not (listed-alias? aliases allow full-name))))]
     (loop [pending (into clojure.lang.PersistentQueue/EMPTY found)
            seen #{}
            unlisted []]
-      (if-let [{:keys [entry items]
+      (if-let [{:keys [entry property]
+                possible :renderings
                 :as current} (peek pending)]
-        (let [needed (references (:allow entry) items)
+        (let [needed (problems (:allow entry) property possible)
+              hints (cond-> []
+                      (some #(reported? (:allow entry) %) needed) (conj (:message entry))
+                      (contains? needed :comma) (conj "Garden joins a flat vector with commas. Write [[…]] for spaces."))
               followed (->> needed
                             (keep :variable)
-                            (map #(vector % entry))
+                            (map #(vector % entry property))
                             (remove seen))]
           (recur (into (pop pending)
                        (for [[variable] followed
                              value (mapcat :values (get assigned variable))]
-                         (assoc value :entry entry)))
+                         (assoc value :entry entry :property property)))
                  (into seen followed)
-                 (cond-> unlisted (some #(reported? (:allow entry) %) needed) (conj current))))
-        (map #(-> % (assoc :hint (:message (:entry %))) (dissoc :entry :items)) unlisted)))))
+                 (cond-> unlisted (seq hints) (conj (assoc current :hints hints)))))
+        (map #(dissoc % :entry :property :renderings) unlisted)))))
 
 (defn- merge-findings
   "Return one finding for the findings at one place, with the hint of each list that the value is not on."
   [findings]
-  (assoc (apply min-key (comp count :selector) findings)
-         :hint (->> findings
-                    (keep :hint)
-                    distinct
-                    sort
-                    (str/join " "))))
+  (-> (apply min-key (comp count :selector) findings)
+      (dissoc :hints)
+      (assoc :hint (->> findings
+                        (mapcat :hints)
+                        distinct
+                        sort
+                        (str/join " ")))))
 
 (defn- unlisted-values
   "Return every finding once. A vector in a style can also look like an element, and then both readers report its value."
