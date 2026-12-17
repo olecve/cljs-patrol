@@ -356,33 +356,40 @@
 
 (def ^:private space-separated
   "The properties that take more than one value, with spaces and never with commas."
-  #{:border :border-block :border-block-color :border-block-end :border-block-start :border-block-style
-    :border-block-width :border-bottom :border-bottom-left-radius :border-bottom-right-radius :border-color
-    :border-end-end-radius :border-end-start-radius :border-inline :border-inline-color :border-inline-end
-    :border-inline-start :border-inline-style :border-inline-width :border-left :border-radius :border-right
-    :border-spacing :border-start-end-radius :border-start-start-radius :border-style :border-top
-    :border-top-left-radius :border-top-right-radius :border-width :flex :flex-flow :gap :inset :inset-block
-    :inset-inline :margin :margin-block :margin-inline :outline :overflow :padding :padding-block :padding-inline
-    :place-content :place-items :place-self})
+  #{:backdrop-filter :border :border-block :border-block-color :border-block-end :border-block-start
+    :border-block-style :border-block-width :border-bottom :border-bottom-left-radius :border-bottom-right-radius
+    :border-color :border-end-end-radius :border-end-start-radius :border-image :border-image-outset
+    :border-image-repeat :border-image-slice :border-image-width :border-inline :border-inline-color
+    :border-inline-end :border-inline-start :border-inline-style :border-inline-width :border-left :border-radius
+    :border-right :border-spacing :border-start-end-radius :border-start-start-radius :border-style :border-top
+    :border-top-left-radius :border-top-right-radius :border-width :columns :filter :flex :flex-flow :gap
+    :grid-auto-columns :grid-auto-flow :grid-auto-rows :grid-gap :grid-template-areas :grid-template-columns
+    :grid-template-rows :inset :inset-block :inset-inline :list-style :margin :margin-block :margin-inline
+    :object-position :outline :overflow :overscroll-behavior :padding :padding-block :padding-inline
+    :perspective-origin :place-content :place-items :place-self :scroll-margin :scroll-margin-block
+    :scroll-margin-inline :scroll-padding :scroll-padding-block :scroll-padding-inline :text-decoration :transform
+    :transform-origin})
 
 (defn- problems
-  "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake."
-  [allow property possible]
-  (cond-> (into #{} (mapcat #(references allow %)) possible)
+  "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake.
+
+  A property without an entry has no list, so only the commas count."
+  [entry property possible]
+  (cond-> (into #{} (when entry (mapcat #(references (:allow entry) %) possible)))
     (and (contains? space-separated property) (some #(some #{:comma} %) possible))
     (conj :comma)))
 
 (defn- findings
-  "Return the values that are not allowed as written. [[unlisted-values]] looks up the variables and tokens in them."
+  "Return the values with [[problems]]. [[reported-values]] looks up the variables and tokens in them."
   [entries parts context]
   (for [{:keys [key]
          :as part} parts
         :when key
         :let [property (property-name key)
               entry (get entries property)]
-        :when entry
+        :when (or entry (contains? space-separated property))
         found (read-values part context)
-        :when (seq (problems (:allow entry) property (:renderings found)))]
+        :when (seq (problems entry property (:renderings found)))]
     (assoc found :entry entry :property property)))
 
 (defn- variables
@@ -426,7 +433,7 @@
                    (filter #(contains? #{:map :vector :list :token} (z/tag %)))
                    (mapcat #(style-parts % [] context)))]
     (concat (findings entries parts context)
-            (variables parts context)
+            (when (seq entries) (variables parts context))
             (style-uses parts nil))))
 
 (defn- read-def
@@ -445,8 +452,8 @@
         styles (keep :style parts)]
     (when (:top-level context)
       (let [full-name (symbol (:ns-name ns-info) (:top-level context))]
-        (concat (variables parts context)
-                (when (= :token (some-> value z/tag))
+        (concat (when (seq entries) (variables parts context))
+                (when (and (seq entries) (= :token (some-> value z/tag)))
                   [{:type ::alias
                     :symbol full-name
                     :target (first styles)}])
@@ -615,7 +622,7 @@
           [full-name (first targets)])))
 
 (defn- looked-up-findings
-  "Return the found values that stay unlisted after a lookup of their variables and tokens, in the order found.
+  "Return a finding for each rule that a value breaks after a lookup of its variables and tokens, in the order found.
 
   A variable that the files set is checked at each place that sets it, against the list of the property that uses it."
   [usages found]
@@ -631,14 +638,12 @@
                       :else (not (listed-alias? aliases allow full-name))))]
     (loop [pending (into clojure.lang.PersistentQueue/EMPTY found)
            seen #{}
-           unlisted []]
+           reported []]
       (if-let [{:keys [entry property]
                 possible :renderings
                 :as current} (peek pending)]
-        (let [needed (problems (:allow entry) property possible)
-              hints (cond-> []
-                      (some #(reported? (:allow entry) %) needed) (conj (:message entry))
-                      (contains? needed :comma) (conj "Garden joins a flat vector with commas. Write [[…]] for spaces."))
+        (let [needed (problems entry property possible)
+              unlisted? (some #(reported? (:allow entry) %) needed)
               followed (->> needed
                             (keep :variable)
                             (map #(vector % entry property))
@@ -648,55 +653,69 @@
                              value (mapcat :values (get assigned variable))]
                          (assoc value :entry entry :property property)))
                  (into seen followed)
-                 (cond-> unlisted (seq hints) (conj (assoc current :hints hints)))))
-        (map #(dissoc % :entry :property :renderings) unlisted)))))
+                 (cond-> reported
+                   unlisted? (conj (assoc current :hint (:message entry)))
+                   (contains? needed :comma) (conj (assoc current :type :comma-joined-value)))))
+        (map #(dissoc % :entry :property :renderings) reported)))))
 
 (defn- merge-findings
   "Return one finding for the findings at one place, with the hint of each list that the value is not on."
   [findings]
-  (-> (apply min-key (comp count :selector) findings)
-      (dissoc :hints)
-      (assoc :hint (->> findings
-                        (mapcat :hints)
-                        distinct
-                        sort
-                        (str/join " ")))))
+  (let [finding (apply min-key (comp count :selector) findings)]
+    (cond-> finding
+      (:hint finding) (assoc :hint (->> findings
+                                        (map :hint)
+                                        distinct
+                                        sort
+                                        (str/join " "))))))
 
-(defn- unlisted-values
+(defn- reported-values
   "Return every finding once. A vector in a style can also look like an element, and then both readers report its value."
   [usages]
   (->> (concat (filter #(= :unlisted-style-value (:type %)) usages)
                (shared-findings usages))
        (looked-up-findings usages)
-       (group-by (juxt :file :row :col :kw))
+       (group-by (juxt :type :file :row :col :kw))
        vals
        (map merge-findings)
        (sort-by (juxt :file :row :col))
        vec))
 
 (defn- analyze*
-  "Look up shared styles, variables and tokens in the whole run, and keep the findings in the files of this root."
+  "Look up shared styles, variables and tokens in the whole run, and group the findings in the files of this root by rule."
   [{:keys [usages usages-in-run]}]
   (let [files (into #{} (mapcat #(map :file (concat [%] (:values %) (:findings %)))) usages)]
-    (filterv #(contains? files (:file %)) (unlisted-values (or usages-in-run usages)))))
+    (merge {:unlisted-style-value []
+            :comma-joined-value []}
+           (->> (or usages-in-run usages)
+                reported-values
+                (filter #(contains? files (:file %)))
+                (group-by :type)))))
 
 (defrecord StyleValuesGroup [entries]
   group/RuleGroup
   (group-id [_] :style-values)
   (group-name [_] "Style values")
-  (parse-handlers [_] (if (seq entries)
-                        {:handle-file (partial handle-file entries)
-                         :handle-vector (partial handle-vector entries)}
-                        {}))
-  (analyze [_ evidence]
-    {:unlisted-style-value (analyze* evidence)})
-  (summary-lines [_ result]
-    (when (seq entries) [["Unlisted style values:" (count (:unlisted-style-value result))]]))
-  (failed? [_ _] false)
-  (suggestions [_] {:unlisted-style-value "Use a value from the property's allow list."})
-  (docs-anchors [_] {:unlisted-style-value "unlisted-style-value"})
-  (rule->tier [_] {:unlisted-style-value :cleanup})
-  (default-levels [_] {:unlisted-style-value :warning})
+  (parse-handlers [_] (cond-> {:handle-file (partial handle-file entries)}
+                        (seq entries) (assoc :handle-vector (partial handle-vector entries))))
+  (analyze [_ evidence] (analyze* evidence))
+  (summary-lines [_ {:keys [comma-joined-value unlisted-style-value]}]
+    (cond->> [["Values joined with commas:" (count comma-joined-value)]]
+      (seq entries) (cons ["Unlisted style values:" (count unlisted-style-value)])))
+  (failed? [_ {:keys [comma-joined-value]}] (boolean (seq comma-joined-value)))
+  (suggestions [_]
+    {:comma-joined-value
+     "Garden joins a flat vector with commas, which this property does not take. Write [[…]] for spaces."
+     :unlisted-style-value "Use a value from the property's allow list."})
+  (docs-anchors [_]
+    {:comma-joined-value "comma-joined-value"
+     :unlisted-style-value "unlisted-style-value"})
+  (rule->tier [_]
+    {:comma-joined-value :bugs
+     :unlisted-style-value :cleanup})
+  (default-levels [_]
+    {:comma-joined-value :error
+     :unlisted-style-value :warning})
   (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 

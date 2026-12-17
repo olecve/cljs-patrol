@@ -5,11 +5,13 @@
    [cljs-patrol.disk :as disk]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.style-values :as style-values]
+   [cljs-patrol.parser :as parser]
    [cljs-patrol.temp-dir :as temp-dir]
    [cljs-patrol.temp-project :as temp-project]
    [clojure.edn :as edn]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is]]
+   [rewrite-clj.zip :as z]))
 
 (def ^:private entries
   '[{:properties #{:opacity}
@@ -19,14 +21,18 @@
 (def ^:private imports
   "(ns app.core (:require [spade.core :as spade :refer [defclass defattrs defglobal defkeyframes]] [app.tokens :as tokens] [other :as other]))\n")
 
-(defn- findings
-  ([source] (findings source entries))
-  ([source config] (findings source config "app/core.cljs"))
+(defn- results-by-rule
+  ([source config] (results-by-rule source config "app/core.cljs"))
   ([source config file]
    (let [run (temp-project/run-group (style-values/make-group config) {file (if (str/starts-with? source "(ns ") source (str imports source))})]
      (is (not (str/includes? (:errors run) "WARN:"))
          "source parses without warnings")
-     (get-in run [:results :unlisted-style-value]))))
+     (:results run))))
+
+(defn- findings
+  ([source] (findings source entries))
+  ([source config] (:unlisted-style-value (results-by-rule source config)))
+  ([source config file] (:unlisted-style-value (results-by-rule source config file))))
 
 (defn- values [expression]
   (->> (str "(defclass whisper-tone [] {:opacity " expression "})")
@@ -292,10 +298,6 @@
                                 [(assoc (first entries) :allow #{})])))
       "empty allow list reports every checked value"))
 
-(deftest no-config-registers-no-handler
-  (is (= {} (group/parse-handlers (style-values/make-group)))
-      "unconfigured group reads no file"))
-
 (deftest nil-config-stops-run
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #":style-values must be a vector"
                         (style-values/make-group nil))
@@ -359,27 +361,40 @@
         "group has its catalog id")
     (is (= "Style values" (group/group-name g))
         "group has its display name")
-    (is (= {:unlisted-style-value :cleanup} (group/rule->tier g))
-        "rule belongs to cleanup")
-    (is (= {:unlisted-style-value :warning} (group/default-levels g))
-        "rule defaults to warning")
+    (is (= {:comma-joined-value :bugs
+            :unlisted-style-value :cleanup}
+           (group/rule->tier g))
+        "only the commas are a bug")
+    (is (= {:comma-joined-value :error
+            :unlisted-style-value :warning}
+           (group/default-levels g))
+        "only the commas block by default")
     (is (= #{:cljs} (group/platforms g))
         "group reads cljs view")
     (is (= group/cljs-extensions (group/file-extensions g))
         "group reads cljs and cljc files")
-    (is (= {:unlisted-style-value "unlisted-style-value"} (group/docs-anchors g))
-        "rule links to its section")
-    (is (= {:unlisted-style-value "Use a value from the property's allow list."} (group/suggestions g))
-        "rule has a fallback suggestion")
+    (is (= {:comma-joined-value "comma-joined-value"
+            :unlisted-style-value "unlisted-style-value"}
+           (group/docs-anchors g))
+        "each rule links to its section")
+    (is (= {:comma-joined-value "Garden joins a flat vector with commas, which this property does not take. Write [[…]] for spaces."
+            :unlisted-style-value "Use a value from the property's allow list."}
+           (group/suggestions g))
+        "each rule has a suggestion")
     (is (false? (group/failed? g {:unlisted-style-value [{}]}))
         "cleanup findings use configured levels to block")
-    (is (= [["Unlisted style values:" 2]] (group/summary-lines g {:unlisted-style-value [{} {}]}))
-        "summary counts the findings")
-    (is (nil? (group/summary-lines off {}))
-        "disabled group has no summary")
-    (is (= {} (group/parse-handlers off))
-        "disabled group installs no handler")
-    (is (= {:unlisted-style-value [{:type :unlisted-style-value
+    (is (true? (group/failed? g {:comma-joined-value [{}]}))
+        "commas fail the run")
+    (is (= [["Unlisted style values:" 2] ["Values joined with commas:" 1]]
+           (group/summary-lines g {:comma-joined-value [{}]
+                                   :unlisted-style-value [{} {}]}))
+        "summary counts the findings of each rule")
+    (is (= [["Values joined with commas:" 0]] (group/summary-lines off {}))
+        "summary without config has no line for the allow lists")
+    (is (= #{:handle-file} (set (keys (group/parse-handlers off))))
+        "props are read only with config")
+    (is (= {:comma-joined-value []
+            :unlisted-style-value [{:type :unlisted-style-value
                                     :hint "Use a token."}]}
            (group/analyze g {:usages [{:type :other}
                                       {:type :unlisted-style-value
@@ -1335,8 +1350,11 @@
   ([property value]
    (mapv (juxt :value :hint) (findings (str "(defclass tone [on? size] {" property " " value "})") radius-entries))))
 
-(def ^:private comma-hint
-  "Garden joins a flat vector with commas. Write [[…]] for spaces.")
+(defn- commas
+  ([source] (commas source []))
+  ([source config] (->> (results-by-rule source config)
+                        :comma-joined-value
+                        (mapv (juxt :kw :value)))))
 
 (deftest nested-vector-with-listed-values
   (is (empty? (mapcat radius-findings ["[[tokens/radius-4 tokens/radius-4 0 0]]"
@@ -1371,10 +1389,10 @@
                                   "[[(if on? (str size \"\\\\\") \"5px\")]]"]))
       "each result is checked together with the other elements"))
 
-(deftest branch-that-gives-a-vector
-  (is (= [["[(if on? [0 0] [0 \"5px\"])]" "Use a radius token."] ["[0 0]" comma-hint]]
-         (mapcat radius-findings ["[(if on? [0 0] [0 tokens/radius-4])]" "[(if on? [0 0] [0 \"5px\"])]" "(if on? [0 0] 0)"]))
-      "place of the branch decides between spaces and commas"))
+(deftest branch-in-vector-that-gives-a-vector
+  (is (= [["[(if on? [0 0] [0 \"5px\"])]" "Use a radius token."]]
+         (mapcat radius-findings ["[(if on? [0 0] [0 tokens/radius-4])]" "[(if on? [0 0] [0 \"5px\"])]"]))
+      "elements of the inner vector are checked"))
 
 (deftest listed-element-with-a-space
   (is (= [["[\"1px solid\" \"1px dashed\"]" "Use a radius token."]]
@@ -1386,30 +1404,95 @@
          (mapcat radius-findings ["[\"\"]" "[[\"\" \"\"]]"]))
       "empty text is not on the list"))
 
-(deftest flat-vector-by-property
-  (is (= [:flex-flow]
-         (mapv :kw (findings "(defclass tone [] {:flex-flow [0 0] :outline-offset [0 0] :font-family [0 0]})"
-                             [{:properties #{:flex-flow :outline-offset :font-family}
-                               :allow #{0}
-                               :message "Use a token."}])))
-      "only a property that takes values with spaces gets the hint"))
+(deftest flat-vector-without-config
+  (is (= [[:flex-flow "[:row :wrap]"] [:padding "[tokens/space-8 (gap size)]"]]
+         (commas "(defclass tone [size] {:flex-flow [:row :wrap] :padding [tokens/space-8 (gap size)]})"))
+      "every property that takes values with spaces is checked"))
 
-(deftest flat-vector-for-property-with-spaces
-  (is (= [["[tokens/radius-4 0]" comma-hint]
-          ["[\"5px\" 0]" (str comma-hint " Use a radius token.")]
-          ["[[0 0] [0 0]]" comma-hint]]
-         (mapcat radius-findings ["[tokens/radius-4 0]" "[\"5px\" 0]" "[[0 0] [0 0]]" "[0]"]))
-      "commas are reported, and a raw value beside them too"))
+(deftest flat-vector-for-grid-and-transform
+  (is (= [:border-image-width :grid-gap :grid-template-columns :transform]
+         (mapv first (commas "(defclass tone [] {:border-image-width [1 2] :grid-gap [1 2] :grid-template-columns [1 2] :transform [1 2]})")))
+      "less common properties that never take commas are checked"))
+
+(deftest evidence-without-config
+  (let [loc (z/of-string (str imports "(def data {:--asset \"abc\"}) (def timeout 30) (defclass tone [] {:--size \"1px\"})"))
+        evidence-types (fn [config]
+                         (let [{:keys [handle-file]} (group/parse-handlers (style-values/make-group config))]
+                           (->> (handle-file loc (parser/find-ns-info loc) "app/core.cljs")
+                                :usages
+                                (map :type)
+                                set)))]
+    (is (= #{} (evidence-types []))
+        "variables and token names are not collected")
+    (is (= #{::style-values/variable ::style-values/alias} (evidence-types entries))
+        "allow lists need them")))
+
+(deftest flat-vector-with-config
+  (is (= [[[:border-radius "[\"5px\" 0]"]] ["Use a radius token."]]
+         (let [source "(defclass tone [] {:border-radius [\"5px\" 0]})"]
+           [(commas source radius-entries) (mapv :hint (findings source radius-entries))]))
+      "commas and a raw value are separate findings"))
+
+(deftest flat-vector-of-listed-values
+  (is (= [[] [[:border-radius "[tokens/radius-4 0]"]]]
+         (let [source "(defclass tone [] {:border-radius [tokens/radius-4 0]})"]
+           [(findings source radius-entries) (commas source radius-entries)]))
+      "only the commas are wrong"))
+
+(deftest vectors-inside-a-vector
+  (is (= [[:margin "[[0 0] [0 0]]"]] (commas "(defclass tone [] {:margin [[0 0] [0 0]]})"))
+      "commas stand between the inner vectors"))
+
+(deftest vectors-without-commas-in-their-css
+  (is (empty? (commas "(defclass tone [on?] {:margin [[0 :auto]] :padding [0] :gap [[(if on? 0 1) 0]] :inset [(if on? [0 1] [1 0])] :flex []})"))
+      "vector with one element gives no comma"))
 
 (deftest flat-vector-for-property-with-commas
-  (is (= [["[0 \"5px\"]" "Use a radius token."]]
-         (mapcat #(radius-findings ":transition" %) ["[0 tokens/radius-4]" "[0 \"5px\"]"]))
-      "commas are right for other properties"))
+  (is (empty? (commas "(defclass tone [] {:transition [0 1] :font-family [:Arial :serif] :outline-offset [0 0] :box-shadow [[0 0] [1 1]]})"))
+      "other properties are left alone"))
 
-(deftest vector-in-variable
-  (is (= [["[[\"5px\" 0]]" "Use a radius token."] ["[0 0]" comma-hint]]
-         (mapcat #(radius-findings ":border-radius \"var(--r)\" :--r" %) ["[[\"5px\" 0]]" "[0 0]" "[[0 0]]"]))
-      "variable is checked for the property that reads it"))
+(deftest flat-vector-in-branch
+  (is (= [[:margin "[0 1]"] [:padding "[1 0]"]]
+         (commas "(defclass tone [on?] (merge {:margin (if on? [0 1] 0)} (when on? {:padding [1 0]})))"))
+      "values and style maps of a branch are read"))
+
+(deftest flat-vector-in-nested-selector
+  (is (= [[:margin "[0 1]"]] (commas "(defattrs tone [] [:&:hover [:a {:margin [0 1]}]])"))
+      "nested selectors are read"))
+
+(deftest flat-vector-in-shared-style
+  (is (= [[:margin "[0 1]"]]
+         (commas "(def row {:margin [0 1]}) (def unused {:margin [1 1]}) (defclass tone [] row)"))
+      "shared style is read when a Spade style uses it"))
+
+(deftest flat-vector-in-props
+  (is (empty? (commas "(defn view [] [:div {:margin [0 1] :style {:margin [0 1]}}])"))
+      "Garden does not read props"))
+
+(deftest flat-vector-in-variable
+  (is (= [[:border-radius "[[\"5px\" 0]]" "Use a radius token."]]
+         (mapv #(into [:border-radius] %) (radius-findings ":border-radius \"var(--r)\" :--r" "[[\"5px\" 0]]")))
+      "variable is checked for the property that reads it")
+  (is (= [[:--r "[0 0]"]] (commas "(defclass tone [] {:border-radius \"var(--r)\" :--r [0 0]})" radius-entries))
+      "commas in the variable are reported for a configured property"))
+
+(deftest flat-vector-in-variable-without-config
+  (is (empty? (commas "(defclass tone [] {:margin \"var(--m)\" :--m [0 0]})"))
+      "variables are followed only for a configured property"))
+
+(deftest flat-vector-baseline-identity
+  (is (= {:rule :comma-joined-value
+          :file "app/core.cljs"
+          :name "tone"
+          :selector [":a"]
+          :property :margin
+          :value "[0 1]"}
+         (->> (results-by-rule "(defclass tone [] [:a {:margin [0\n 1]}])" [])
+              :comma-joined-value
+              first
+              (#(assoc % :file "app/core.cljs"))
+              (baseline/issue->identity :comma-joined-value)))
+      "identity holds the declaration selector property and value"))
 
 (deftest variable-in-vector
   (is (= [["\"5px\"" "Use a radius token."]] (radius-findings ":--r \"5px\" :border-radius" "[[\"var(--r)\" 0]]"))

@@ -5,8 +5,8 @@ key that the baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
-Run this group alone with `--only style-values`. It does nothing until `:style-values` is set in
-`.cljs-patrol/config.edn`; see [Style values options](#style-values-options).
+Run this group alone with `--only style-values`. `unlisted-style-value` does nothing until `:style-values` is set in
+`.cljs-patrol/config.edn`; see [Style values options](#style-values-options). `comma-joined-value` needs no config.
 
 ## Rules
 
@@ -134,9 +134,51 @@ Run this group alone with `--only style-values`. It does nothing until `:style-v
   {:border-radius "4px"})
 ```
 
+### Comma-joined value
+
+`comma-joined-value` · default `:error` · key `:style-values/comma-joined-value` · bugs — A flat vector as the value of
+a property that takes its values with spaces.
+
+```clojure
+;; flagged
+(defclass crate-shape []
+  {:padding ["8px" "16px"]})
+
+;; fix
+(defclass crate-shape []
+  {:padding [["8px" "16px"]]})
+```
+
+**Left alone:**
+
+```clojure
+;; a property that takes commas
+(defclass crate-text []
+  {:font-family ["Lato" :sans-serif]})
+
+;; one element
+(defclass crate-edge []
+  {:margin [0]})
+```
+
+<details>
+<summary>Details</summary>
+
+Garden joins the elements of a vector with commas, and those of a vector inside it with spaces. So `["8px" "16px"]`
+gives `padding: 8px, 16px`, which the browser drops without a message.
+
+The rule checks the properties that can take more than one value and never take commas, such as `border`,
+`border-radius`, `flex`, `gap`, `grid-template-columns`, `inset`, `margin`, `outline`, `padding` and `transform`. It
+reads Spade styles, the branches and `merge` calls in them, and the shared styles that they use.
+
+A CSS variable is checked when a property in [`:style-values`](#style-values-options) reads it.
+
+</details>
+
 ## Style values options
 
-The group reads `:style-values` from `.cljs-patrol/config.edn`, a vector of maps, and does nothing until it is set.
+`unlisted-style-value` reads `:style-values` from `.cljs-patrol/config.edn`, a vector of maps, and does nothing until it
+is set.
 
 ```clojure
 {:style-values
@@ -205,27 +247,9 @@ The rule also looks up a variable that a configured property reads, with or with
 The text of a core `str` call is checked in the same way. A token in it counts as that token when it is a full part or a
 full fallback. Text joined with a local, a call or a token, such as `(str size "px")`, is left alone.
 
-In a Spade style, the elements of a vector are checked one by one. Garden joins `[[a b 0]]` with spaces and `[a b]` with
-commas. So the rule also reports a vector that gives commas for a property that takes its values with spaces, such as
-`border-radius`, `padding`, `margin`, `gap`, `border`, `inset`, `outline` or `flex`:
-
-```clojure
-;; config {:style-values [{:properties #{:border-radius} :allow #{0 app.tokens/radius-4} :message "Use an app.tokens/radius-* token."}]}
-
-;; flagged: a raw value
-(defclass lid-shape []
-  {:border-radius [["5px" 0]]})
-
-;; flagged: gives 4px,0
-(defclass rim-shape []
-  {:border-radius [app.tokens/radius-4 0]})
-
-;; left alone: gives 4px 0
-(defclass cup-shape []
-  {:border-radius [[app.tokens/radius-4 0]]})
-```
-
-A vector in a props map or an inline `:style` is left alone, since Garden does not read it.
+In a Spade style, the elements of a vector are checked one by one, so `[["5px" 0]]` is reported for `"5px"`.
+[`comma-joined-value`](#comma-joined-value) checks how Garden joins them. A vector in a props map or an inline `:style`
+is left alone, since Garden does not read it.
 
 A symbol written with a namespace is checked when its namespace is a declared alias or contains a dot. Aliases resolve
 to their full namespaces; dotted namespaces are taken as written. An unlisted token of another family is reported. A
@@ -254,5 +278,5 @@ top-level form name, selector heads along the nesting path, property and written
 another value in the same block keeps it. Equal values of the same property under the same selector of one form share an
 identity. See [Baseline](../baseline.md#setup).
 
-Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The default is `:warning` in the
-`cleanup` tier. `--list-rules` shows the current level beside the default.
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). `--list-rules` shows the current
+level beside the default.
