@@ -66,6 +66,10 @@ Run this group alone with `--only style-values`. It does nothing until `:style-v
 (defclass echo-tone []
   {:opacity (str "0." 5)})
 
+;; an element of a vector
+(defclass tray-tone [dimmed?]
+  {:opacity [[(if dimmed? 0.3 1)]]})
+
 ;; a variable with a fallback that is not on the list
 (defclass panel-tone []
   {:opacity "var(--panel-shown, 0.3)"})
@@ -201,6 +205,28 @@ The rule also looks up a variable that a configured property reads, with or with
 The text of a core `str` call is checked in the same way. A token in it counts as that token when it is a full part or a
 full fallback. Text joined with a local, a call or a token, such as `(str size "px")`, is left alone.
 
+In a Spade style, the elements of a vector are checked one by one. Garden joins `[[a b 0]]` with spaces and `[a b]` with
+commas. So the rule also reports a vector that gives commas for `flex` or for a `border`, `gap`, `inset`, `margin`,
+`outline` or `padding` property, which take spaces:
+
+```clojure
+;; config {:style-values [{:properties #{:border-radius} :allow #{0 app.tokens/radius-4} :message "Use an app.tokens/radius-* token."}]}
+
+;; flagged: a raw value
+(defclass lid-shape []
+  {:border-radius [["5px" 0]]})
+
+;; flagged: gives 4px,0
+(defclass rim-shape []
+  {:border-radius [app.tokens/radius-4 0]})
+
+;; left alone: gives 4px 0
+(defclass cup-shape []
+  {:border-radius [[app.tokens/radius-4 0]]})
+```
+
+A vector in a props map or an inline `:style` is left alone, since Garden does not read it.
+
 A symbol written with a namespace is checked when its namespace is a declared alias or contains a dot. Aliases resolve
 to their full namespaces; dotted namespaces are taken as written. An unlisted token of another family is reported. A
 token passes when its `def` in the files of the run only gives another name to a token on the list, directly or through
@@ -218,7 +244,7 @@ core macro is left alone.
 - Props that `:components` and `:nested-props` do not name, such as the `:options` of a chart.
 - Symbols without a namespace, including locals, referred tokens and definitions of the same file.
 - Symbols whose namespace has no dot and is not a declared alias.
-- `nil`, booleans, collections and calls other than the listed core branches and `str`.
+- `nil`, booleans, maps, sets and calls other than the listed core branches and `str`.
 - Declarations and values with metadata, such as `^:generated (defclass …)` or `{:opacity ^number (when shown? 0.5)}`.
 - A call in the first block of a `defglobal`, such as `(defglobal page [:body (merge {:opacity 0.5})])`.
 - Properties with no config entry, and Garden `.clj` files.
