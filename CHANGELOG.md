@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.76] - 2026-12-17
+
+* Read the elements of a vector in style values by @olecve in https://github.com/olecve/cljs-patrol/pull/231
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.75...v0.0.76
+
 ## [v0.0.75] - 2026-12-17
 
 * Check CSS variables where they are set by @olecve in https://github.com/olecve/cljs-patrol/pull/230
