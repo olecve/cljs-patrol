@@ -701,24 +701,29 @@
   [current parent]
   (every? (set (hiccup/result-locs parent)) (hiccup/result-locs current)))
 
-(defn- focus-blocked-by-ancestor?
-  "True when an inert or hidden HTML element renders loc inside itself.
+(defn- rendered-inside?
+  "True when an element that `matches?` renders loc inside itself.
 
   The walk follows only what renders in place: an element's children, and the result positions of forms such as `let`,
   `when` and `if`. It stops at a props map, at a callback, at a component, and at any other call, which may render
   loc somewhere else, as a portal does."
-  [loc]
+  [loc matches?]
   (loop [current loc]
     (let [parent (z/up current)]
       (case (some-> parent z/tag)
         :vector (cond
-                  (focus-blocked-subtree? parent) true
+                  (matches? parent) true
                   (contains? #{nil :>} (vector-tag-keyword parent)) false
                   :else (recur parent))
         :list (if (rendered-in-place? current parent)
                 (recur parent)
                 false)
         false))))
+
+(defn- focus-blocked-by-ancestor?
+  "True when an inert or hidden HTML element renders loc inside itself."
+  [loc]
+  (rendered-inside? loc focus-blocked-subtree?))
 
 (defn- focusable?
   "True when the element can take focus.
@@ -981,10 +986,10 @@
                           (resolve-component-alias ns-info component-aliases)
                           :id-from)
         giver (when component (enclosing-component-info loc component ns-info))
-        id-loc (get (:attrs giver) :id)]
+        id-loc (get (settled-attrs giver) :id)]
     (cond
       (nil? giver) info
-      (some? id-loc) (if (contains? #{:absent :map} kind)
+      (some? id-loc) (if (or (= :absent kind) (and (= :map kind) (some? attrs)))
                        (assoc info :kind :map :attrs (assoc attrs :id id-loc))
                        info)
       (gives-no-id? giver) info
@@ -1412,6 +1417,10 @@
     (and (= :map (some-> style-loc z/tag))
          (contains? #{:none "none"} (-> style-loc hiccup/literal-map (get :display) literal-sexpr)))))
 
+(defn- display-none-element? [loc]
+  (and (native-vector? loc)
+       (display-none? (:attrs (hiccup/attrs-info loc)))))
+
 (defn- classed-file-input?
   "True when a file input carries a class, which usually hides it behind a button that opens it."
   [attrs loc]
@@ -1428,7 +1437,8 @@
        (not (display-none? attrs))
        (not (classed-file-input? attrs loc))
        (not (focus-blocked-by-attrs? info tag loc))
-       (not (focus-blocked-by-ancestor? loc))))
+       (not (focus-blocked-by-ancestor? loc))
+       (not (rendered-inside? loc display-none-element?))))
 
 (defn- name-required-tag?
   "True when the element's tag alone requires an accessible name."
@@ -2263,14 +2273,22 @@
 (defn- code-children [node]
   (remove n/whitespace-or-comment? (n/children node)))
 
+(defn- id-giver?
+  "True when an alias names the component in its `:id-from`."
+  [component-str ns-info component-aliases]
+  (when-let [component (parser/resolve-full-symbol component-str ns-info)]
+    (boolean (some #(= component (:id-from %)) (vals component-aliases)))))
+
 (defn- aliased-interop-node? [node ns-info component-aliases]
   (and (= :vector (n/tag node))
        (let [[head component] (code-children node)]
          (and (= ":>" (some-> head n/string))
-              (some? (some-> component n/string (resolve-component-tag ns-info component-aliases)))))))
+              (some? component)
+              (or (some? (resolve-component-tag (n/string component) ns-info component-aliases))
+                  (id-giver? (n/string component) ns-info component-aliases))))))
 
 (defn- unwrap-interop
-  "Rewrite each aliased `[:> Comp …]` as `[Comp …]`, `:>` turned to whitespace so positions hold."
+  "Rewrite each `[:> Comp …]` an alias names as `[Comp …]`, `:>` turned to whitespace so positions hold."
   [node ns-info component-aliases]
   (if-not (n/inner? node)
     node
@@ -2721,14 +2739,14 @@
   (file-extensions [_] #{".cljs" ".cljc"}))
 
 (defn- alias-key
-  "Read an alias key as a symbol; a string splits at its last slash, as \"@scope/pkg/Comp\"."
+  "Read a component's name as a symbol; a string splits at its last slash, as \"@scope/pkg/Comp\"."
   [k]
   (if-not (string? k)
     k
     (let [slash (str/last-index-of k "/")]
       (if (and slash (pos? slash) (< slash (dec (count k))))
         (symbol (subs k 0 slash) (subs k (inc slash)))
-        (throw (ex-info (str ":a11y :component-aliases string key must name a package and a component, "
+        (throw (ex-info (str ":a11y :component-aliases string must name a package and a component, "
                              "as \"@scope/package/Comp\", got " (pr-str k))
                         {:key k}))))))
 
@@ -2736,17 +2754,19 @@
   "Read an alias value as `{:tag … :label-props #{…} :id-from …}`, from a bare tag or a map.
 
   `:label-props` may be one keyword or a collection of them, and `:id-from` is a fully
-  qualified symbol. Any other shape throws, since reading it as nothing would report
+  qualified symbol, or a string as an alias key may be. Any other shape throws, since reading it as nothing would report
   every call it was written to name."
   [alias-value]
   (if-not (map? alias-value)
     {:tag alias-value}
-    (let [{:keys [id-from label-props]} alias-value]
+    (let [{:keys [label-props]} alias-value
+          id-from (some-> alias-value :id-from alias-key)]
       (when-not (or (nil? id-from) (qualified-symbol? id-from))
         (throw (ex-info (str ":a11y :component-aliases :id-from must be a fully qualified symbol, got "
                              (pr-str id-from))
                         {:id-from id-from})))
       (assoc alias-value
+             :id-from id-from
              :label-props (cond
                             (nil? label-props) #{}
                             (keyword? label-props) #{label-props}

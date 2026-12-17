@@ -1186,6 +1186,7 @@
                 "[:input {:type \"text\" :hidden true}]"
                 "[:div {:hidden true} [:input {:type \"text\"}]]"
                 "[:input {:type \"file\" :style {:display \"none\"}}]"
+                "[:div {:style {:display \"none\"}} [:input {:type \"text\"}]]"
                 "[:select {:value 1 :style {:display :none}} [:option \"S\"]]"
                 "[:input {:type \"file\" :class (hidden-style)}]"
                 "[:input.hidden {:type :file}]"]]
@@ -1212,22 +1213,42 @@
                 "[ui/root {:id id} [ui/trigger]]"
                 "[ui/root (assoc props :id id) [ui/trigger]]"
                 "[ui/root (merge {:value 1} props) [ui/trigger]]"
-                "[ui/root props [ui/trigger]]"]]
-    (is (empty? (unnamed-forms (str "(defn view [id props] " form ")")))
+                "[ui/root props [ui/trigger]]"
+                "[ui/root (merge {:id \"fallback\"} props) [ui/trigger]]"
+                "[ui/root {:id \"size\"} [ui/trigger {k v}]]"
+                "[:> ui/root {:id id} [:> ui/trigger]]"]]
+    (is (empty? (unnamed-forms (str "(defn view [id props k v] " form ")")))
         form)))
 
 (deftest trigger-its-root-gives-no-label-is-reported
   (doseq [form ["[ui/root {:value 1} [ui/trigger]]"
                 "[ui/root [ui/trigger]]"
                 "[ui/root {:id \"size\"} [ui/trigger]]"
+                "[ui/root (merge props {:id \"size\"}) [ui/trigger]]"
                 "[ui/root {:id id} [ui/root {:value 1} [ui/trigger]]]"
                 "[:div {:id id} [ui/trigger]]"]]
-    (is (= ["[ui/trigger]"] (unnamed-forms (str "(defn view [id] " form ")")))
+    (is (= ["[ui/trigger]"] (unnamed-forms (str "(defn view [id props] " form ")")))
         form)))
 
 (deftest make-group-id-from-test
-  (doseq [id-from [:root "my.ui/root" 'root]]
+  (doseq [id-from [:root 'root]]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #":id-from must be a fully qualified symbol"
                           (a11y/make-group {:component-aliases {'my.ui/trigger {:id-from id-from
                                                                                 :tag :combobox}}}))
-        (pr-str id-from))))
+        (pr-str id-from)))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"string must name a package and a component"
+                        (a11y/make-group {:component-aliases {'my.ui/trigger {:id-from "root"
+                                                                              :tag :combobox}}}))
+      "string without a package is refused"))
+
+(deftest id-from-names-an-interop-root
+  (let [unnamed (fn [source]
+                  (->> {"app/view.cljs" (str "(ns app.view (:require [\"@acme/ui\" :refer [Root Trigger]]))\n" source)}
+                       (temp-project/run-group
+                        (a11y/make-group {:component-aliases {"@acme/ui/Trigger" {:id-from "@acme/ui/Root"
+                                                                                  :tag :combobox}}}))
+                       :results
+                       :missing-accessible-name
+                       (mapv :form)))]
+    (is (empty? (unnamed "(defn view [id] [:> Root {:id id} [:> Trigger]])")))
+    (is (= ["[:> Trigger]"] (unnamed "(defn view [] [:> Root {:value 1} [:> Trigger]])")))))
