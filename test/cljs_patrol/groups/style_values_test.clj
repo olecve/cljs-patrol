@@ -379,7 +379,8 @@
         "disabled group has no summary")
     (is (= {} (group/parse-handlers off))
         "disabled group installs no handler")
-    (is (= {:unlisted-style-value [{:type :unlisted-style-value}]}
+    (is (= {:unlisted-style-value [{:type :unlisted-style-value
+                                    :hint ""}]}
            (group/analyze g {:usages [{:type :other} {:type :unlisted-style-value}]}))
         "analysis keeps only this rule's usages")))
 
@@ -1135,3 +1136,186 @@
   (is (empty? (found-values "(defclass tone [] {:opacity (str 1e-2)} [:a {:opacity (str 0.0)}] [:b {:opacity (str ::auto)}])"
                             (update-in entries [0 :allow] conj 0.01)))
       "number has its plain text and an auto-resolved keyword is unknown"))
+
+(deftest variable-set-to-listed-values
+  (is (empty? (found-values "(defclass tone [] {\"--tone\" tokens/opacity-50} [:&:hover {:--tone 0}] [:a {:opacity \"var(--tone)\"}])"))
+      "variable needs no entry when every value it gets is on the list"))
+
+(deftest variable-set-to-unlisted-value
+  (is (= ["0.3"] (found-values "(defclass tone [] {\"--tone\" 0.3 :opacity \"var(--tone)\"} [:&:hover {\"--tone\" 1}])"))
+      "only the raw value is reported, at the place that sets the variable"))
+
+(deftest variable-set-in-another-file
+  (is (= [["tone-size" [] "0.3"]]
+         (project-values {"app/a.cljs" "(ns app.a (:require [spade.core :refer [defclass]])) (defclass tone [] {:opacity \"var(--tone)\"})"
+                          "app/b.cljs" "(ns app.b (:require [spade.core :refer [defclass]])) (defclass tone-size [] {\"--tone\" 0.3})"}))
+      "variable is followed across files"))
+
+(deftest variable-set-in-style-prop
+  (is (= ["0.3"] (found-values "(defclass tone [] {:opacity \"var(--tone)\"}) (defn view [] [:div {:style {\"--tone\" 0.3}}])"))
+      "inline style can set a variable"))
+
+(deftest variable-set-in-def
+  (is (= ["0.3"] (found-values "(def base {\"--tone\" 0.3}) (defclass tone [] {:opacity \"var(--tone)\"})"))
+      "shared style can set a variable"))
+
+(deftest variable-set-in-branch
+  (is (= ["0.3"] (found-values "(defclass tone [on?] {\"--tone\" (if on? 1 0.3) :opacity \"var(--tone)\"})"))
+      "each branch of the value is checked"))
+
+(deftest variable-set-to-local
+  (is (empty? (found-values "(defclass tone [level] {\"--tone\" level :opacity \"var(--tone)\"})"))
+      "unknown value is left alone"))
+
+(deftest variable-set-by-unknown-call
+  (is (empty? (found-values "(defclass tone [] {\"--tone\" (other/level) :opacity \"var(--tone)\"})"))
+      "variable counts as set although its value is not known"))
+
+(deftest variable-set-to-unlisted-token
+  (is (= ["tokens/border-2"] (found-values "(defclass tone [] {\"--tone\" tokens/border-2 :opacity \"var(--tone)\"})"))
+      "token of another family is reported where the variable is set"))
+
+(deftest variable-set-to-another-variable
+  (is (= ["0.3"] (found-values "(defclass tone [] {\"--a\" \"var(--b)\" \"--b\" 0.3 :opacity \"var(--a)\"})"))
+      "chain is followed to its value"))
+
+(deftest variable-set-to-unset-variable
+  (is (= ["\"var(--b)\""] (found-values "(defclass tone [] {\"--a\" \"var(--b)\" :opacity \"var(--a)\"})"))
+      "end of the chain is reported"))
+
+(deftest variable-cycle-ends
+  (is (empty? (found-values "(defclass tone [] {\"--a\" \"var(--b)\" \"--b\" \"var(--a)\" :opacity \"var(--a)\"})"))
+      "cycle has no raw value"))
+
+(deftest variable-with-fallback-is-followed
+  (is (= ["0.3"] (found-values "(defclass tone [] {\"--tone\" 0.3 :opacity \"var(--tone, 0)\"})"))
+      "listed fallback does not hide a raw value"))
+
+(deftest variable-with-unlisted-fallback-and-value
+  (is (= ["\"var(--tone, 0.2)\""] (found-values "(defclass tone [] {\"--tone\" 1 :opacity \"var(--tone, 0.2)\"})"))
+      "unlisted fallback is reported although the variable is set"))
+
+(deftest listed-variable-is-not-followed
+  (is (empty? (found-values "(defclass tone [] {\"--tone\" 0.3 :opacity \"var(--tone)\"})" (update-in entries [0 :allow] conj "var(--tone)")))
+      "entry for the variable accepts it as written"))
+
+(deftest unused-variable-left-alone
+  (is (empty? (found-values "(defclass tone [] {\"--tone\" 0.3 :width \"var(--tone)\"})"))
+      "variable counts only when a configured property reads it"))
+
+(deftest variable-in-unused-shared-style-left-alone
+  (is (empty? (found-values "(def base {:opacity \"var(--tone)\"}) (defclass tone [] {\"--tone\" 0.3})"))
+      "property in a def that no style uses does not read the variable"))
+
+(deftest variable-used-by-two-entries
+  (is (= [["0.3" "a"] ["\"4px\"" "b"]]
+         (mapv (juxt :value :hint)
+               (findings "(defclass tone [] {\"--a\" 0.3 \"--b\" \"4px\" :opacity \"var(--a)\" :border-radius \"var(--b)\"})"
+                         [{:properties #{:opacity}
+                           :allow #{0}
+                           :message "a"}
+                          {:properties #{:border-radius}
+                           :allow #{0}
+                           :message "b"}])))
+      "each variable is checked against the list of the property that reads it"))
+
+(deftest variable-finding-shape
+  (is (= [{:kw :--tone
+           :top-level "tone"
+           :selector [":&:hover"]
+           :value "0.3"
+           :hint "Use an app.tokens/opacity-* token."}]
+         (mapv #(select-keys % [:kw :top-level :selector :value :hint :items :entry])
+               (findings "(defclass tone [] {:opacity \"var(--tone)\"} [:&:hover {\"--tone\" 0.3}])")))
+      "finding names the variable as its property"))
+
+(def ^:private token-file
+  "(ns app.parts) (def shown app.tokens/opacity-50) (def shown-again shown) (def raw 0.3) (def line app.tokens/border-2)")
+
+(defn- values-with-tokens [value]
+  (project-values {"app/parts.cljs" token-file
+                   "app/a.cljs" (str "(ns app.a (:require [app.parts :as parts] [spade.core :refer [defclass]])) (defclass tone [] {:opacity " value "})")}))
+
+(deftest alias-of-listed-token
+  (is (empty? (concat (values-with-tokens "parts/shown") (values-with-tokens "parts/shown-again")))
+      "def of a listed token passes, also through another def"))
+
+(deftest alias-of-other-value
+  (is (= [["tone" [] "parts/raw"] ["tone" [] "parts/line"]]
+         (concat (values-with-tokens "parts/raw") (values-with-tokens "parts/line")))
+      "def of a raw value or another token is reported where the style uses it"))
+
+(deftest alias-cycle-ends
+  (is (= ["app.core/a"] (found-values "(def a b) (def b a) (defclass tone [] {:opacity app.core/a})"))
+      "cycle never reaches a listed token"))
+
+(deftest infinite-number-and-ratio-in-string-call
+  (is (= ["0.5"] (found-values "(defclass tone [] {:--a (str ##Inf) :--b (str ##NaN) :--c (str 1/3) :opacity 0.5})"))
+      "number without a known text does not stop the run"))
+
+(deftest variable-beside-unlisted-text
+  (is (= ["0.3" "\"var(--a, 0.2)\"" "0.4" "\"0.6 var(--b)\""]
+         (concat (found-values "(defclass tone [] {:--a 0.3 :opacity \"var(--a, 0.2)\"})")
+                 (found-values "(defclass tone [] {:--b 0.4 :opacity \"0.6 var(--b)\"})")))
+      "raw text and the value of the variable are both reported"))
+
+(deftest variable-set-in-nested-style-prop
+  (is (= ["0.3"] (found-values "(defn view [] [other/item {:icon-props {:style {:--x 0.3 :opacity \"var(--x, 0)\"}}}])"
+                               (assoc-in entries [0 :nested-props] #{:icon-props})))
+      "style in a configured nested prop can set a variable"))
+
+(deftest equal-selectors-keep-the-later-read
+  (is (= [["tag (merge {:opacity 0.3})"]]
+         (mapv :selector (findings "(def tag :a) (def block [tag (merge {:opacity 0.3}) {}]) (defclass link [] block)"
+                                   (assoc-in entries [0 :components] :all))))
+      "baseline identity of a value that two readers find is stable"))
+
+(deftest ambiguous-alias-is-not-followed
+  (is (= [["tone" [] "app.parts/tok"] ["tone" [] "app.parts/tok"] ["tone" [] "app.parts/tok"]]
+         (mapcat (fn [[one other]]
+                   (project-values {"app/p1.cljs" (str "(ns app.parts) (def tok " one ")")
+                                    "app/p2.cljs" (str "(ns app.parts) (def tok " other ")")
+                                    "app/z.cljs" "(ns app.z (:require [spade.core :refer [defclass]])) (defclass tone [] {:opacity app.parts/tok})"}))
+                 [["app.tokens/opacity-50" "app.tokens/border-2"]
+                  ["app.tokens/border-2" "app.tokens/opacity-50"]
+                  ["0.3" "app.tokens/opacity-50"]]))
+      "file order does not decide what a name means"))
+
+(deftest variable-read-by-two-lists-has-both-hints
+  (is (= [["a b"] ["a b"]]
+         (map (fn [properties]
+                (map :hint (findings (str "(defclass tone [] {:--x 0.3 " properties "})")
+                                     [{:properties #{:opacity}
+                                       :allow #{0}
+                                       :message "a"}
+                                      {:properties #{:width}
+                                       :allow #{1}
+                                       :message "b"}])))
+              [":opacity \"var(--x)\" :width \"var(--x)\"" ":width \"var(--x)\" :opacity \"var(--x)\""]))
+      "one finding names every list that the value is not on"))
+
+(deftest string-key-with-slash-sets-no-variable
+  (is (= ["\"var(--x)\""] (found-values "(def routes {\"pages/--x\" 0}) (defclass tone [] {:opacity \"var(--x)\"})"))
+      "only a key that starts with two hyphens sets a variable"))
+
+(deftest lookups-cross-source-directories
+  (temp-dir/with-dir "cljs-patrol-style-values"
+    (fn [dir]
+      (let [views (str dir "/views")
+            theme (str dir "/theme")]
+        (disk/write! (disk/path views "a.cljs") "(ns app.a (:require [spade.core :refer [defclass]])) (defclass tone [] {:opacity \"var(--x, 0)\"} [:a {:opacity app.b/shown}])")
+        (disk/write! (disk/path theme "b.cljs") "(ns app.b (:require [spade.core :refer [defclass]])) (def shown app.tokens/opacity-50) (defclass base [] {:--x 0.3})")
+        (is (= [[] ["0.3"]]
+               (->> (binding [*err* (java.io.StringWriter.)]
+                      (core/run-all (mapv #(hash-map :path (disk/path %) :text %) [views theme])
+                                    [(style-values/make-group entries)]))
+                    (map #(mapv :value (get-in % [:group-results 0 :unlisted-style-value])))))
+            "value is reported once, in the directory that sets the variable")))))
+
+(deftest computed-key-sets-no-variable
+  (is (= ["0.5"] (found-values "(defclass tone [shade] {shade 0.3 (other/key) 0.3 :opacity 0.5})"))
+      "key that is not a string or a keyword is left alone"))
+
+(deftest string-call-with-smallest-plain-number
+  (is (= ["(str 0.000001)"] (values "(str 0.000001)"))
+      "smallest number that prints without an exponent has a known text"))

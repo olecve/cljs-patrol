@@ -70,6 +70,15 @@ Run this group alone with `--only style-values`. It does nothing until `:style-v
 (defclass panel-tone []
   {:opacity "var(--panel-shown, 0.3)"})
 
+;; a variable, reported at the place that sets it
+(defclass shelf-tone []
+  {"--shelf-shown" 0.3}
+  [:a {:opacity "var(--shelf-shown)"}])
+
+;; a variable that nothing sets
+(defclass hatch-tone []
+  {:opacity "var(--hatch-shown)"})
+
 ;; fix
 (defclass whisper-tone []
   {:opacity app.tokens/opacity-50})
@@ -98,6 +107,16 @@ Run this group alone with `--only style-values`. It does nothing until `:style-v
 ;; a variable with a fallback on the list
 (defclass panel-tone []
   {:opacity "var(--panel-shown, 0)"})
+
+;; a variable that gets only values on the list
+(defclass shelf-tone [shown?]
+  {"--shelf-shown" (if shown? app.tokens/opacity-50 0)}
+  [:a {:opacity "var(--shelf-shown)"}])
+
+;; another name for a token on the list
+(def half-shown app.tokens/opacity-50)
+(defclass porch-tone []
+  {:opacity example.core/half-shown})
 
 ;; text joined with a local
 (defclass scale-tone [level]
@@ -165,13 +184,27 @@ Numbers compare by their written text; strings by content; keywords by name. A n
 text: `1` allows `1` and `"1"`, but does not allow `1.0`. Text is trimmed after removing a trailing `!important`, in any
 case, with or without a preceding space. A string passes when its whole text is on the list, or when each part is.
 Whitespace outside parentheses separates the parts. A part that is one `var(--name, fallback)` call counts as its
-fallback, so `0` allows `"var(--panel-shown, 0)"`. A variable without a fallback must be on the list as written.
+fallback, so `0` allows `"var(--panel-shown, 0)"`.
+
+The rule also looks up a variable that a configured property reads, with or without a fallback:
+
+- It checks every value that the files of the run give to the variable, in a Spade declaration, a `def` or a `:style`
+  prop. The list is that of the property that reads the variable. The finding is at the place that sets the variable,
+  and its property is the variable. A `def` counts also when no style uses it, since such a key has no other meaning.
+  All source directories of the run count together.
+- A value can be another variable, and the rule follows that one too. A value that is not known here, such as a local,
+  is left alone.
+- A variable without a fallback that no file of the run sets is reported where the property reads it.
+- The list can name a variable as written, such as `"var(--page-shown)"`, for one that code outside the run sets. The
+  rule does not look up such a variable.
 
 The text of a core `str` call is checked in the same way. A token in it counts as that token when it is a full part or a
 full fallback. Text joined with a local, a call or a token, such as `(str size "px")`, is left alone.
 
 A symbol written with a namespace is checked when its namespace is a declared alias or contains a dot. Aliases resolve
-to their full namespaces; dotted namespaces are taken as written. An unlisted token of another family is reported.
+to their full namespaces; dotted namespaces are taken as written. An unlisted token of another family is reported. A
+token passes when its `def` in the files of the run only gives another name to a token on the list, directly or through
+other such names. A `def` of a raw value or of another token does not make it pass.
 
 The rule follows result positions of core `if`, `if-not`, `when`, `when-not`, `case` and `cond`, to any depth, only when
 written with their core names. It reads both results of `if` and `if-not`, the last body form of `when` and `when-not`,
@@ -180,7 +213,8 @@ core macro is left alone.
 
 **Left alone:**
 
-- Data maps, a `def` that no style uses, and maps inside calls that are not named above.
+- Data maps, a `def` that no style uses, and maps inside calls that are not named above. A CSS variable in such a `def`
+  is still checked when a configured property reads it.
 - Props that `:components` and `:nested-props` do not name, such as the `:options` of a chart.
 - Symbols without a namespace, including locals, referred tokens and definitions of the same file.
 - Symbols whose namespace has no dot and is not a declared alias.
