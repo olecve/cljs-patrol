@@ -206,8 +206,8 @@ The text of a core `str` call is checked in the same way. A token in it counts a
 full fallback. Text joined with a local, a call or a token, such as `(str size "px")`, is left alone.
 
 In a Spade style, the elements of a vector are checked one by one. Garden joins `[[a b 0]]` with spaces and `[a b]` with
-commas. So the rule also reports a vector that gives commas for `flex` or for a `border`, `gap`, `inset`, `margin`,
-`outline` or `padding` property, which take spaces:
+commas. So the rule also reports a vector that gives commas for a property that takes its values with spaces, such as
+`border-radius`, `padding`, `margin`, `gap`, `border`, `inset`, `outline` or `flex`:
 
 ```clojure
 ;; config {:style-values [{:properties #{:border-radius} :allow #{0 app.tokens/radius-4} :message "Use an app.tokens/radius-* token."}]}
