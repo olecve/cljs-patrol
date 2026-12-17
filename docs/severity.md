@@ -47,7 +47,7 @@ screen-reader user cannot reach, name or tell apart, and a Spade selector that m
   `non-focusable-tooltip-trigger`, `invalid-role`
 - `discarded-hiccup`, `remounting-branch`, `controlled-input-dispatch`
 - `pseudo-in-main-map`, `consecutive-self-selectors`, `spade-ampersand-not-at-start`,
-  `spade-keyword-combinator-selector`
+  `spade-keyword-combinator-selector`, `comma-joined-value`
 - `focus-ring-missing-outline`
 
 **`deprecations`** — deprecated APIs and idiomatic violations that may break later.
