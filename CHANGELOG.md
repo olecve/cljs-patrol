@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.75] - 2026-12-17
+
+* Check CSS variables where they are set by @olecve in https://github.com/olecve/cljs-patrol/pull/230
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.74...v0.0.75
+
 ## [v0.0.74] - 2026-12-17
 
 * Leave a guard alone when its condition is asserted just before it by @olecve in https://github.com/olecve/cljs-patrol/pull/229
