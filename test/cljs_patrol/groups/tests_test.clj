@@ -303,6 +303,43 @@
          (-> (findings (str referred-ns "(when ready (is (= :ok (f))))"))
              :conditional-assertion first :hint))))
 
+(defn- conditional-count [body]
+  (last (counts (str referred-ns "(deftest response " body ")"))))
+
+(deftest guard-repeating-the-assertion-before-it-is-left-alone
+  (is (= 0 (conditional-count "(is (= 200 status)) (when (= 200 status) (is (= :ok body)))")))
+  (is (= 0 (conditional-count "(is (= 200 status) \"status\") (when (= 200\n status) (is (= :ok body)))"))
+      "a message and a line break do not change the condition")
+  (is (= 0 (conditional-count "(is (some? user)) (is (= 1 n)) (when (some? user) (is (= :ok body)))"))
+      "another assertion may stand between")
+  (is (= 0 (conditional-count "(is (not failed?)) (when-not failed? (is (= :ok body)))"))
+      "when-not reads as an asserted not")
+  (is (= 0 (conditional-count "(testing \"get\" (is ready?) (when ready? (is (= :ok body))))")))
+  (is (= 0 (conditional-count "(let [x 1] (is ready?) (when ready? (is (= :ok body))))"))))
+
+(deftest guard-on-an-assertion-is-left-alone
+  (is (= 0 (conditional-count "(when (is (= 200 status)) (is (= :ok body)))"))))
+
+(deftest guard-not-asserted-just-before-is-reported
+  (is (= 1 (conditional-count "(is (= 200 status)) (when (= 201 status) (is (= :ok body)))"))
+      "another condition was asserted")
+  (is (= 1 (conditional-count "(is ready?) (when-not ready? (is (= :ok body)))"))
+      "opposite condition was asserted")
+  (is (= 1 (conditional-count "(when ready? (is (= :ok body))) (is ready?)"))
+      "assertion comes after the guard")
+  (is (= 1 (conditional-count "(is @ready?) (reset! ready? false) (when @ready? (is (= :ok body)))"))
+      "a form in between may change the condition")
+  (is (= 1 (conditional-count "(println ready?) (when ready? (is (= :ok body)))"))
+      "only an assertion checks the condition")
+  (is (= 1 (conditional-count "(is ready?) (when-let [ready? (f)] (is (= :ok ready?)))"))
+      "a binding guard tests a value of its own")
+  (is (= 1 (conditional-count "(is ready?) (let [ready? (f)] (when ready? (is (= :ok body))))"))
+      "an inner scope may rebind the name"))
+
+(deftest guard-after-an-assertion-in-another-form-is-reported
+  (is (= 1 (last (counts (str referred-ns "(deftest t (or (is ready?) (when ready? (is (= :ok body)))))"))))
+      "or runs the guard only when the assertion fails"))
+
 (def ^:private wrapper-config
   {:lint-as {'my.test/check 'clojure.test/deftest
              'my.test/deftest 'clojure.test/deftest
