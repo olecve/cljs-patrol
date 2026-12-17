@@ -158,10 +158,11 @@
                      (->> after (mapcat #(cons \, %)) rest vec))}))))
 
 (defn- references
-  "Return what keeps a value from being allowed as written. An empty set means that it is allowed.
+  "Return what keeps a value from being allowed as written.
 
-  An element is `:raw` for text that is not on the list, `{:symbol full-name}` for a token that is not on it, or
-  `{:variable name :fallback? boolean}`. A part that joins text and a form adds nothing, since its text is not known."
+  An empty set means that the value is allowed. An element is `:raw` for text that is not on the list,
+  `{:symbol full-name}` for a token that is not on it, or `{:variable name :fallback? boolean}`. A part that joins text
+  and a form adds nothing, since its text is not known."
   [allow items]
   (if (contains? allow (items->text items))
     #{}
@@ -586,7 +587,11 @@
   "Return one finding for the findings at one place, with the hint of each list that the value is not on."
   [findings]
   (assoc (apply min-key (comp count :selector) findings)
-         :hint (str/join " " (sort (distinct (keep :hint findings))))))
+         :hint (->> findings
+                    (keep :hint)
+                    distinct
+                    sort
+                    (str/join " "))))
 
 (defn- unlisted-values
   "Return every finding once. A vector in a style can also look like an element, and then both readers report its value."
