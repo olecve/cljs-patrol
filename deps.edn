@@ -31,7 +31,7 @@
 
   ;; The mutation runner, from its own repository: clojure -M:test:mutate TARGET-NS -t TEST-NS
   :mutate
-  {:extra-deps {io.github.olecve/mutacio-clj {:git/tag "v0.1.8" :git/sha "fe754bc"}}
+  {:extra-deps {io.github.olecve/mutacio-clj {:git/tag "v0.1.9" :git/sha "183a6d4"}}
    :main-opts ["-m" "mutacio.main"]}
 
   :test
