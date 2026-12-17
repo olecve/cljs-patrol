@@ -167,9 +167,9 @@ a property that takes its values with spaces.
 Garden joins the elements of a vector with commas, and those of a vector inside it with spaces. So `["8px" "16px"]`
 gives `padding: 8px, 16px`, which the browser drops without a message.
 
-The rule checks `border`, `border-radius`, `flex`, `flex-flow`, `gap`, `inset`, `margin`, `outline`, `overflow`,
-`padding`, `border-spacing`, the `place-*` properties, and their parts that take more than one value, such as
-`margin-inline`. It reads Spade styles, the branches and `merge` calls in them, and the shared styles that they use.
+The rule checks the properties that can take more than one value and never take commas, such as `border`,
+`border-radius`, `flex`, `gap`, `grid-template-columns`, `inset`, `margin`, `outline`, `padding` and `transform`. It
+reads Spade styles, the branches and `merge` calls in them, and the shared styles that they use.
 
 A CSS variable is checked when a property in [`:style-values`](#style-values-options) reads it.
 
@@ -177,7 +177,8 @@ A CSS variable is checked when a property in [`:style-values`](#style-values-opt
 
 ## Style values options
 
-The group reads `:style-values` from `.cljs-patrol/config.edn`, a vector of maps, and does nothing until it is set.
+`unlisted-style-value` reads `:style-values` from `.cljs-patrol/config.edn`, a vector of maps, and does nothing until it
+is set.
 
 ```clojure
 {:style-values
@@ -277,5 +278,5 @@ top-level form name, selector heads along the nesting path, property and written
 another value in the same block keeps it. Equal values of the same property under the same selector of one form share an
 identity. See [Baseline](../baseline.md#setup).
 
-Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The default is `:warning` in the
-`cleanup` tier. `--list-rules` shows the current level beside the default.
+Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). `--list-rules` shows the current
+level beside the default.

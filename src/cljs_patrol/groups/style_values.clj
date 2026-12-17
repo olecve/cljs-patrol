@@ -356,14 +356,19 @@
 
 (def ^:private space-separated
   "The properties that take more than one value, with spaces and never with commas."
-  #{:border :border-block :border-block-color :border-block-end :border-block-start :border-block-style
-    :border-block-width :border-bottom :border-bottom-left-radius :border-bottom-right-radius :border-color
-    :border-end-end-radius :border-end-start-radius :border-inline :border-inline-color :border-inline-end
-    :border-inline-start :border-inline-style :border-inline-width :border-left :border-radius :border-right
-    :border-spacing :border-start-end-radius :border-start-start-radius :border-style :border-top
-    :border-top-left-radius :border-top-right-radius :border-width :flex :flex-flow :gap :inset :inset-block
-    :inset-inline :margin :margin-block :margin-inline :outline :overflow :padding :padding-block :padding-inline
-    :place-content :place-items :place-self})
+  #{:backdrop-filter :border :border-block :border-block-color :border-block-end :border-block-start
+    :border-block-style :border-block-width :border-bottom :border-bottom-left-radius :border-bottom-right-radius
+    :border-color :border-end-end-radius :border-end-start-radius :border-image :border-image-outset
+    :border-image-repeat :border-image-slice :border-image-width :border-inline :border-inline-color
+    :border-inline-end :border-inline-start :border-inline-style :border-inline-width :border-left :border-radius
+    :border-right :border-spacing :border-start-end-radius :border-start-start-radius :border-style :border-top
+    :border-top-left-radius :border-top-right-radius :border-width :columns :filter :flex :flex-flow :gap
+    :grid-auto-columns :grid-auto-flow :grid-auto-rows :grid-gap :grid-template-areas :grid-template-columns
+    :grid-template-rows :inset :inset-block :inset-inline :list-style :margin :margin-block :margin-inline
+    :object-position :outline :overflow :overscroll-behavior :padding :padding-block :padding-inline
+    :perspective-origin :place-content :place-items :place-self :scroll-margin :scroll-margin-block
+    :scroll-margin-inline :scroll-padding :scroll-padding-block :scroll-padding-inline :text-decoration :transform
+    :transform-origin})
 
 (defn- problems
   "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake.
@@ -428,7 +433,7 @@
                    (filter #(contains? #{:map :vector :list :token} (z/tag %)))
                    (mapcat #(style-parts % [] context)))]
     (concat (findings entries parts context)
-            (variables parts context)
+            (when (seq entries) (variables parts context))
             (style-uses parts nil))))
 
 (defn- read-def
@@ -447,8 +452,8 @@
         styles (keep :style parts)]
     (when (:top-level context)
       (let [full-name (symbol (:ns-name ns-info) (:top-level context))]
-        (concat (variables parts context)
-                (when (= :token (some-> value z/tag))
+        (concat (when (seq entries) (variables parts context))
+                (when (and (seq entries) (= :token (some-> value z/tag)))
                   [{:type ::alias
                     :symbol full-name
                     :target (first styles)}])

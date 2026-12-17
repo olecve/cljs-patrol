@@ -5,11 +5,13 @@
    [cljs-patrol.disk :as disk]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.style-values :as style-values]
+   [cljs-patrol.parser :as parser]
    [cljs-patrol.temp-dir :as temp-dir]
    [cljs-patrol.temp-project :as temp-project]
    [clojure.edn :as edn]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is]]
+   [rewrite-clj.zip :as z]))
 
 (def ^:private entries
   '[{:properties #{:opacity}
@@ -1406,6 +1408,24 @@
   (is (= [[:flex-flow "[:row :wrap]"] [:padding "[tokens/space-8 (gap size)]"]]
          (commas "(defclass tone [size] {:flex-flow [:row :wrap] :padding [tokens/space-8 (gap size)]})"))
       "every property that takes values with spaces is checked"))
+
+(deftest flat-vector-for-grid-and-transform
+  (is (= [:border-image-width :grid-gap :grid-template-columns :transform]
+         (mapv first (commas "(defclass tone [] {:border-image-width [1 2] :grid-gap [1 2] :grid-template-columns [1 2] :transform [1 2]})")))
+      "less common properties that never take commas are checked"))
+
+(deftest evidence-without-config
+  (let [loc (z/of-string (str imports "(def data {:--asset \"abc\"}) (def timeout 30) (defclass tone [] {:--size \"1px\"})"))
+        evidence-types (fn [config]
+                         (let [{:keys [handle-file]} (group/parse-handlers (style-values/make-group config))]
+                           (->> (handle-file loc (parser/find-ns-info loc) "app/core.cljs")
+                                :usages
+                                (map :type)
+                                set)))]
+    (is (= #{} (evidence-types []))
+        "variables and token names are not collected")
+    (is (= #{::style-values/variable ::style-values/alias} (evidence-types entries))
+        "allow lists need them")))
 
 (deftest flat-vector-with-config
   (is (= [[[:border-radius "[\"5px\" 0]"]] ["Use a radius token."]]
