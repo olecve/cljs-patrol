@@ -2,7 +2,11 @@
 
 ## Status
 
-Proposed, 2026-12-17
+Accepted, 2026-12-17 (proposed 2026-12-17)
+
+## Outcome
+
+2026-12-17: Implemented in CP-0159. The release is a separate step after the merge.
 
 ## Context
 

@@ -1,7 +1,7 @@
 ---
 id: CP-0159
 title: "style-values: check a CSS variable where it is set"
-status: In Progress
+status: Done
 assignee: []
 created_date: "2026-12-17T10:00:00Z"
 labels:

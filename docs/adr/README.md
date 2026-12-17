@@ -24,7 +24,7 @@ Each record states one decision, the options that were considered, and the condi
 | [0018](0018-set-each-rules-level-in-one-map.md)                    | Set Each Rule's Level In One Map                                               | Accepted                               | 2026-12-11 |
 | [0019](0019-allow-listed-values-for-style-properties.md)           | Allow Only Listed Values For Configured Style Properties                       | Accepted, partially superseded by 0020 | 2026-12-15 |
 | [0020](0020-read-style-values-in-calls-shared-styles-and-props.md) | Read Style Values In Calls, Shared Styles And Props                            | Accepted, partially superseded by 0021 | 2026-12-16 |
-| [0021](0021-check-css-variables-where-they-are-set.md)             | Check CSS Variables Where They Are Set                                         | Proposed                               | 2026-12-17 |
+| [0021](0021-check-css-variables-where-they-are-set.md)             | Check CSS Variables Where They Are Set                                         | Accepted                               | 2026-12-17 |
 
 ## Format
 
