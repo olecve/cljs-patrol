@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.0.74] - 2026-12-17
+
+* Leave a guard alone when its condition is asserted just before it by @olecve in https://github.com/olecve/cljs-patrol/pull/229
+* Ask native inputs and selects for a name by @olecve in https://github.com/olecve/cljs-patrol/pull/228
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.73...v0.0.74
+
 ## [v0.0.73] - 2026-12-16
 
 * Read style values in calls, shared styles and props by @olecve in https://github.com/olecve/cljs-patrol/pull/227
