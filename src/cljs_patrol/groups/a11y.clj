@@ -701,24 +701,29 @@
   [current parent]
   (every? (set (hiccup/result-locs parent)) (hiccup/result-locs current)))
 
-(defn- focus-blocked-by-ancestor?
-  "True when an inert or hidden HTML element renders loc inside itself.
+(defn- rendered-inside?
+  "True when an element that `matches?` renders loc inside itself.
 
   The walk follows only what renders in place: an element's children, and the result positions of forms such as `let`,
   `when` and `if`. It stops at a props map, at a callback, at a component, and at any other call, which may render
   loc somewhere else, as a portal does."
-  [loc]
+  [loc matches?]
   (loop [current loc]
     (let [parent (z/up current)]
       (case (some-> parent z/tag)
         :vector (cond
-                  (focus-blocked-subtree? parent) true
+                  (matches? parent) true
                   (contains? #{nil :>} (vector-tag-keyword parent)) false
                   :else (recur parent))
         :list (if (rendered-in-place? current parent)
                 (recur parent)
                 false)
         false))))
+
+(defn- focus-blocked-by-ancestor?
+  "True when an inert or hidden HTML element renders loc inside itself."
+  [loc]
+  (rendered-inside? loc focus-blocked-subtree?))
 
 (defn- focusable?
   "True when the element can take focus.
@@ -763,14 +768,14 @@
   A visible `<label>` associated by id, `:aria-label`, or `:aria-labelledby` is
   required — `:placeholder` is a hint, not a name. `:dialog` matches native
   `<dialog>` and any wrapper aliased to `:dialog` via `:component-aliases`."
-  (into #{:textarea :dialog} widget-role-tags))
+  (into #{:dialog :input :select :textarea} widget-role-tags))
 
 (def ^:private label-named-tags
   "Tags of the name-required elements a `<label>` may name.
   A label names a wrapper aliased to a widget role when the wrapper renders a labelable
   control: a Radix switch or select trigger is a `<button>`, a combobox an `<input>`.
   A slider thumb written as a `<span>` is not one, but the wrapper cannot be seen into."
-  (conj widget-role-tags :textarea))
+  (into #{:input :select :textarea} widget-role-tags))
 
 (defn- widget-role-vector?
   "True when a vector stands for a widget role, which only an aliased component does.
@@ -951,6 +956,44 @@
       (nil? label-value) info
       (attr-written? attrs :aria-label) (assoc-in info [:attrs :aria-labelledby] label-value)
       :else (assoc-in info [:attrs :aria-label] label-value))))
+
+(defn- gives-no-id?
+  "True when the props of a call that shows no `:id` can be read whole, or its first argument is no props map."
+  [{:keys [kind attrs argument]}]
+  (case kind
+    :map (some? attrs)
+    :non-map (cannot-be-props? argument)
+    false))
+
+(defn- enclosing-component-info
+  "Return the props reading of the nearest call of `component` around loc with its `:argument`, or nil."
+  [loc component ns-info]
+  (->> (iterate z/up (z/up loc))
+       (take-while some?)
+       (filter #(and (= :vector (z/tag %))
+                     (= component (some-> % z/down parser/raw (parser/resolve-full-symbol ns-info)))))
+       (map #(assoc (hiccup/attrs-info %) :argument (second (parser/written-child-locs %))))
+       first))
+
+(defn- with-given-id
+  "Add the `:id` that the component named by the alias's `:id-from` gives this element to its props reading.
+
+  A call of that component whose props cannot be read may give one, so the element's own
+  props then count as unreadable too. A call that writes no id gives none."
+  [{:keys [kind attrs]
+    :as info} loc ns-info component-aliases]
+  (let [component (some-> loc z/down parser/raw
+                          (resolve-component-alias ns-info component-aliases)
+                          :id-from)
+        giver (when component (enclosing-component-info loc component ns-info))
+        id-loc (get (settled-attrs giver) :id)]
+    (cond
+      (nil? giver) info
+      (some? id-loc) (if (or (= :absent kind) (and (= :map kind) (some? attrs)))
+                       (assoc info :kind :map :attrs (assoc attrs :id id-loc))
+                       info)
+      (gives-no-id? giver) info
+      :else {:kind :dynamic})))
 
 (def ^:private repeating-forms
   "Forms that render their body once per item of a collection."
@@ -1331,11 +1374,80 @@
       (some? (shorthand-id loc))
       (attr-written? attrs :id)))
 
+(declare data-vector? selector-block?)
+
+(def ^:private types-without-a-label
+  "Input types a label does not name: a hidden one renders nothing, and the others are buttons."
+  #{"button" "hidden" "image" "reset" "submit"})
+
+(defn- labelled-input-type?
+  "True when the input's `:type` is missing, or written as one that a label names."
+  [attrs]
+  (let [input-type (written-value attrs :type)]
+    (or (= ::absent input-type)
+        (and (not= ::non-literal input-type)
+             (or (string? input-type) (keyword? input-type))
+             (not (contains? types-without-a-label (str/lower-case (name input-type))))))))
+
+(def ^:private form-control-attrs
+  "Props that say a vector is a form control rather than a style selector or a schema entry.
+
+  `:min` and `:max` are left out, since Malli properties carry them too."
+  #{:accept :checked :default-checked :default-value :defaultChecked :defaultValue :multiple :name :placeholder
+    :read-only :readOnly :required :step :type :value})
+
+(defn- form-control-markup?
+  "True when a vector spelled `[:input …]` or `[:select …]` is markup.
+
+  The same spelling is a Garden selector in a shared style and an entry in a schema. An
+  `<input>` takes no children, so a vector holding any is not one."
+  [{:keys [kind attrs]
+    :as info} tag loc]
+  (and (or (not= :input tag) (empty? (body-locs loc)))
+       (or (markup-vector? info loc)
+           (and (= :map kind)
+                (not (data-vector? loc))
+                (not (selector-block? loc))
+                (boolean (some form-control-attrs (keys attrs)))))))
+
+(defn- display-none?
+  "True when a literal `:style` map takes the element out of the page."
+  [attrs]
+  (let [style-loc (get attrs :style)]
+    (and (= :map (some-> style-loc z/tag))
+         (contains? #{:none "none"} (-> style-loc hiccup/literal-map (get :display) literal-sexpr)))))
+
+(defn- display-none-element? [loc]
+  (and (native-vector? loc)
+       (display-none? (:attrs (hiccup/attrs-info loc)))))
+
+(defn- classed-file-input?
+  "True when a file input carries a class, which usually hides it behind a button that opens it."
+  [attrs loc]
+  (and (contains? #{:file "file"} (literal-sexpr (get attrs :type)))
+       (or (attr-written? attrs :class)
+           (str/includes? (parser/raw (z/down loc)) "."))))
+
+(defn- rendered-form-control?
+  "True when the native or aliased `<input>` or `<select>` is on the page and a label is what names it."
+  [{:keys [attrs]
+    :as info} tag loc]
+  (and (or (= :select tag) (labelled-input-type? attrs))
+       (or (not (native-vector? loc)) (form-control-markup? info tag loc))
+       (not (display-none? attrs))
+       (not (classed-file-input? attrs loc))
+       (not (focus-blocked-by-attrs? info tag loc))
+       (not (focus-blocked-by-ancestor? loc))
+       (not (rendered-inside? loc display-none-element?))))
+
 (defn- name-required-tag?
   "True when the element's tag alone requires an accessible name."
-  [tag loc]
+  [info tag loc]
   (and (contains? accessible-name-required-tags tag)
-       (or (not (contains? widget-role-tags tag)) (widget-role-vector? tag loc))))
+       (cond
+         (contains? widget-role-tags tag) (widget-role-vector? tag loc)
+         (contains? #{:input :select} tag) (rendered-form-control? info tag loc)
+         :else true)))
 
 (defn- props-name-nothing?
   "True when the element's props demonstrably carry no accessible name.
@@ -1354,7 +1466,7 @@
 (defn- missing-accessible-name? [{:keys [kind attrs]
                                   :as info} tag loc inside-label]
   (cond
-    (name-required-tag? tag loc)
+    (name-required-tag? info tag loc)
     (and (props-name-nothing? info loc)
          (not (and (contains? label-named-tags tag) (named-by-label? attrs loc inside-label)))
          (not (and (= :switch tag) (seq (body-locs loc)))))
@@ -1371,7 +1483,7 @@
   shorthand. Either way the element writes one literal containing it."
   [{:keys [attrs]
     :as info} tag loc inside-label]
-  (when (and (name-required-tag? tag loc)
+  (when (and (name-required-tag? info tag loc)
              (contains? label-named-tags tag)
              (props-name-nothing? info loc)
              (not @inside-label)
@@ -2161,14 +2273,22 @@
 (defn- code-children [node]
   (remove n/whitespace-or-comment? (n/children node)))
 
+(defn- id-giver?
+  "True when an alias names the component in its `:id-from`."
+  [component-str ns-info component-aliases]
+  (when-let [component (parser/resolve-full-symbol component-str ns-info)]
+    (boolean (some #(= component (:id-from %)) (vals component-aliases)))))
+
 (defn- aliased-interop-node? [node ns-info component-aliases]
   (and (= :vector (n/tag node))
        (let [[head component] (code-children node)]
          (and (= ":>" (some-> head n/string))
-              (some? (some-> component n/string (resolve-component-tag ns-info component-aliases)))))))
+              (some? component)
+              (or (some? (resolve-component-tag (n/string component) ns-info component-aliases))
+                  (id-giver? (n/string component) ns-info component-aliases))))))
 
 (defn- unwrap-interop
-  "Rewrite each aliased `[:> Comp …]` as `[Comp …]`, `:>` turned to whitespace so positions hold."
+  "Rewrite each `[:> Comp …]` an alias names as `[Comp …]`, `:>` turned to whitespace so positions hold."
   [node ns-info component-aliases]
   (if-not (n/inner? node)
     node
@@ -2225,6 +2345,7 @@
                (not (hiccup/inside-non-hiccup-form? loc)))
       (when-let [tag (vector-tag loc ns-info component-aliases)]
         (let [info (element-info loc ns-info component-aliases)
+              naming-info (with-given-id info loc ns-info component-aliases)
               inside-label (delay (inside-label? loc {:label-components label-components
                                                       :ns-info ns-info}))
               aria-live-conflict (contradicting-aria-live info)
@@ -2234,7 +2355,7 @@
                               (role-value-spelling-hint literal-role role-value))
               repeated-name (repeated-accessible-name info tag loc ns-info component-aliases)
               nested-control (nested-interactive-loc info loc tag ns-info component-aliases)
-              unreferenced-id (unreferenced-id-candidate info tag loc inside-label)
+              unreferenced-id (unreferenced-id-candidate naming-info tag loc inside-label)
               separator (focusable-separator info tag loc)
               button-style-kw (button-style-props info loc ns-info file)
               hidden-self? (and (aria-hidden-focusable? info tag loc) (not (focus-blocked-by-ancestor? loc)))
@@ -2271,7 +2392,7 @@
                        (and (empty-interactive? info tag loc ns-info) (not (element-shell? loc ns-info)))
                        (conj (assoc base :type :empty-interactive-element))
 
-                       (missing-accessible-name? info tag loc inside-label)
+                       (missing-accessible-name? naming-info tag loc inside-label)
                        (conj (assoc base :type :missing-accessible-name))
 
                        separator
@@ -2538,7 +2659,7 @@
           "icon-only control.")
      :missing-accessible-name
      (str "A form control, dialog or named container has no accessible name (WCAG 4.1.2). Add :aria-label "
-          "or :aria-labelledby with a visible label's id; a textarea or widget may take a [:label {:for id}]. "
+          "or :aria-labelledby with a visible label's id; a form field may take a [:label {:for id}]. "
           "A decorative :role \"img\" wants :aria-hidden true.")
      :repeated-accessible-name
      (str "Every item of a collection names its control with the same literal string, so a screen "
@@ -2618,26 +2739,34 @@
   (file-extensions [_] #{".cljs" ".cljc"}))
 
 (defn- alias-key
-  "Read an alias key as a symbol; a string splits at its last slash, as \"@scope/pkg/Comp\"."
+  "Read a component's name as a symbol; a string splits at its last slash, as \"@scope/pkg/Comp\"."
   [k]
   (if-not (string? k)
     k
     (let [slash (str/last-index-of k "/")]
       (if (and slash (pos? slash) (< slash (dec (count k))))
         (symbol (subs k 0 slash) (subs k (inc slash)))
-        (throw (ex-info (str ":a11y :component-aliases string key must name a package and a component, "
+        (throw (ex-info (str ":a11y :component-aliases string must name a package and a component, "
                              "as \"@scope/package/Comp\", got " (pr-str k))
                         {:key k}))))))
 
 (defn- normalize-alias
-  "Read an alias value as `{:tag … :label-props #{…}}`, from a bare tag or a map.
-  `:label-props` may be one keyword or a collection of them; any other shape throws,
-  since reading it as no props would report every call it was written to name."
+  "Read an alias value as `{:tag … :label-props #{…} :id-from …}`, from a bare tag or a map.
+
+  `:label-props` may be one keyword or a collection of them, and `:id-from` is a fully
+  qualified symbol, or a string as an alias key may be. Any other shape throws, since reading it as nothing would report
+  every call it was written to name."
   [alias-value]
   (if-not (map? alias-value)
     {:tag alias-value}
-    (let [label-props (:label-props alias-value)]
+    (let [{:keys [label-props]} alias-value
+          id-from (some-> alias-value :id-from alias-key)]
+      (when-not (or (nil? id-from) (qualified-symbol? id-from))
+        (throw (ex-info (str ":a11y :component-aliases :id-from must be a fully qualified symbol, got "
+                             (pr-str id-from))
+                        {:id-from id-from})))
       (assoc alias-value
+             :id-from id-from
              :label-props (cond
                             (nil? label-props) #{}
                             (keyword? label-props) #{label-props}
@@ -2707,7 +2836,9 @@
       as a call or through `[:> Comp …]` interop. A key may be a string,
       \"@scope/package/Comp\", for a name no symbol can spell. The value may
       instead be {:tag native-tag-keyword :label-props #{prop …}}, naming the
-      props the wrapper wires to an accessible name of its own.
+      props the wrapper wires to an accessible name of its own. Its `:id-from
+      full-qualified-symbol` names the enclosing component that gives the wrapper
+      its `:id`.
     :label-components {full-qualified-symbol prop-or-props} — field wrappers that
       draw a `<label>` and give its id to their first child after the props, their
       control, when one of the props is set. The props are one keyword or a

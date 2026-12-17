@@ -1,7 +1,7 @@
 ---
 id: CP-0156
 title: "a11y: ask a native input and select for a name"
-status: Next
+status: Done
 assignee: []
 created_date: "2026-12-16T14:50:00Z"
 labels:
