@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.77] - 2026-12-17
+
+* Report a vector that gives commas where a property takes spaces by @olecve in https://github.com/olecve/cljs-patrol/pull/232
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.76...v0.0.77
+
 ## [v0.0.76] - 2026-12-17
 
 * Read the elements of a vector in style values by @olecve in https://github.com/olecve/cljs-patrol/pull/231
