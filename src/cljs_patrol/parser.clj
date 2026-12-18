@@ -502,7 +502,8 @@
   `:as` or `:as-alias`: `[clojure.set :as set]` names a namespace, and `set` stays core's.
   Explicit core imports leave implicit core refers in place; only their renamed local
   names may replace a different core var. Other `:use`, `:refer :all` and
-  `:refer-clojure :only` clauses can take names without writing them."
+  `:refer-clojure :only` clauses can take names without writing them. An `:only` in a
+  `:require` libspec refers nothing, since only `:use` reads it."
   [ns-node]
   (letfn [(import-tokens [libspec use?]
             (->> libspec
@@ -512,8 +513,10 @@
                              (let [{:keys [full-ns imports]} (parse-require spec use?)]
                                (if (contains? #{"clojure.core" "cljs.core"} full-ns)
                                  (for [[local original] imports :when (not= local original)] (symbol local))
-                                 (cond-> (filter #(or (symbol? %) (keyword? %)) (tree-seq coll? seq spec))
-                                   use? (conj :use))))
+                                 (let [tokens (filter #(or (symbol? %) (keyword? %)) (tree-seq coll? seq spec))]
+                                   (if use?
+                                     (conj tokens :use)
+                                     (remove #{:only} tokens)))))
                              (catch Exception _
                                (cond-> (->> (tree-seq n/inner? n/children libspec)
                                             (filter #(= :token (n/tag %)))
