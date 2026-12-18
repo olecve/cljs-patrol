@@ -672,11 +672,11 @@
         (map #(dissoc % :entry :property :renderings :joined?) reported)))))
 
 (defn- joined-findings
-  "Return a finding for each value in a Spade declaration that `str` joins with spaces."
-  [found]
+  "Return a finding for each value in a Spade declaration that `str` joins with spaces, for the checked properties."
+  [checked found]
   (for [{:keys [joined? kw]
          :as finding} found
-        :when (and joined? (contains? space-separated kw))]
+        :when (and joined? (contains? checked kw))]
     (-> finding
         (assoc :type :str-joined-value)
         (dissoc :entry :property :renderings :joined?))))
@@ -694,10 +694,10 @@
 
 (defn- reported-values
   "Return every finding once. A vector in a style can also look like an element, and then both readers report its value."
-  [usages]
+  [joined-properties usages]
   (->> (let [found (filter #(= :unlisted-style-value (:type %)) usages)]
          (concat (looked-up-findings usages (concat found (shared-findings usages)))
-                 (joined-findings found)))
+                 (joined-findings joined-properties found)))
        (group-by (juxt :type :file :row :col :kw))
        vals
        (map merge-findings)
@@ -706,23 +706,23 @@
 
 (defn- analyze*
   "Look up shared styles, variables and tokens in the whole run, and group the findings in the files of this root by rule."
-  [{:keys [usages usages-in-run]}]
+  [joined-properties {:keys [usages usages-in-run]}]
   (let [files (into #{} (mapcat #(map :file (concat [%] (:values %) (:findings %)))) usages)]
     (merge {:unlisted-style-value []
             :comma-joined-value []
             :str-joined-value []}
            (->> (or usages-in-run usages)
-                reported-values
+                (reported-values joined-properties)
                 (filter #(contains? files (:file %)))
                 (group-by :type)))))
 
-(defrecord StyleValuesGroup [entries]
+(defrecord StyleValuesGroup [entries joined-properties]
   group/RuleGroup
   (group-id [_] :style-values)
   (group-name [_] "Style values")
   (parse-handlers [_] (cond-> {:handle-file (partial handle-file entries)}
                         (seq entries) (assoc :handle-vector (partial handle-vector entries))))
-  (analyze [_ evidence] (analyze* evidence))
+  (analyze [_ evidence] (analyze* joined-properties evidence))
   (summary-lines [_ {:keys [comma-joined-value str-joined-value unlisted-style-value]}]
     (cond->> [["Values joined with commas:" (count comma-joined-value)]
               ["Values joined with str:" (count str-joined-value)]]
@@ -773,13 +773,33 @@
       (invalid-config ":message must be a non-blank string" entry))
     (assoc entry :allow (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) allow))))
 
+(defn- read-joined-properties
+  "Return the properties that `str-joined-value` checks. Without `:properties` it checks every property that takes spaces."
+  [option]
+  (when-not (map? option)
+    (invalid-config ":str-joined-value must be a map" option))
+  (when-let [unknown (->> option keys (remove #{:properties}) seq)]
+    (invalid-config (str ":str-joined-value has unknown keys " (str/join ", " unknown)) option))
+  (let [{:keys [properties]
+         :or {properties space-separated}} option]
+    (when-not (and (set? properties) (seq properties) (every? space-separated properties))
+      (invalid-config ":str-joined-value :properties must be a non-empty set of properties that take spaces" option))
+    properties))
+
 (defn make-group
+  "Build the group from `:style-values`: a vector of allow-list entries, or a map with `:entries` and `:str-joined-value`."
   ([] (make-group []))
   ([config]
-   (when-not (vector? config)
-     (invalid-config "must be a vector of entries" config))
-   (let [entries (mapv read-entry config)
+   (when-not (or (vector? config) (map? config))
+     (invalid-config "must be a vector of entries or a map" config))
+   (when-let [unknown (when (map? config) (seq (remove #{:entries :str-joined-value} (keys config))))]
+     (invalid-config (str "has unknown keys " (str/join ", " unknown)) config))
+   (let [entry-list (if (map? config) (get config :entries []) config)
+         _ (when-not (vector? entry-list)
+             (invalid-config ":entries must be a vector of entries" entry-list))
+         entries (mapv read-entry entry-list)
          properties (mapcat :properties entries)]
      (when-let [repeated (seq (for [[property n] (frequencies properties) :when (< 1 n)] property))]
        (invalid-config (str "names " (str/join ", " repeated) " in more than one entry") config))
-     (->StyleValuesGroup (into {} (for [entry entries property (:properties entry)] [property entry]))))))
+     (->StyleValuesGroup (into {} (for [entry entries property (:properties entry)] [property entry]))
+                         (read-joined-properties (if (map? config) (get config :str-joined-value {}) {}))))))

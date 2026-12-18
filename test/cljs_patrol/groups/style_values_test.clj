@@ -410,10 +410,15 @@
                                        :renderings [[\1]]}]}))
         "analysis keeps only this rule's usages")))
 
-(deftest config-map-stops-run
-  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":style-values .*vector"
-                        (style-values/make-group {}))
-      "malformed shape is named in the error"))
+(deftest config-map-with-unknown-key-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":style-values has unknown keys :extra"
+                        (style-values/make-group {:extra true}))
+      "unknown key is named in the error"))
+
+(deftest config-map-with-entries-not-vector-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":entries must be a vector"
+                        (style-values/make-group {:entries (first entries)}))
+      "malformed entries are named in the error"))
 
 (deftest config-list-stops-run
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #":style-values .*vector"
@@ -1585,3 +1590,30 @@
               (#(assoc % :file "app/core.cljs"))
               (baseline/issue->identity :str-joined-value)))
       "identity holds the declaration selector property and value"))
+
+(deftest map-config-with-entries
+  (is (= [["0.5" "Use an app.tokens/opacity-* token."]]
+         (mapv (juxt :value :hint) (findings "(defclass tone [] {:opacity 0.5})" {:entries entries})))
+      "map form reads its entries"))
+
+(deftest str-joined-for-listed-properties
+  (is (= [[:border-radius "(str size \" 0\")"]]
+         (joins "(defclass tone [size] {:border-radius (str size \" 0\") :border (str size \" solid\")})"
+                {:str-joined-value {:properties #{:border-radius}}}))
+      "only the listed properties are checked"))
+
+(deftest str-joined-option-with-unknown-key-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":str-joined-value has unknown keys :level"
+                        (style-values/make-group {:str-joined-value {:level :error}}))
+      "unknown key is named in the error"))
+
+(deftest str-joined-option-not-map-stops-run
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":str-joined-value must be a map"
+                        (style-values/make-group {:str-joined-value #{:margin}}))
+      "malformed option is named in the error"))
+
+(deftest str-joined-properties-that-take-commas-stop-run
+  (doseq [properties [#{:font-family} #{:margin :font-family} #{} [:margin]]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #":properties must be a non-empty set of properties that take spaces"
+                          (style-values/make-group {:str-joined-value {:properties properties}}))
+        (str "malformed properties stop run: " properties))))

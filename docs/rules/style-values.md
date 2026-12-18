@@ -218,12 +218,14 @@ and the branches and `merge` calls in them. It does not read a shared style in a
 too, and it does not read a `str` call inside a vector. A value that ends with `!important` is left alone, since a
 Garden vector cannot write it.
 
+To check only some properties, list them in [`:str-joined-value`](#str-joined-value-option).
+
 </details>
 
 ## Style values options
 
 `unlisted-style-value` reads `:style-values` from `.cljs-patrol/config.edn`, a vector of maps, and does nothing until it
-is set.
+is set. To also set [`:str-joined-value`](#str-joined-value-option), write a map with the entries under `:entries`.
 
 ```clojure
 {:style-values
@@ -325,3 +327,19 @@ identity. See [Baseline](../baseline.md#setup).
 
 Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). `--list-rules` shows the current
 level beside the default.
+
+### Str-joined value option
+
+`str-joined-value` checks every property that takes spaces. `:properties` limits it to some of them, for a codebase that
+moves one property at a time.
+
+```clojure
+{:style-values
+ {:entries [{:properties #{:opacity}
+             :allow #{0 1 app.tokens/opacity-50}
+             :message "Use an app.tokens/opacity-* token."}]
+  :str-joined-value {:properties #{:border-radius :border-top-left-radius}}}}
+```
+
+- `:properties` — a non-empty set of properties that take spaces, such as `:border-radius` or `:padding`. A property
+  that takes commas, such as `:font-family`, stops the run.
