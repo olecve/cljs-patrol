@@ -59,6 +59,18 @@
          (parser/find-ns-info (z/of-string "(ns [app] (:require [foo :as f]))")))
       "malformed namespace discards partial imports"))
 
+(deftest require-only-keeps-core-names
+  (is (= #{"app" "equal?" "lib.matchers" "ns"}
+         (:shadowed-core (parser/find-ns-info (z/of-string "(ns app (:require [lib.matchers :only [equal?]]))"))))
+      "require only refers nothing")
+  (is (= 1 (count (idiom-findings "(ns app (:require [lib.matchers :only [equal?]]))
+(cond-> x true inc (odd? x) dec)" :unconditional-cond-threading "clj")))
+      "require only keeps cond threading finding"))
+
+(deftest use-keeps-core-names-uncertain
+  (is (= :all (:shadowed-core (parser/find-ns-info (z/of-string "(ns app (:use lib.matchers))"))))
+      "use may refer core names"))
+
 (deftest unreadable-namespace-value-is-conservative
   (isolated-import "[foo :rename {x}]"))
 
