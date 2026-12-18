@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.78] - 2026-12-18
+
+* Report a str call that joins style values with spaces by @olecve in https://github.com/olecve/cljs-patrol/pull/233
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.77...v0.0.78
+
 ## [v0.0.77] - 2026-12-17
 
 * Report a vector that gives commas where a property takes spaces by @olecve in https://github.com/olecve/cljs-patrol/pull/232
