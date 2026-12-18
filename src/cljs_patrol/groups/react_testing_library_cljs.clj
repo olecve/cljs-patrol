@@ -3,6 +3,7 @@
   (:require
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.a11y :as a11y]
+   [cljs-patrol.groups.tests :as tests]
    [cljs-patrol.heads :as heads]
    [cljs-patrol.hiccup :as hiccup]
    [cljs-patrol.parser :as parser]
@@ -662,13 +663,47 @@
          (= :vector (some-> attrs z/up z/tag))
          (hiccup/inside-data-def? loc))))
 
+(def ^:private test-id-selector-pattern
+  "An attribute selector on `data-testid`, with any operator after the name, or the start of one a `str` call completes."
+  #"(?i)\[\s*data-testid")
+
+(defn- docstring?
+  "True when loc is the string after the name of an `ns` form, or of a `def`-like form with a form after it."
+  [loc]
+  (let [parent (z/up loc)
+        head (some-> parent z/down parser/sym-name)
+        [_ _ docstring & after] (when (= :list (some-> parent z/tag)) (parser/written-child-locs parent))]
+    (boolean (and head
+                  (identical? (z/node loc) (some-> docstring z/node))
+                  (or (= "ns" head)
+                      (and (str/starts-with? head "def") (seq after)))))))
+
+(defn- test-id-selector-finding
+  "Report a string outside test code that selects an element by its `data-testid`."
+  [test-paths loc ns-info file]
+  (when-let [value (string-value loc)]
+    (when (and (re-find test-id-selector-pattern value)
+               (not (tests/test-file? test-paths ns-info file))
+               (not (docstring? loc))
+               (not (hiccup/inside-unrendered-form? loc)))
+      {:kw (symbol (or (parser/enclosing-definition-name loc) "data-testid"))
+       :type :test-id-selector
+       :form (pr-str value)
+       :file file
+       :row (parser/position-row loc)
+       :hint "Select it by an attribute or an id of its own, and keep the test id for tests."})))
+
 (defn- handle-token
-  "Record a string literal as a mention of a test id it may be, and other test ids that reach the DOM."
-  [loc ns-info file]
-  (when-let [usage (token-usage loc ns-info file)]
-    (when-not (data-def-attr-test-id? (cond-> loc (= :quote (some-> loc z/up z/tag)) z/up))
-      {:decls []
-       :usages [usage]
+  "Record a string literal as a mention of a test id it may be, and other test ids that reach the DOM.
+  A string outside test code that selects by a test id is a finding."
+  [test-paths loc ns-info file]
+  (let [usage (when-let [usage (token-usage loc ns-info file)]
+                (when-not (data-def-attr-test-id? (cond-> loc (= :quote (some-> loc z/up z/tag)) z/up))
+                  usage))
+        finding (test-id-selector-finding test-paths loc ns-info file)]
+    (when (or usage finding)
+      {:decls (if finding [finding] [])
+       :usages (if usage [usage] [])
        :dynamics []})))
 
 (defn- handle-vector
@@ -824,19 +859,21 @@
 (defn- analyze* [{:keys [declarations usages usages-in-run]}]
   {:get-by-presence-check (filterv #(= :get-by-presence-check (:type %)) declarations)
    :lookup-helper-name (filterv #(= :lookup-helper-name (:type %)) declarations)
-   :test-id-query-on-role (find-test-id-queries-on-role usages (or usages-in-run usages))})
+   :test-id-query-on-role (find-test-id-queries-on-role usages (or usages-in-run usages))
+   :test-id-selector (filterv #(= :test-id-selector (:type %)) declarations)})
 
-(defn- summary-lines* [{:keys [get-by-presence-check lookup-helper-name test-id-query-on-role]}]
+(defn- summary-lines* [{:keys [get-by-presence-check lookup-helper-name test-id-query-on-role test-id-selector]}]
   [["Get-by presence check:" (count get-by-presence-check)]
    ["Lookup helper name:" (count lookup-helper-name)]
-   ["Test id query on role:" (count test-id-query-on-role)]])
+   ["Test id query on role:" (count test-id-query-on-role)]
+   ["Test id selector:" (count test-id-selector)]])
 
-(defrecord ReactTestingLibraryCljsGroup [test-id-elements]
+(defrecord ReactTestingLibraryCljsGroup [test-id-elements test-paths]
   group/RuleGroup
   (group-id [_] :react-testing-library-cljs)
   (group-name [_] "react-testing-library-cljs")
   (parse-handlers [_] {:handle-list handle-list
-                       :handle-token handle-token
+                       :handle-token (partial handle-token test-paths)
                        :handle-vector (fn [loc ns-info file] (handle-vector test-id-elements loc ns-info file))})
   (analyze [_ data] (analyze* data))
   (summary-lines [_ result] (summary-lines* result))
@@ -851,19 +888,25 @@
           "miss: get- for get-by-* (throws), query- for query-by-* (nil), find- for find-by-* (rejects).")
      :test-id-query-on-role
      (str "A lookup finds an element by its test id, but that element has a role and a name, so the test can find it "
-          "the way a screen reader user does. Query it by role and name, which also checks the name stays.")})
+          "the way a screen reader user does. Query it by role and name, which also checks the name stays.")
+     :test-id-selector
+     (str "Source code selects an element by its test id, so a change to the test id changes the app while the tests "
+          "still pass. Give the element its own attribute or an id, select on that, and keep the test id for tests.")})
   (docs-anchors [_]
     {:get-by-presence-check "get-by-presence-check"
      :lookup-helper-name "lookup-helper-name"
-     :test-id-query-on-role "test-id-query-on-role"})
+     :test-id-query-on-role "test-id-query-on-role"
+     :test-id-selector "test-id-selector"})
   (rule->tier [_]
     {:get-by-presence-check :cleanup
      :lookup-helper-name :cleanup
-     :test-id-query-on-role :cleanup})
+     :test-id-query-on-role :cleanup
+     :test-id-selector :cleanup})
   (default-levels [_]
     {:get-by-presence-check :warning
      :lookup-helper-name :warning
-     :test-id-query-on-role :warning})
+     :test-id-query-on-role :warning
+     :test-id-selector :warning})
   (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 
@@ -922,9 +965,11 @@
       `:data-testid` on an element of that tag, built from its props as attrs and its children
       as content. The value may instead be {:tag tag-keyword :role role-string :unknown-with #{prop …}},
       with a tag, a role, or both, naming the role of an element no tag says, and the props that
-      change which element it renders or what it shows, such as an `:href`."
+      change which element it renders or what it shows, such as an `:href`.
+  `test-paths` are the `:tests :paths` that tell test code, where a selector on a test id is left alone."
   ([] (make-group nil))
-  ([{:keys [test-id-elements]}]
-   (->ReactTestingLibraryCljsGroup (read-test-id-elements test-id-elements))))
+  ([config] (make-group config nil))
+  ([{:keys [test-id-elements]} test-paths]
+   (->ReactTestingLibraryCljsGroup (read-test-id-elements test-id-elements) (tests/normalize-paths test-paths))))
 
 (def group (make-group))
