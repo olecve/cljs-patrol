@@ -69,7 +69,7 @@ screen-reader user cannot reach, name or tell apart, and a Spade selector that m
 - `form-after-split-map`, `split-map-after-sibling`, `nested-call-chain`, `short-thread`, `cond-else-nil`,
   `negated-test`, `into-empty`, `plus-minus-one`, `negated-equality`, `unconditional-cond-threading`,
   `vec-of-map-filter`, `bang-prefixed-binding`
-- `commented-out-code`, `restating-comment`, `color-literal`, `unlisted-style-value`
+- `commented-out-code`, `restating-comment`, `color-literal`, `unlisted-style-value`, `str-joined-value`
 
 `dynamic-sites` has no tier and defaults to `:info`. It can block when the fail level is `:info`.
 
