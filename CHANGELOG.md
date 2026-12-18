@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.79] - 2026-12-18
+
+* Keep core names known when a require has :only by @olecve in https://github.com/olecve/cljs-patrol/pull/234
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.78...v0.0.79
+
 ## [v0.0.78] - 2026-12-18
 
 * Report a str call that joins style values with spaces by @olecve in https://github.com/olecve/cljs-patrol/pull/233
