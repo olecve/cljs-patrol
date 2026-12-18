@@ -138,7 +138,7 @@
                :css-property-order-outside-in
                :deftest-leading-article :assertion-message-inline :conditional-assertion :get-by-presence-check
                :lookup-helper-name
-               :test-id-query-on-role
+               :test-id-query-on-role :test-id-selector
                :var-deref-in-test :js-hint-in-test :literal-constant-assertion
                :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain :cond-else-nil
                :negated-test :into-empty :plus-minus-one :negated-equality

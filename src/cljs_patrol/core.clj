@@ -59,7 +59,7 @@
    (docstrings/make-group (get config :docstrings) clj?)
    (css-order/make-group (get config :css-order))
    (tests/make-group (get config :tests) clj?)
-   (react-testing-library-cljs/make-group (get config :react-testing-library-cljs))
+   (react-testing-library-cljs/make-group (get config :react-testing-library-cljs) (get-in config [:tests :paths]))
    (layout/make-group (get config :layout) clj?)
    (idioms/make-group (get config :idioms) clj?)
    (comments/make-group (get config :comments) clj?)])

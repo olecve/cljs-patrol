@@ -1,8 +1,9 @@
 # react-testing-library-cljs rules
 
 The rules of the `react-testing-library-cljs` group: how test code uses the queries of
-[react-testing-library-cljs](https://github.com/olecve/react-testing-library-cljs), what each rule flags and what it
-deliberately leaves alone. Each rule carries the key that the baseline uses, and its [tier](../severity.md#tiers).
+[react-testing-library-cljs](https://github.com/olecve/react-testing-library-cljs), how source code uses the test ids
+those queries find, what each rule flags and what it deliberately leaves alone. Each rule carries the key that the
+baseline uses, and its [tier](../severity.md#tiers).
 
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
@@ -258,6 +259,78 @@ The scan cannot see an element hidden by a component around it through anything 
 popover, or by a stylesheet, nor an element whose name is set at run time sharing the role and name; a role query is
 affected by those too. It reads only ClojureScript files, so a test id set in a `.clj` macro is not a mention, and a
 `:data-testid` passed in as a parameter is read only where the caller writes it.
+
+</details>
+
+### Test id selector
+
+`test-id-selector` · default `:warning` · key `:react-testing-library-cljs/test-id-selector` · cleanup — Source code
+that selects an element by its test id, in a style or in a DOM lookup.
+
+```clojure
+;; flagged
+(defclass crate-icon-style []
+  ["svg[data-testid='crate-icon']"
+   {:color :inherit}])
+
+;; a DOM lookup
+(defn focus-crate-menu! []
+  (some-> (.querySelector js/document "[data-testid=crate-menu]") .focus))
+
+;; a selector built with str
+(defn crate-cell-selector [crate-id]
+  (str "[data-testid='crate-cell-" crate-id "']"))
+
+;; fix
+(defclass crate-icon-style []
+  ["svg[data-crate-icon]"
+   {:color :inherit}])
+
+;; the menu found by its id
+(defn focus-crate-menu! []
+  (some-> (.getElementById js/document "crate-menu") .focus))
+
+;; the cell selected by its id
+(defn crate-cell-selector [crate-id]
+  (str "#crate-cell-" crate-id))
+```
+
+**Left alone:**
+
+```clojure
+;; a test may find an element by its test id
+(ns app.crate-test)
+(defn crate-row [] (.querySelector js/document "[data-testid=crate-row]"))
+
+;; a test id given to an element, passed on, or read by name
+(defn crate-row [{:keys [data-testid]}]
+  [:div {:data-testid data-testid}
+   [:span {:data-testid "crate-label"}]])
+(defn crate-id [el] (.getAttribute el "data-testid"))
+
+;; a docstring may name a selector
+(defn focus-crate-row!
+  "Focus the row that `[data-testid=crate-row]` would find."
+  [row]
+  (.focus row))
+```
+
+<details>
+<summary>Details</summary>
+
+Why: a test id is a hook for tests. When source code also selects on it, a change to the test id changes the app, and
+the tests still pass, so nobody checks the styles or the focus. Give the element its own attribute or an `id`, select on
+that, and keep the test id for tests.
+
+Flagged: a string in a source file that holds `[data-testid`, in any case and with any space after the bracket, so every
+operator is covered: `]`, `=`, `~=`, `^=`, `$=`, `*=` and `|=`, quoted or not. A `str` part such as
+`"[data-testid='crate-cell-"` holds the start, so a built selector is reported too. One scan finds style selectors and
+DOM lookups alike, wherever the string goes.
+
+Left alone: a test file, by the `:tests :paths` of the config, or by a namespace name that ends in `-test` when no paths
+are set; the docstring of an `ns` form, or of a `def`-like form with a form after it; a string inside `#_` or a quote;
+and a test id that is no selector, such as a `:data-testid` prop, a destructured `data-testid`, or the attribute name
+without the bracket.
 
 </details>
 
