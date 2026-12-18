@@ -1,7 +1,7 @@
 ---
 id: CP-0162
 title: "style-values: report a str call that joins values with spaces"
-status: In Progress
+status: Done
 assignee: []
 created_date: "2026-12-18T12:00:00Z"
 labels:
@@ -57,6 +57,6 @@ A Garden vector, `[[…]]`, puts the spaces in. Add a rule, `str-joined-value`, 
 
 <!-- DOD:BEGIN -->
 
-- [ ] #1 After merge, delete the branch locally and on GitHub, and remove its worktree when the work used one
+- [x] #1 After merge, delete the branch locally and on GitHub, and remove its worktree when the work used one
 
 <!-- DOD:END -->
