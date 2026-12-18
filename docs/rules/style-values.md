@@ -6,7 +6,8 @@ key that the baseline uses, and its [tier](../severity.md#tiers).
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
 Run this group alone with `--only style-values`. `unlisted-style-value` does nothing until `:style-values` is set in
-`.cljs-patrol/config.edn`; see [Style values options](#style-values-options). `comma-joined-value` needs no config.
+`.cljs-patrol/config.edn`; see [Style values options](#style-values-options). `comma-joined-value` and
+`str-joined-value` need no config.
 
 ## Rules
 
@@ -172,6 +173,50 @@ The rule checks the properties that can take more than one value and never take 
 reads Spade styles, the branches and `merge` calls in them, and the shared styles that they use.
 
 A CSS variable is checked when a property in [`:style-values`](#style-values-options) reads it.
+
+</details>
+
+### Str-joined value
+
+`str-joined-value` · default `:warning` · key `:style-values/str-joined-value` · cleanup — A `str` call that joins
+several values with spaces, in a Spade style.
+
+```clojure
+;; flagged
+(defclass crate-frame []
+  {:border (str "1px solid " tokens/ink)})
+
+;; fix
+(defclass crate-frame []
+  {:border [["1px" :solid tokens/ink]]})
+```
+
+**Left alone:**
+
+```clojure
+;; one value
+(defclass crate-edge [size]
+  {:padding (str size "px")})
+
+;; spaces inside parentheses
+(defclass crate-edge [size]
+  {:margin (str "calc(" size " - 4px)")})
+
+;; a props map or an inline :style, which Garden does not read
+(defn crate [size]
+  [:div {:style {:margin (str size " 0")}}])
+```
+
+<details>
+<summary>Details</summary>
+
+A space in the text of a `str` call is easy to miss. `(str "2px solid" tokens/ink)` gives `2px solidvar(--ink)`, and the
+browser drops the value without a message. In a Garden vector, Garden puts the spaces in.
+
+The rule checks the same properties as [`comma-joined-value`](#comma-joined-value). It reads the values of Spade styles
+and the branches and `merge` calls in them. It does not read a shared style in a `def`, since a props map can use it
+too, and it does not read a `str` call inside a vector. A value that ends with `!important` is left alone, since a
+Garden vector cannot write it.
 
 </details>
 

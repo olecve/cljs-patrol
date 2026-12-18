@@ -334,10 +334,21 @@
                   on-one-line)
       (parser/raw loc))))
 
+(defn- joins-with-spaces?
+  "True when a `str` call gives more than one value with spaces between them.
+
+  A value that ends with `!important` is left alone, since a Garden vector cannot write it."
+  [loc {:keys [ns-info bound?]}]
+  (and (called-core-name loc ns-info '#{cljs.core/str} bound?)
+       (not (re-find #"(?i)!important" (parser/raw loc)))
+       (< 1 (count (filter seq (split-items (value-items loc ns-info) blank-item?))))))
+
 (defn- read-values
-  "Return each value that a part can take, with its place and its items, for a value the rule checks."
+  "Return each value that a part can take, with its place and its items, for a value the rule checks.
+
+  With `:spade?` a value also says whether `str` joins it with spaces."
   [{:keys [key value selector]}
-   {:keys [ns-info bound? file top-level]
+   {:keys [ns-info bound? file top-level spade?]
     :as context}]
   (for [result (results value ns-info bound?)
         :let [possible (renderings result :comma context)]
@@ -352,7 +363,8 @@
      :file file
      :row row
      :col col
-     :renderings possible}))
+     :renderings possible
+     :joined? (boolean (and spade? (joins-with-spaces? result context)))}))
 
 (def ^:private space-separated
   "The properties that take more than one value, with spaces and never with commas."
@@ -389,7 +401,7 @@
               entry (get entries property)]
         :when (or entry (contains? space-separated property))
         found (read-values part context)
-        :when (seq (problems entry property (:renderings found)))]
+        :when (or (seq (problems entry property (:renderings found))) (:joined? found))]
     (assoc found :entry entry :property property)))
 
 (defn- variables
@@ -425,6 +437,7 @@
                       set))
         context {:ns-info ns-info
                  :bound? bound?
+                 :spade? true
                  :file file
                  :top-level (top-level-name form)}
         parts (->> form
@@ -656,7 +669,17 @@
                  (cond-> reported
                    unlisted? (conj (assoc current :hint (:message entry)))
                    (contains? needed :comma) (conj (assoc current :type :comma-joined-value)))))
-        (map #(dissoc % :entry :property :renderings) reported)))))
+        (map #(dissoc % :entry :property :renderings :joined?) reported)))))
+
+(defn- joined-findings
+  "Return a finding for each value in a Spade declaration that `str` joins with spaces."
+  [found]
+  (for [{:keys [joined? kw]
+         :as finding} found
+        :when (and joined? (contains? space-separated kw))]
+    (-> finding
+        (assoc :type :str-joined-value)
+        (dissoc :entry :property :renderings :joined?))))
 
 (defn- merge-findings
   "Return one finding for the findings at one place, with the hint of each list that the value is not on."
@@ -672,9 +695,9 @@
 (defn- reported-values
   "Return every finding once. A vector in a style can also look like an element, and then both readers report its value."
   [usages]
-  (->> (concat (filter #(= :unlisted-style-value (:type %)) usages)
-               (shared-findings usages))
-       (looked-up-findings usages)
+  (->> (let [found (filter #(= :unlisted-style-value (:type %)) usages)]
+         (concat (looked-up-findings usages (concat found (shared-findings usages)))
+                 (joined-findings found)))
        (group-by (juxt :type :file :row :col :kw))
        vals
        (map merge-findings)
@@ -686,7 +709,8 @@
   [{:keys [usages usages-in-run]}]
   (let [files (into #{} (mapcat #(map :file (concat [%] (:values %) (:findings %)))) usages)]
     (merge {:unlisted-style-value []
-            :comma-joined-value []}
+            :comma-joined-value []
+            :str-joined-value []}
            (->> (or usages-in-run usages)
                 reported-values
                 (filter #(contains? files (:file %)))
@@ -699,22 +723,27 @@
   (parse-handlers [_] (cond-> {:handle-file (partial handle-file entries)}
                         (seq entries) (assoc :handle-vector (partial handle-vector entries))))
   (analyze [_ evidence] (analyze* evidence))
-  (summary-lines [_ {:keys [comma-joined-value unlisted-style-value]}]
-    (cond->> [["Values joined with commas:" (count comma-joined-value)]]
+  (summary-lines [_ {:keys [comma-joined-value str-joined-value unlisted-style-value]}]
+    (cond->> [["Values joined with commas:" (count comma-joined-value)]
+              ["Values joined with str:" (count str-joined-value)]]
       (seq entries) (cons ["Unlisted style values:" (count unlisted-style-value)])))
   (failed? [_ {:keys [comma-joined-value]}] (boolean (seq comma-joined-value)))
   (suggestions [_]
     {:comma-joined-value
      "Garden joins a flat vector with commas, which this property does not take. Write [[…]] for spaces."
+     :str-joined-value "Write the values as [[…]], and Garden joins them with spaces."
      :unlisted-style-value "Use a value from the property's allow list."})
   (docs-anchors [_]
     {:comma-joined-value "comma-joined-value"
+     :str-joined-value "str-joined-value"
      :unlisted-style-value "unlisted-style-value"})
   (rule->tier [_]
     {:comma-joined-value :bugs
+     :str-joined-value :cleanup
      :unlisted-style-value :cleanup})
   (default-levels [_]
     {:comma-joined-value :error
+     :str-joined-value :warning
      :unlisted-style-value :warning})
   (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))

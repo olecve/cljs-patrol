@@ -58,8 +58,8 @@ Analysis is split into independent rule groups. By default all groups run.
   binding holding a component written inline, logic in an inline event handler, and a controlled text input that
   dispatches on change
 - **[`typography`](docs/rules/typography.md)** — mixed Figma typography token groups in a single style
-- **[`style-values`](docs/rules/style-values.md)** — vectors that give commas where a style property takes spaces, and
-  unlisted values for configured style properties
+- **[`style-values`](docs/rules/style-values.md)** — vectors that give commas and `str` calls that join values where a
+  style property takes spaces, and unlisted values for configured style properties
 - **[`colors`](docs/rules/colors.md)**: color literals outside configured token namespaces; off until configured.
 - **[`focus-ring`](docs/rules/focus-ring.md)** — focus rings in Spade styles that lose the forced-colors outline or skip
   the design system's preset; off until configured

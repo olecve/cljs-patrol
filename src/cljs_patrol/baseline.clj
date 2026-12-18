@@ -155,7 +155,7 @@
         :name (:top-level issue)
         :literal (:literal issue)}
 
-       (contains? #{:comma-joined-value :unlisted-style-value} rule)
+       (contains? #{:comma-joined-value :str-joined-value :unlisted-style-value} rule)
        {:rule rule
         :file (rel (:file issue))
         :name (:top-level issue)

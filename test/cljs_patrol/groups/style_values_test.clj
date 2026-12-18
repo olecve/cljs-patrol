@@ -362,10 +362,12 @@
     (is (= "Style values" (group/group-name g))
         "group has its display name")
     (is (= {:comma-joined-value :bugs
+            :str-joined-value :cleanup
             :unlisted-style-value :cleanup}
            (group/rule->tier g))
         "only the commas are a bug")
     (is (= {:comma-joined-value :error
+            :str-joined-value :warning
             :unlisted-style-value :warning}
            (group/default-levels g))
         "only the commas block by default")
@@ -374,10 +376,12 @@
     (is (= group/cljs-extensions (group/file-extensions g))
         "group reads cljs and cljc files")
     (is (= {:comma-joined-value "comma-joined-value"
+            :str-joined-value "str-joined-value"
             :unlisted-style-value "unlisted-style-value"}
            (group/docs-anchors g))
         "each rule links to its section")
     (is (= {:comma-joined-value "Garden joins a flat vector with commas, which this property does not take. Write [[…]] for spaces."
+            :str-joined-value "Write the values as [[…]], and Garden joins them with spaces."
             :unlisted-style-value "Use a value from the property's allow list."}
            (group/suggestions g))
         "each rule has a suggestion")
@@ -385,15 +389,17 @@
         "cleanup findings use configured levels to block")
     (is (true? (group/failed? g {:comma-joined-value [{}]}))
         "commas fail the run")
-    (is (= [["Unlisted style values:" 2] ["Values joined with commas:" 1]]
+    (is (= [["Unlisted style values:" 2] ["Values joined with commas:" 1] ["Values joined with str:" 3]]
            (group/summary-lines g {:comma-joined-value [{}]
+                                   :str-joined-value [{} {} {}]
                                    :unlisted-style-value [{} {}]}))
         "summary counts the findings of each rule")
-    (is (= [["Values joined with commas:" 0]] (group/summary-lines off {}))
+    (is (= [["Values joined with commas:" 0] ["Values joined with str:" 0]] (group/summary-lines off {}))
         "summary without config has no line for the allow lists")
     (is (= #{:handle-file} (set (keys (group/parse-handlers off))))
         "props are read only with config")
     (is (= {:comma-joined-value []
+            :str-joined-value []
             :unlisted-style-value [{:type :unlisted-style-value
                                     :hint "Use a token."}]}
            (group/analyze g {:usages [{:type :other}
@@ -1510,3 +1516,72 @@
   (is (= (repeat 3 ["[[\"5px\" 0]]" "Use a radius token."])
          (mapcat radius-findings ["[[\"5px\"\n 0]]" "[[\"5px\" 0\n  ]\n]" "[\n [\n\"5px\" 0]]"]))
       "line breaks do not change the text of a vector"))
+
+(defn- joins
+  ([source] (joins source []))
+  ([source config] (->> (results-by-rule source config)
+                        :str-joined-value
+                        (mapv (juxt :kw :value)))))
+
+(deftest str-with-spaces-without-config
+  (is (= [[:border "(str \"1px solid \" tokens/ink)"] [:padding "(str size \"px 4px\")"]]
+         (joins "(defclass tone [size] {:border (str \"1px solid \" tokens/ink) :padding (str size \"px 4px\")})"))
+      "str that gives several values is reported"))
+
+(deftest str-with-a-missing-space
+  (is (= [[:border "(str \"2px solid\" tokens/ink)"]]
+         (joins "(defclass tone [] {:border (str \"2px solid\" tokens/ink)})"))
+      "text before a token without a space is reported"))
+
+(deftest str-with-one-value
+  (is (empty? (joins "(defclass tone [size] {:padding (str size \"px\") :margin (str \"calc(\" size \" - 4px)\") :gap (str \" \" size \" \")})"))
+      "one value and spaces inside parentheses are left alone"))
+
+(deftest str-with-important
+  (is (empty? (joins "(defclass tone [size] {:margin (str size \" 4px !important\")})"))
+      "Garden vector cannot write important"))
+
+(deftest str-for-property-with-commas
+  (is (empty? (joins "(defclass tone [size] {:font-family (str \"Lato\" \" \" \"serif\") :transition (str \"opacity \" size)})"))
+      "other properties are left alone"))
+
+(deftest str-inside-a-vector
+  (is (empty? (joins "(defclass tone [size] {:margin [[(str size \"px\") 0]] :border [[(str size \" solid\") 0]]})"))
+      "element of a vector is left alone"))
+
+(deftest value-of-another-rule
+  (is (empty? (joins "(defclass tone [] {:margin [0 1] :border-radius \"5px\"})" radius-entries))
+      "commas and an unlisted value are not a str"))
+
+(deftest str-in-branch
+  (is (= [[:margin "(str size \" 0\")"]]
+         (joins "(defclass tone [on? size] {:margin (if on? (str size \" 0\") 0)})"))
+      "result of a branch is read"))
+
+(deftest str-in-props
+  (is (empty? (joins "(defn view [size] [:div {:margin (str size \" 0\") :style {:margin (str size \" 0\")}}])" entries))
+      "props need str since Garden does not read them"))
+
+(deftest str-in-shared-style
+  (is (empty? (joins "(def row {:margin (str size \" 0\")}) (defclass tone [] row)"))
+      "shared style can also go to a props map"))
+
+(deftest str-with-listed-tokens
+  (is (= [[] [[:border-radius "(str tokens/radius-4 \" \" tokens/radius-4)"]]]
+         (let [source "(defclass tone [] {:border-radius (str tokens/radius-4 \" \" tokens/radius-4)})"]
+           [(findings source radius-entries) (joins source radius-entries)]))
+      "listed tokens joined with str are reported only for the join"))
+
+(deftest str-baseline-identity
+  (is (= {:rule :str-joined-value
+          :file "app/core.cljs"
+          :name "tone"
+          :selector [":a"]
+          :property :margin
+          :value "(str size \" 0\")"}
+         (->> (results-by-rule "(defclass tone [size] [:a {:margin (str size\n \" 0\")}])" [])
+              :str-joined-value
+              first
+              (#(assoc % :file "app/core.cljs"))
+              (baseline/issue->identity :str-joined-value)))
+      "identity holds the declaration selector property and value"))
