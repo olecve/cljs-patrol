@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.80] - 2026-12-21
+
+* Report a selector in source code that reads a test id by @olecve in https://github.com/olecve/cljs-patrol/pull/235
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.79...v0.0.80
+
 ## [v0.0.79] - 2026-12-18
 
 * Keep core names known when a require has :only by @olecve in https://github.com/olecve/cljs-patrol/pull/234
