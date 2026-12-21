@@ -1344,6 +1344,35 @@
                               :message "Use a shadow token."}]))
       "layer written as on the list is not looked up"))
 
+(def ^:private radius-entries-with
+  (fn [allow] [{:properties #{:border-radius}
+                :allow allow
+                :message "Use a radius token."}]))
+
+(deftest variable-beside-listed-garden-element
+  (is (= ["\"5px\""] (found-values "(defclass corner [] {:--r \"5px\" :border-radius [[\"0 0\" \"var(--r)\"]]})" (radius-entries-with #{"0 0"})))
+      "element on the list is not raw, so the variable is followed"))
+
+(deftest listed-garden-element-with-variable
+  (is (empty? (found-values "(defclass corner [] {:--r \"5px\" :border-radius [[\"var(--r) 0\" 0]]})" (radius-entries-with #{"var(--r) 0" 0})))
+      "element on the list is not looked inside"))
+
+(deftest variable-part-with-own-raw-fallback
+  (is (= ["\"var(--r, 5px) 0\""] (found-values "(defclass corner [] {:--r \"6px\" :border-radius \"var(--r, 5px) 0\"})" (radius-entries-with #{0})))
+      "raw fallback of the variable part reports the layer where it is written"))
+
+(deftest deeply-nested-fallbacks
+  (is (= [] (found-values (str "(defclass deep [] {:opacity \"" (apply str (repeat 30 "var(--a,")) "0" (apply str (repeat 30 ")")) "\"})")))
+      "each fallback is read once"))
+
+(deftest literal-comma-is-raw
+  (is (= ["\"0, 1\""] (found-values "(defclass tone [] {:opacity \"0, 1\"})" (assoc-in entries [0 :allow] #{0 1})))
+      "list names whole values"))
+
+(deftest empty-value-is-raw
+  (is (= ["\"\"" "\" \""] (found-values "(defclass tone [] {:opacity \"\"}) (defclass hush [] {:opacity \" \"})"))
+      "value with no text is raw"))
+
 (deftest variable-part-in-other-shadow
   (is (= ["\"8px\"" "[[\"0 2px var(--blur)\"] [\"var(--layer)\"]]"]
          (found-values "(defclass layered [] {:--blur \"4px\" :--layer \"8px\" :box-shadow [[\"0 2px var(--blur)\"] [\"var(--layer)\"]]})"
