@@ -342,7 +342,8 @@
     (case call
       nil (when (heads/resolve-head loc ns-info at-rules bound?)
             (read-all (rest args)))
-      ("merge" "list" "merge-props") (read-all args)
+      "list" (read-all args)
+      ("merge" "merge-props") (read-changed args)
       "assoc" (concat (read-changed (take 1 args)) (pairs (rest args) selector context))
       "->" (concat (read-changed (take 1 args))
                    (mapcat #(step-parts % selector changed) (rest args)))

@@ -1958,3 +1958,13 @@
          (concat (focus-values "(defclass field [] (-> {} (merge [:&:focus {:box-shadow :none}]) :&:focus))")
                  (focus-values "(defclass field [p] (cond-> {} p (merge [:&:focus {:box-shadow :none}])))")))
       "vector in a threaded step names no selector"))
+
+(deftest allow-under-merge-argument
+  (is (= [":none" ":none"]
+         (concat (focus-values "(defclass field [] (merge {} [:&:focus {:box-shadow :none}]))")
+                 (focus-values "(defclass field [] (reagent.core/merge-props {} [:&:focus {:box-shadow :none}]))")))
+      "vector that merge reads as an entry names no selector"))
+
+(deftest allow-under-list-argument
+  (is (empty? (focus-values "(defclass field [] (list [:&:focus {:box-shadow :none}]))"))
+      "block in a list keeps its selector"))
