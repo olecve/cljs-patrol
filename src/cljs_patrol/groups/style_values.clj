@@ -203,42 +203,31 @@
                              [{:symbol full-name}])))))
 
 (defn- element-references
-  "Return what keeps one element of a value from being allowed, a list per part. An element with no part is raw."
+  "Return what keeps one element of a value from being allowed.
+
+  When the element has more than one part and raw text is among them, in a part or a fallback, the element is reported
+  where it is written. Its variables are then not followed, since they can hold a value of another kind, such as the
+  color of a shadow."
   [allow element]
   (when-not (contains? allow (items->text element))
     (if-let [parts (seq (filter seq (split-items element blank-item?)))]
-      (map #(part-references allow %) parts)
-      [[:raw]])))
-
-(defn- layer-references
-  "Return what keeps one layer of a value from being allowed, the items between two commas.
-
-  When the layer has more than one part and raw text is among them, in a part or a fallback, the layer is reported
-  where it is written. Its variables are then not followed, since they can hold a value of another kind, such as the
-  color of a shadow."
-  [allow layer]
-  (let [found (->> (split-items layer #{:space})
-                   (filter seq)
-                   (mapcat #(element-references allow %)))
-        references (apply concat found)]
-    (if (and (next found) (some #{:raw} references))
-      (remove :variable references)
-      references)))
+      (let [found (mapcat #(part-references allow %) parts)]
+        (if (and (next parts) (some #{:raw} found))
+          (remove :variable found)
+          found))
+      [:raw])))
 
 (defn- references
   "Return what keeps a value from being allowed as written.
 
   An empty set means that the value is allowed. An element is `:raw` for text that is not on the list,
   `{:symbol full-name}` for a token that is not on it, or `{:variable name :fallback? boolean}`. A part that joins text
-  and a form adds nothing, since its text is not known. A comma in the text makes the value raw, since the list names
-  whole values."
+  and a form adds nothing, since its text is not known."
   [allow items]
-  (cond
-    (contains? allow (items->text items)) #{}
-    (not-any? #(and (not= :space %) (not= :comma %)) items) #{:raw}
-    :else (into (if (next (split-items items #{\,})) #{:raw} #{})
-                (mapcat #(layer-references allow %))
-                (split-items items #{:comma \,}))))
+  (if (contains? allow (items->text items))
+    #{}
+    (let [elements (remove (comp keyword? first) (partition-by keyword? items))]
+      (into #{} (mapcat #(element-references allow %)) (or (seq elements) [[]])))))
 
 (defn- property-name [loc]
   (let [value (literal loc)]

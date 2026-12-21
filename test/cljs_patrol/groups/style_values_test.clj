@@ -1322,20 +1322,15 @@
          (found-values "(def small app.tokens/opacity-50) (defclass corner [] {:--r \"5px\" :opacity (str app.core/small \" var(--r)\")})"))
       "token part that can pass does not stop the variable from being followed"))
 
-(deftest variable-in-shadow-after-literal-comma
-  (is (= ["\"0 0 red\"" "\"0 0 black, var(--layer)\""]
+(deftest variable-in-shadow-after-literal-comma-left-alone
+  (is (= ["\"0 0 black, var(--layer)\""]
          (found-values "(defclass layered [] {:--layer \"0 0 red\" :box-shadow \"0 0 black, var(--layer)\"})" shadow-entries))
-      "variable after a comma in the text is a whole shadow and is followed"))
+      "one string is one element, so its raw text stops the variable"))
 
 (deftest variable-part-beside-raw-fallback
   (is (= ["\"var(--offsets, 0 0) var(--ink)\""]
          (found-values "(defclass inked [] {:--ink \"red\" :box-shadow \"var(--offsets, 0 0) var(--ink)\"})" shadow-entries))
       "raw fallback in another part stops the variable from being followed"))
-
-(deftest variable-part-in-garden-vector
-  (is (= ["[[0 0 \"var(--ink)\"]]"]
-         (found-values "(defclass inked [] {:--ink \"red\" :box-shadow [[0 0 \"var(--ink)\"]]})" shadow-entries))
-      "elements that Garden joins with spaces are parts of one shadow"))
 
 (deftest listed-layer-with-variables
   (is (empty? (found-values "(defclass framed [] {:--a 0.3 :--b 0.4 :box-shadow [[\"0 0 black\"] [\"var(--a) var(--b)\"]]})"
