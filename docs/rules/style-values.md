@@ -287,11 +287,12 @@ The rule also looks up a variable that a configured property reads, with or with
   All source directories of the run count together.
 - A value can be another variable, and the rule follows that one too. A value that is not known here, such as a local,
   is left alone.
-- A variable that is one part of a value is not followed when another part of it is raw text, in the part or in a
-  fallback. In the shadow `"inset 0 0 0 1px var(--ring)"`, the value is reported where it is written, and `--ring` is
-  left alone, since it can hold a value of another kind, such as a color. In `"var(--corner) var(--corner) 0 0"` with
-  `0` on the list, no part is raw, so the rule follows `--corner`. Each element of a Garden vector is a value of its own
-  here, so in `[[0 0 "var(--ink)"]]` the rule still follows `--ink`.
+- A variable that is one part of a value with more than one part is not followed when raw text is among the parts, in a
+  part or in a fallback, also the fallback of the variable itself. In the shadow `"inset 0 0 0 1px var(--ring)"`, the
+  value is reported where it is written, and `--ring` is left alone, since it can hold a value of another kind, such as
+  a color. In `"var(--corner) var(--corner) 0 0"` with `0` on the list, no part is raw, so the rule follows `--corner`.
+  Each element of a Garden vector is a value of its own here, so in `[[0 0 "var(--ink)"]]` the rule still follows
+  `--ink`.
 - A variable without a fallback that no file of the run sets is reported where the property reads it.
 - The list can name a variable as written, such as `"var(--page-shown)"`, for one that code outside the run sets. The
   rule does not look up such a variable.

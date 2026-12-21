@@ -205,7 +205,7 @@
 (defn- element-references
   "Return what keeps one element of a value from being allowed.
 
-  When the element has more than one part and raw text is among them, in a part or a fallback, the element is reported
+  When the element has more than one part and raw text is among them, in a part or a fallback, the value is reported
   where it is written. Its variables are then not followed, since they can hold a value of another kind, such as the
   color of a shadow."
   [allow element]
