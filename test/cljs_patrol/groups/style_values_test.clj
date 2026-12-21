@@ -1317,9 +1317,36 @@
                          :message "Use a radius token."}]))
       "variable is followed when every other part is allowed"))
 
+(deftest variable-part-beside-aliased-token
+  (is (= ["\"5px\""]
+         (found-values "(def small app.tokens/opacity-50) (defclass corner [] {:--r \"5px\" :opacity (str app.core/small \" var(--r)\")})"))
+      "token part that can pass does not stop the variable from being followed"))
+
+(deftest variable-in-shadow-after-literal-comma
+  (is (= ["\"0 0 red\"" "\"0 0 black, var(--layer)\""]
+         (found-values "(defclass layered [] {:--layer \"0 0 red\" :box-shadow \"0 0 black, var(--layer)\"})" shadow-entries))
+      "variable after a comma in the text is a whole shadow and is followed"))
+
+(deftest variable-part-beside-raw-fallback
+  (is (= ["\"var(--offsets, 0 0) var(--ink)\""]
+         (found-values "(defclass inked [] {:--ink \"red\" :box-shadow \"var(--offsets, 0 0) var(--ink)\"})" shadow-entries))
+      "raw fallback in another part stops the variable from being followed"))
+
+(deftest variable-part-in-garden-vector
+  (is (= ["[[0 0 \"var(--ink)\"]]"]
+         (found-values "(defclass inked [] {:--ink \"red\" :box-shadow [[0 0 \"var(--ink)\"]]})" shadow-entries))
+      "elements that Garden joins with spaces are parts of one shadow"))
+
+(deftest listed-layer-with-variables
+  (is (empty? (found-values "(defclass framed [] {:--a 0.3 :--b 0.4 :box-shadow [[\"0 0 black\"] [\"var(--a) var(--b)\"]]})"
+                            [{:properties #{:box-shadow}
+                              :allow #{"0 0 black" "var(--a) var(--b)"}
+                              :message "Use a shadow token."}]))
+      "layer written as on the list is not looked up"))
+
 (deftest variable-part-in-other-shadow
-  (is (= ["\"8px\"" "[[\"0 2px var(--blur)\"] [\"var(--blur)\"]]"]
-         (found-values "(defclass layered [] {:--blur \"8px\" :box-shadow [[\"0 2px var(--blur)\"] [\"var(--blur)\"]]})"
+  (is (= ["\"8px\"" "[[\"0 2px var(--blur)\"] [\"var(--layer)\"]]"]
+         (found-values "(defclass layered [] {:--blur \"4px\" :--layer \"8px\" :box-shadow [[\"0 2px var(--blur)\"] [\"var(--layer)\"]]})"
                        shadow-entries))
       "variable that is a whole shadow after a comma is still followed"))
 

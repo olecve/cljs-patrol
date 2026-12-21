@@ -202,20 +202,23 @@
                            (when-not (or (nil? full-name) (contains? allow full-name))
                              [{:symbol full-name}])))))
 
-(defn- element-references
-  "Return what keeps one element of a value from being allowed.
-
-  When a part is reported in the element itself, the variables of its other parts are not followed. The element is then
-  reported where it is written, and the values of the variables can be of another kind, such as the color of a shadow."
-  [allow element]
+(defn- element-references [allow element]
   (when-not (contains? allow (items->text element))
     (if-let [parts (seq (filter seq (split-items element blank-item?)))]
-      (let [found (map #(part-references allow %) parts)
-            reported-here (mapcat identity (remove #(some :variable %) found))]
-        (if (seq reported-here)
-          reported-here
-          (mapcat identity found)))
+      (mapcat #(part-references allow %) parts)
       [:raw])))
+
+(defn- layer-variables
+  "Return the variables to follow in one layer of a value, the items between two commas.
+
+  When the layer has more than one part and raw text is among them, the layer is reported where it is written. Its
+  variables are then not followed, since they can hold a value of another kind, such as the color of a shadow."
+  [allow layer]
+  (when-not (contains? allow (items->text layer))
+    (let [parts (filter seq (split-items layer #(or (blank-item? %) (= :space %))))
+          found (map #(part-references allow %) parts)]
+      (when-not (and (next parts) (some #(some #{:raw} %) found))
+        (filter :variable (mapcat identity found))))))
 
 (defn- references
   "Return what keeps a value from being allowed as written.
@@ -226,8 +229,11 @@
   [allow items]
   (if (contains? allow (items->text items))
     #{}
-    (let [elements (remove (comp keyword? first) (partition-by keyword? items))]
-      (into #{} (mapcat #(element-references allow %)) (or (seq elements) [[]])))))
+    (let [elements (remove (comp keyword? first) (partition-by keyword? items))
+          layers (split-items items #(or (= :comma %) (= \, %)))]
+      (into #{}
+            (concat (remove :variable (mapcat #(element-references allow %) (or (seq elements) [[]])))
+                    (mapcat #(layer-variables allow %) layers))))))
 
 (defn- property-name [loc]
   (let [value (literal loc)]
