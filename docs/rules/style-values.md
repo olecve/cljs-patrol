@@ -243,7 +243,8 @@ Every entry requires `:properties`, `:allow` and `:message`:
 
 - `:properties` — a non-empty set of keywords without a namespace, such as `:opacity`, `:border-radius` or
   `:--card-radius`. A keyword or string property key matches by name, with case preserved.
-- `:allow` — a set of numbers, strings and symbols with a namespace. An empty set reports every checked value.
+- `:allow` — a set of numbers, strings and symbols with a namespace. An empty set reports every checked value that
+  `:allow-under` does not allow.
 - `:message` — a non-blank string, used as the finding's hint.
 - `:components` — optional. The components whose own props the entry also checks, for a component that passes a prop
   such as `:opacity` to its style. Either a non-empty set of symbols with a namespace, where `app.glyphs/*` names every
@@ -264,10 +265,11 @@ Every entry requires `:properties`, `:allow` and `:message`:
 [app.glyphs/chart {:options {:opacity 0.2}}]
 ```
 
-- `:allow-under` — optional. A non-empty map from a non-empty set of selectors, keywords or strings, to a non-empty set
-  of values like those of `:allow`. The values are also allowed at any depth below a selector head whose every form is
-  in the set. `:&:focus` and `"&:focus"` are the same selector. A head with a form that is not a keyword or a string,
-  such as a call, matches no set.
+- `:allow-under` — optional. A non-empty map from a non-empty set of selectors, keywords without a namespace or strings,
+  to a non-empty set of values like those of `:allow`. The values are also allowed at any depth below a Spade selector
+  vector whose every selector is in the set. `:&:focus` and `"&:focus"` are the same selector, and equal sets add their
+  values up. A vector with another form before its blocks, such as a call, a symbol or metadata, names no selector here.
+  A variable or a `def` gets the values where a style reads it. Hiccup tags and props are not selectors.
 
 ```clojure
 ;; config {:style-values [{:properties #{:box-shadow} :allow #{app.tokens/shadow-s} :allow-under {#{:&:focus :&:focus-visible} #{"none"}} :message "Use an app.tokens/shadow-* token."}]}
