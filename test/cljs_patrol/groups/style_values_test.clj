@@ -1483,6 +1483,34 @@
                           "app/a.cljs" "(ns app.a (:require [app.parts :refer [raw]] [spade.core :refer [defclass]])) (defclass tone [] {:opacity raw})"}))
       "referred def of another file is reported at the def"))
 
+(deftest bare-def-of-multi-line-string
+  (is (= [["dim" :dim "\"0.3\n\""]] (found-places "(def dim \"0.3\n\") (defclass tone [] {:opacity dim})"))
+      "multi-line string in the def is checked"))
+
+(deftest bare-def-alone-in-string-call
+  (is (= [["dim" :dim "0.3"]] (found-places "(def dim 0.3) (defclass tone [] {:opacity (str dim)})"))
+      "str of only the symbol reads the def"))
+
+(deftest bare-def-beside-text-in-string-call-left-alone
+  (is (empty? (found-places "(def dim 0.3) (defclass tone [] {:opacity (str dim \"5\")})"))
+      "text joined with the symbol stays unknown"))
+
+(deftest bare-def-of-vector-left-alone
+  (is (= [[] []]
+         (let [config [{:properties #{:padding}
+                        :allow #{0 1}
+                        :message "Use a spacing token."}]
+               source "(def gap (if wide? [0.3 1] 1)) (defn view [] [:div {:style {:padding gap}}])"
+               run (results-by-rule source config)]
+           [(:unlisted-style-value run) (:comma-joined-value run)]))
+      "vector in the def can be props data, which Garden does not read"))
+
+(deftest bare-def-in-two-files-left-alone
+  (is (empty? (project-values {"app/p1.cljs" "(ns app.parts) (def dim 0.3)"
+                               "app/p2.cljs" "(ns app.parts) (def dim 0.4)"
+                               "app/a.cljs" "(ns app.a (:require [app.parts :refer [dim]] [spade.core :refer [defclass]])) (defclass tone [] {:opacity dim})"}))
+      "name with two defs in the run is ambiguous"))
+
 (deftest evidence-without-config
   (let [loc (z/of-string (str imports "(def data {:--asset \"abc\"}) (def timeout 30) (defclass tone [] {:--size \"1px\"})"))
         evidence-types (fn [config]

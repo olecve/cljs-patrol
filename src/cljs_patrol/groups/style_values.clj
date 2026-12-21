@@ -124,7 +124,9 @@
          (reduce (fn [items arg]
                    (if-let [text (printed-literal arg)]
                      (into items text)
-                     (conj items {:symbol (when (qualified-symbol? (literal arg)) (checked-value arg ns-info))})))
+                     (conj items (or (some->> (bare-full-name arg context)
+                                              (hash-map :bare? true :symbol))
+                                     {:symbol (when (qualified-symbol? (literal arg)) (checked-value arg ns-info))}))))
                  [])
          trim-important)
     (if-let [full-name (bare-full-name loc context)]
@@ -468,15 +470,16 @@
 (defn- constant
   "Return the values that a `def` gives to its name, for a value that a symbol without a namespace can stand for.
 
-  A finding in them is at the `def`, with the name of the `def` as its property."
+  A finding in them is at the `def`, with the name of the `def` as its property. The use can be a props map, which Garden
+  does not read, so a vector in the value is left alone, as in props."
   [full-name value context]
-  (when (contains? #{:token :list} (some-> value z/tag))
+  (when (contains? #{:token :multi-line :list} (some-> value z/tag))
     {:type ::constant
      :symbol full-name
      :values (mapv #(assoc % :kw (keyword (name full-name)))
                    (read-values {:value value
                                  :selector []}
-                                context))}))
+                                (assoc context :props? true)))}))
 
 (defn- read-def
   "Return what a `def` holds.
@@ -668,10 +671,14 @@
   "Return a finding for each rule that a value breaks after a lookup of its variables and tokens, in the order found.
 
   A variable that the files set is checked at each place that sets it, against the list of the property that uses it.
-  A symbol without a namespace is checked in the same way at its `def`, and is left alone when the run has none."
+  A symbol without a namespace is checked in the same way at its `def`, and is left alone when the run has none or more
+  than one."
   [usages found]
   (let [assigned (group-by :variable (filter #(= ::variable (:type %)) usages))
-        constants (group-by :symbol (filter #(= ::constant (:type %)) usages))
+        constants (into {}
+                        (for [[full-name definitions] (group-by :symbol (filter #(= ::constant (:type %)) usages))
+                              :when (= 1 (count definitions))]
+                          [full-name definitions]))
         aliases (alias-targets usages)
         reported? (fn [allow {:keys [variable fallback? bare?]
                               full-name :symbol
