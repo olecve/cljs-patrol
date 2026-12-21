@@ -113,9 +113,10 @@
   "Return a value as a vector of characters and forms, or nil for a value the rule leaves alone.
 
   A form is `{:symbol full-name}`, with nil for a form whose text is not known. Keeping it apart from the
-  characters lets any character be text. A symbol without a namespace is `{:symbol full-name :bare? true}`, and counts
-  only when a `def` of the run gives it a value."
-  [loc {:keys [ns-info]
+  characters lets any character be text. A symbol without a namespace that is the whole value is
+  `{:symbol full-name :bare? true}`, and counts only when a `def` of the run gives it a value. As a part of a value, it
+  stays unknown: a `str` call and a Garden vector can print its value in another way than the `def` reads."
+  [loc {:keys [ns-info part?]
         :as context}]
   (if (= :list (z/tag loc))
     (->> loc
@@ -124,12 +125,10 @@
          (reduce (fn [items arg]
                    (if-let [text (printed-literal arg)]
                      (into items text)
-                     (conj items (or (some->> (bare-full-name arg context)
-                                              (hash-map :bare? true :symbol))
-                                     {:symbol (when (qualified-symbol? (literal arg)) (checked-value arg ns-info))}))))
+                     (conj items {:symbol (when (qualified-symbol? (literal arg)) (checked-value arg ns-info))})))
                  [])
          trim-important)
-    (if-let [full-name (bare-full-name loc context)]
+    (if-let [full-name (when-not part? (bare-full-name loc context))]
       [{:symbol full-name
         :bare? true}]
       (when-some [checked (checked-value loc ns-info)]
@@ -144,7 +143,7 @@
   [loc separator {:keys [ns-info bound?]
                   :as context}]
   (let [elements (for [element (parser/written-child-locs loc)]
-                   (or (seq (mapcat #(renderings % :space context) (results element ns-info bound?)))
+                   (or (seq (mapcat #(renderings % :space (assoc context :part? true)) (results element ns-info bound?)))
                        [[{:symbol nil}]]))
         usual (mapv first elements)
         others (for [[index choices] (map-indexed vector elements)
@@ -473,13 +472,13 @@
   A finding in them is at the `def`, with the name of the `def` as its property. The use can be a props map, which Garden
   does not read, so a vector in the value is left alone, as in props."
   [full-name value context]
-  (when (contains? #{:token :multi-line :list} (some-> value z/tag))
-    {:type ::constant
-     :symbol full-name
-     :values (mapv #(assoc % :kw (keyword (name full-name)))
+  {:type ::constant
+   :symbol full-name
+   :values (when (contains? #{:token :multi-line :list} (some-> value z/tag))
+             (mapv #(assoc % :kw (keyword (name full-name)))
                    (read-values {:value value
                                  :selector []}
-                                (assoc context :props? true)))}))
+                                (assoc context :props? true))))})
 
 (defn- read-def
   "Return what a `def` holds.
@@ -498,7 +497,7 @@
     (when (:top-level context)
       (let [full-name (symbol (:ns-name ns-info) (:top-level context))]
         (concat (when (seq entries) (variables parts context))
-                (when (seq entries) (some-> (constant full-name value context) vector))
+                (when (seq entries) [(constant full-name value context)])
                 (when (and (seq entries) (= :token (some-> value z/tag)))
                   [{:type ::alias
                     :symbol full-name

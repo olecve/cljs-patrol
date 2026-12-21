@@ -1487,13 +1487,22 @@
   (is (= [["dim" :dim "\"0.3\n\""]] (found-places "(def dim \"0.3\n\") (defclass tone [] {:opacity dim})"))
       "multi-line string in the def is checked"))
 
-(deftest bare-def-alone-in-string-call
-  (is (= [["dim" :dim "0.3"]] (found-places "(def dim 0.3) (defclass tone [] {:opacity (str dim)})"))
-      "str of only the symbol reads the def"))
+(deftest bare-def-in-string-call-left-alone
+  (is (empty? (found-places "(def dim 1.0) (defclass tone [] {:opacity (str dim)})"))
+      "str can print the value in another way"))
 
-(deftest bare-def-beside-text-in-string-call-left-alone
-  (is (empty? (found-places "(def dim 0.3) (defclass tone [] {:opacity (str dim \"5\")})"))
-      "text joined with the symbol stays unknown"))
+(deftest bare-def-in-vector-left-alone
+  (is (empty? (found-places "(def gap \"8px\") (defclass tone [] {:padding [[gap 0]]})"
+                            [{:properties #{:padding}
+                              :allow #{0 "8px 0"}
+                              :message "Use a spacing token."}]))
+      "part of a Garden vector stays unknown"))
+
+(deftest bare-def-with-unread-value-is-ambiguous
+  (is (empty? (project-values {"app/p1.cljs" "(ns app.parts) (def dim 0.3)"
+                               "app/p2.cljs" "(ns app.parts) (def dim [1])"
+                               "app/a.cljs" "(ns app.a (:require [app.parts :refer [dim]] [spade.core :refer [defclass]])) (defclass tone [] {:opacity dim})"}))
+      "def whose value is not read still counts as a second def"))
 
 (deftest bare-def-of-vector-left-alone
   (is (= [[] []]
