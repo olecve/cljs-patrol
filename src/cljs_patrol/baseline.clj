@@ -41,7 +41,7 @@
     :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain
     :cond-else-nil :negated-test :into-empty :plus-minus-one :negated-equality
     :get-by-presence-check :literal-constant-assertion :unconditional-cond-threading
-    :test-id-query-on-role :inline-component :inline-handler-logic :commented-out-code :restating-comment :vec-of-map-filter
+    :test-id-query-on-role :test-id-selector :inline-component :inline-handler-logic :commented-out-code :restating-comment :vec-of-map-filter
     :bang-prefixed-binding :effect-returns-undefined
     :forbidden-prop})
 
