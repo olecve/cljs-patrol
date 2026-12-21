@@ -264,6 +264,30 @@ Every entry requires `:properties`, `:allow` and `:message`:
 [app.glyphs/chart {:options {:opacity 0.2}}]
 ```
 
+- `:allow-under` — optional. A non-empty map from a non-empty set of selectors, keywords or strings, to a non-empty set
+  of values like those of `:allow`. The values are also allowed at any depth below a selector head whose every form is
+  in the set. `:&:focus` and `"&:focus"` are the same selector. A head with a form that is not a keyword or a string,
+  such as a call, matches no set.
+
+```clojure
+;; config {:style-values [{:properties #{:box-shadow} :allow #{app.tokens/shadow-s} :allow-under {#{:&:focus :&:focus-visible} #{"none"}} :message "Use an app.tokens/shadow-* token."}]}
+
+;; left alone: a focus reset
+(defclass field []
+  [:&
+   [:&:focus-visible
+    {:box-shadow :none}]])
+
+;; flagged: none outside a focus selector
+(defclass card []
+  {:box-shadow :none})
+
+;; flagged: a head that names another selector too
+(defclass link []
+  [:&:focus :&:hover
+   {:box-shadow :none}])
+```
+
 Any other shape stops the run with a message that names it: a list instead of the vector, an entry that is not a map, an
 unknown or missing key, a namespaced property keyword, a symbol without a namespace, or a property named in two entries.
 

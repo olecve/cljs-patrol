@@ -408,12 +408,39 @@
     :scroll-margin-inline :scroll-padding :scroll-padding-block :scroll-padding-inline :text-decoration :transform
     :transform-origin})
 
+(defn- selector-text
+  "Return the text of a selector form, a keyword or a string, or nil for another form."
+  [form]
+  (cond
+    (keyword? form) (subs (str form) 1)
+    (string? form) form))
+
+(defn- head-texts
+  "Return the text of each form of a selector head, with nil for a form that is not a keyword or a string."
+  [head]
+  (seq (try (map (comp selector-text literal) (parser/written-child-locs (z/of-string (str "[" head "]"))))
+            (catch Exception _ nil))))
+
+(defn- allowed-at
+  "Return the values that an entry allows at a selector path.
+
+  They are its `:allow`, and the values of `:allow-under` for each set of selectors that holds every form of a head on
+  the path."
+  [{:keys [allow allow-under]} selector]
+  (if-let [heads (seq (keep head-texts selector))]
+    (into allow
+          (for [[selectors values] allow-under
+                :when (some #(every? selectors %) heads)
+                value values]
+            value))
+    allow))
+
 (defn- problems
   "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake.
 
   A property without an entry has no list, so only the commas count."
-  [entry property possible]
-  (cond-> (into #{} (when entry (mapcat #(references (:allow entry) %) possible)))
+  [entry selector property possible]
+  (cond-> (into #{} (when entry (mapcat #(references (allowed-at entry selector) %) possible)))
     (and (contains? space-separated property) (some #(some #{:comma} %) possible))
     (conj :comma)))
 
@@ -427,7 +454,7 @@
               entry (get entries property)]
         :when (or entry (contains? space-separated property))
         found (read-values part context)
-        :when (or (seq (problems entry property (:renderings found))) (:joined? found))]
+        :when (or (seq (problems entry (:selector found) property (:renderings found))) (:joined? found))]
     (assoc found :entry entry :property property)))
 
 (defn- variables
@@ -702,11 +729,11 @@
     (loop [pending (into clojure.lang.PersistentQueue/EMPTY found)
            seen #{}
            reported []]
-      (if-let [{:keys [entry property]
+      (if-let [{:keys [entry property selector]
                 possible :renderings
                 :as current} (peek pending)]
-        (let [needed (problems entry property possible)
-              unlisted? (some #(reported? (:allow entry) %) needed)
+        (let [needed (problems entry selector property possible)
+              unlisted? (some #(reported? (allowed-at entry selector) %) needed)
               followed (->> needed
                             (keep #(cond
                                      (:variable %) [:variable (:variable %)]
@@ -807,13 +834,28 @@
 (defn- read-entry [entry]
   (when-not (map? entry)
     (invalid-config "entry must be a map" entry))
-  (when-let [unknown (->> entry keys (remove #{:properties :allow :components :nested-props :message}) seq)]
+  (when-let [unknown (->> entry keys (remove #{:properties :allow :allow-under :components :nested-props :message}) seq)]
     (invalid-config (str "entry has unknown keys " (str/join ", " unknown)) entry))
-  (let [{:keys [properties allow components nested-props message]} entry]
+  (let [{:keys [properties allow allow-under components nested-props message]} entry
+        allowed-value? #(or (number? %) (string? %) (qualified-symbol? %))]
     (when-not (and (set? properties) (seq properties) (every? simple-keyword? properties))
       (invalid-config ":properties must be a non-empty set of keywords without a namespace" entry))
-    (when-not (and (set? allow) (every? #(or (number? %) (string? %) (qualified-symbol? %)) allow))
+    (when-not (and (set? allow) (every? allowed-value? allow))
       (invalid-config ":allow must be a set of numbers, strings and symbols with a namespace" entry))
+    (when-not (or (not (contains? entry :allow-under))
+                  (and (map? allow-under)
+                       (seq allow-under)
+                       (every? (fn [[selectors values]]
+                                 (and (set? selectors)
+                                      (seq selectors)
+                                      (every? selector-text selectors)
+                                      (set? values)
+                                      (seq values)
+                                      (every? allowed-value? values)))
+                               allow-under)))
+      (invalid-config (str ":allow-under must be a non-empty map from non-empty sets of selectors, keywords or strings, "
+                           "to non-empty sets of numbers, strings and symbols with a namespace")
+                      entry))
     (when-not (or (not (contains? entry :components))
                   (= :all components)
                   (and (set? components) (seq components) (every? qualified-symbol? components)))
@@ -823,7 +865,11 @@
       (invalid-config ":nested-props must be a non-empty set of keywords without a namespace" entry))
     (when-not (and (string? message) (not (str/blank? message)))
       (invalid-config ":message must be a non-blank string" entry))
-    (assoc entry :allow (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) allow))))
+    (let [read-allow (fn [values] (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) values))]
+      (cond-> (assoc entry :allow (read-allow allow))
+        allow-under (assoc :allow-under (into {}
+                                              (for [[selectors values] allow-under]
+                                                [(into #{} (map selector-text) selectors) (read-allow values)])))))))
 
 (defn- read-joined-properties
   "Return the properties that `str-joined-value` checks. Without `:properties` it checks every property that takes spaces."

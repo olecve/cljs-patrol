@@ -1796,3 +1796,85 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #":properties must be a non-empty set of properties that take spaces"
                           (style-values/make-group {:str-joined-value {:properties properties}}))
         (str "malformed properties stop run: " properties))))
+
+(def ^:private focus-entries
+  '[{:properties #{:box-shadow}
+     :allow #{app.tokens/shadow-s}
+     :allow-under {#{:&:focus :&:focus-visible} #{"none"}}
+     :message "Use an app.tokens/shadow-* token."}])
+
+(defn- focus-values [source] (found-values source focus-entries))
+
+(deftest allow-under-focus-reset
+  (is (empty? (focus-values "(defclass field [] [:& [:&:focus-visible {:box-shadow :none}]])"))
+      "value is allowed below a listed selector"))
+
+(deftest allow-under-elsewhere
+  (is (= [":none"] (focus-values "(defclass field [] {:box-shadow :none})"))
+      "value is not allowed outside the listed selectors"))
+
+(deftest allow-under-deeper-selector
+  (is (empty? (focus-values "(defclass field [] [:&:focus [:svg {:box-shadow \"none\"}]])"))
+      "value is allowed at any depth below a listed selector"))
+
+(deftest allow-under-string-selector
+  (is (empty? (focus-values "(defclass field [] [\"&:focus\" {:box-shadow :none}])"))
+      "string selector matches by its text"))
+
+(deftest allow-under-selector-list
+  (is (= [":none"] (focus-values "(defclass field [] [:&:focus :&:hover {:box-shadow :none}])"))
+      "head with a selector that is not listed does not match"))
+
+(deftest allow-under-other-value
+  (is (= ["\"0 0 2px red\""] (focus-values "(defclass field [] [:&:focus {:box-shadow \"0 0 2px red\"}])"))
+      "only the listed values are allowed below the selector"))
+
+(deftest allow-under-call-head
+  (is (= [":none"] (focus-values "(defclass field [] [(focus-selector) {:box-shadow :none}])"))
+      "head that is not a keyword or a string does not match"))
+
+(deftest allow-under-variable-set-below
+  (is (empty? (focus-values "(defclass field [] [:&:focus {:--ring :none}] {:box-shadow \"var(--ring)\"})"))
+      "variable value set below a listed selector is allowed there"))
+
+(deftest allow-under-must-be-map
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] [#{:&:focus} #{"none"}])))
+      "invalid config is reported"))
+
+(deftest allow-under-selectors-must-be-keywords-or-strings
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {#{'focus} #{"none"}})))
+      "invalid config is reported"))
+
+(deftest allow-under-values-must-be-allowed-values
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {#{:&:focus} #{:none}})))
+      "invalid config is reported"))
+
+(deftest allow-under-empty-sets
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {#{} #{"none"}})))
+      "invalid config is reported"))
+
+(deftest allow-under-number
+  (is (empty? (found-values "(defclass field [] [:&:focus {:box-shadow 0}])" (assoc-in focus-entries [0 :allow-under] {#{:&:focus} #{0}})))
+      "number in the config matches the written number"))
+
+(deftest allow-under-aliased-token
+  (is (empty? (found-values "(def ring app.tokens/shadow-none) (defclass field [] [:&:focus {:box-shadow app.core/ring}])"
+                            (assoc-in focus-entries [0 :allow-under] {#{:&:focus} #{'app.tokens/shadow-none}})))
+      "def of a token allowed below the selector passes"))
+
+(deftest allow-under-head-with-call
+  (is (= [":none"] (focus-values "(defclass field [] [:&:focus (other/selector) {:box-shadow :none}])"))
+      "head with a form that is not a keyword or a string does not match"))
+
+(deftest allow-under-must-not-be-empty
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {})))
+      "invalid config is reported"))
+
+(deftest allow-under-empty-head
+  (is (= [":none"] (focus-values "(defclass field [] [{:box-shadow :none}])"))
+      "head without a selector does not match"))
