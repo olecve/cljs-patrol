@@ -336,7 +336,8 @@
                                  :as context}]
   (let [args (rest (parser/written-child-locs loc))
         read-all (partial mapcat #(style-parts % selector context))
-        read-changed (partial mapcat #(style-parts % selector (assoc context :changed? true)))
+        changed (assoc context :changed? true)
+        read-changed (partial mapcat #(style-parts % selector changed))
         call (called-core-name loc ns-info style-calls bound?)]
     (case call
       nil (when (heads/resolve-head loc ns-info at-rules bound?)
@@ -344,9 +345,9 @@
       ("merge" "list" "merge-props") (read-all args)
       "assoc" (concat (read-changed (take 1 args)) (pairs (rest args) selector context))
       "->" (concat (read-changed (take 1 args))
-                   (mapcat #(step-parts % selector context) (rest args)))
+                   (mapcat #(step-parts % selector changed) (rest args)))
       "cond->" (concat (read-changed (take 1 args))
-                       (mapcat #(step-parts % selector context) (take-nth 2 (drop 2 args))))
+                       (mapcat #(step-parts % selector changed) (take-nth 2 (drop 2 args))))
       (read-all (branch-results call args)))))
 
 (defn- style-parts
@@ -531,6 +532,7 @@
   [entries form ns-info file]
   (let [context {:ns-info ns-info
                  :bound? #{}
+                 :changed? true
                  :file file
                  :top-level (top-level-name form)}
         value (->> form parser/written-child-locs (drop 2) last)

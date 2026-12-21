@@ -1948,3 +1948,13 @@
 (deftest allow-under-changed-map-below-focus
   (is (empty? (focus-values "(defclass field [] [:&:focus [:& (assoc {:box-shadow :none} :color :red)]])"))
       "selector above the call still counts"))
+
+(deftest allow-under-shared-style
+  (is (= [["rule" ":none"]] (mapv (juxt :top-level :value) (findings "(def rule [:&:focus {:box-shadow :none}]) (defclass field [] (assoc rule 0 :&:hover))" focus-entries)))
+      "vector of a def names no selector, since a use can change it"))
+
+(deftest allow-under-threaded-step
+  (is (= [":none" ":none"]
+         (concat (focus-values "(defclass field [] (-> {} (merge [:&:focus {:box-shadow :none}]) :&:focus))")
+                 (focus-values "(defclass field [p] (cond-> {} p (merge [:&:focus {:box-shadow :none}])))")))
+      "vector in a threaded step names no selector"))
