@@ -303,8 +303,8 @@ In a Spade style, the elements of a vector are checked one by one, so `[["5px" 0
 [`comma-joined-value`](#comma-joined-value) checks how Garden joins them. A vector in a props map or an inline `:style`
 is left alone, since Garden does not read it.
 
-A symbol without a namespace that is the whole value is looked up as a `def` of the run, in its own file or through a
-`:refer`. The rule checks the values that the `def` gives, in the same way as those of a variable, and reports them at
+A symbol without a namespace that is the whole value is looked up as a `def` of the run, in its own namespace or through
+a `:refer`. The rule checks the values that the `def` gives, in the same way as those of a variable, and reports them at
 the `def` with its name as the property. A `def` of a listed token passes. A vector in the value of the `def` is left
 alone, since a props map can use it as data. A symbol that names a parameter of the declaration, a local of the Hiccup
 props, no `def` of the run, or more than one, is left alone. So is a symbol that is one part of a value, in a `str` call

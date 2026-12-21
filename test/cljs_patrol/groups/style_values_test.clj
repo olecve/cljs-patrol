@@ -1446,7 +1446,7 @@
       "text of a str call in the def is checked"))
 
 (deftest bare-def-chain
-  (is (= [["raw" :raw "0.3"]] (found-places "(def shown raw) (def raw 0.3) (defclass tone [] {:opacity shown})"))
+  (is (= [["raw" :raw "0.3"]] (found-places "(def raw 0.3) (def shown raw) (defclass tone [] {:opacity shown})"))
       "chain of defs is followed to its value"))
 
 (deftest bare-def-used-twice
