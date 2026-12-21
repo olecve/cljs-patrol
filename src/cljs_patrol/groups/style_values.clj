@@ -225,10 +225,19 @@
                            (when-not (or (nil? full-name) (contains? allow full-name))
                              [item])))))
 
-(defn- element-references [allow element]
+(defn- element-references
+  "Return what keeps one element of a value from being allowed.
+
+  When the element has more than one part and raw text is among them, in a part or a fallback, the value is reported
+  where it is written. Its variables are then not followed, since they can hold a value of another kind, such as the
+  color of a shadow."
+  [allow element]
   (when-not (contains? allow (items->text element))
     (if-let [parts (seq (filter seq (split-items element blank-item?)))]
-      (mapcat #(part-references allow %) parts)
+      (let [found (mapcat #(part-references allow %) parts)]
+        (if (and (next parts) (some #{:raw} found))
+          (remove :variable found)
+          found))
       [:raw])))
 
 (defn- references
