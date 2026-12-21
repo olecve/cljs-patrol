@@ -1,7 +1,7 @@
 ---
 id: CP-0163
 title: "react-testing-library-cljs: report a selector in source code that reads a test id"
-status: To Do
+status: Done
 assignee: []
 created_date: "2026-12-18T14:00:00Z"
 labels:
@@ -81,6 +81,6 @@ Give the element its own attribute, or an `id`, and select on that:
 
 <!-- DOD:BEGIN -->
 
-- [ ] #1 After merge, delete the branch locally and on GitHub, and remove its worktree when the work used one
+- [x] #1 After merge, delete the branch locally and on GitHub, and remove its worktree when the work used one
 
 <!-- DOD:END -->
