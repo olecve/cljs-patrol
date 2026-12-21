@@ -1509,6 +1509,101 @@
          (mapv first (commas "(defclass tone [] {:border-image-width [1 2] :grid-gap [1 2] :grid-template-columns [1 2] :transform [1 2]})")))
       "less common properties that never take commas are checked"))
 
+(defn- found-places
+  ([source] (found-places source entries))
+  ([source config] (mapv (juxt :top-level :kw :value) (findings source config))))
+
+(deftest bare-def-of-raw-value
+  (is (= [["lifted" :lifted "0.3"]] (found-places "(def ^:private lifted 0.3) (defclass tone [] {:opacity lifted})"))
+      "value of the def is reported at the def"))
+
+(deftest bare-def-of-listed-token
+  (is (empty? (found-places "(def half tokens/opacity-50) (defclass tone [] {:opacity half})"))
+      "def of a listed token passes"))
+
+(deftest bare-def-of-unlisted-token
+  (is (= [["edge" :edge "tokens/border-2"]] (found-places "(def edge tokens/border-2) (defclass tone [] {:opacity edge})"))
+      "token of another family is reported at the def"))
+
+(deftest bare-def-of-string-call
+  (is (= [["dim" :dim "(str \"0.\" 3)"]] (found-places "(def dim (str \"0.\" 3)) (defclass tone [] {:opacity dim})"))
+      "text of a str call in the def is checked"))
+
+(deftest bare-def-chain
+  (is (= [["raw" :raw "0.3"]] (found-places "(def raw 0.3) (def shown raw) (defclass tone [] {:opacity shown})"))
+      "chain of defs is followed to its value"))
+
+(deftest bare-def-used-twice
+  (is (= [["dim" :dim "0.3"]] (found-places "(def dim 0.3) (defclass tone [] {:opacity dim}) (defclass hush [] {:opacity dim})"))
+      "def is reported once"))
+
+(deftest bare-def-of-map-left-alone
+  (is (empty? (found-places "(def data {:level 0.3}) (defclass tone [] {:opacity data})"))
+      "def of a map gives no value"))
+
+(deftest bare-def-not-used-left-alone
+  (is (empty? (found-places "(def dim 0.3) (defclass tone [] {:opacity 1})"))
+      "def that no style reads is data"))
+
+(deftest bare-symbol-without-def-left-alone
+  (is (empty? (found-places "(defclass tone [] {:opacity level})"))
+      "symbol that the run does not define stays unknown"))
+
+(deftest bare-parameter-left-alone
+  (is (empty? (found-places "(def level 0.3) (defclass tone [level] {:opacity level})"))
+      "parameter hides the def of the same name"))
+
+(deftest bare-local-in-style-prop-left-alone
+  (is (empty? (found-places "(def level 0.3) (defn view [] (let [level 1] [:div {:style {:opacity level}}]))"))
+      "local hides the def of the same name"))
+
+(deftest bare-def-in-style-prop
+  (is (= [["level" :level "0.3"]] (found-places "(def level 0.3) (defn view [] [:div {:style {:opacity level}}])"))
+      "inline style reads the def"))
+
+(deftest referred-def-in-run
+  (is (= [["raw" [] "0.3"]]
+         (project-values {"app/parts.cljs" "(ns app.parts) (def raw 0.3)"
+                          "app/a.cljs" "(ns app.a (:require [app.parts :refer [raw]] [spade.core :refer [defclass]])) (defclass tone [] {:opacity raw})"}))
+      "referred def of another file is reported at the def"))
+
+(deftest bare-def-of-multi-line-string
+  (is (= [["dim" :dim "\"0.3\n\""]] (found-places "(def dim \"0.3\n\") (defclass tone [] {:opacity dim})"))
+      "multi-line string in the def is checked"))
+
+(deftest bare-def-in-string-call-left-alone
+  (is (empty? (found-places "(def dim 1.0) (defclass tone [] {:opacity (str dim)})"))
+      "str can print the value in another way"))
+
+(deftest bare-def-in-vector-left-alone
+  (is (empty? (found-places "(def gap \"8px\") (defclass tone [] {:padding [[gap 0]]})"
+                            [{:properties #{:padding}
+                              :allow #{0 "8px 0"}
+                              :message "Use a spacing token."}]))
+      "part of a Garden vector stays unknown"))
+
+(deftest bare-def-with-unread-value-is-ambiguous
+  (is (empty? (project-values {"app/p1.cljs" "(ns app.parts) (def dim 0.3)"
+                               "app/p2.cljs" "(ns app.parts) (def dim [1])"
+                               "app/a.cljs" "(ns app.a (:require [app.parts :refer [dim]] [spade.core :refer [defclass]])) (defclass tone [] {:opacity dim})"}))
+      "def whose value is not read still counts as a second def"))
+
+(deftest bare-def-of-vector-left-alone
+  (is (= [[] []]
+         (let [config [{:properties #{:padding}
+                        :allow #{0 1}
+                        :message "Use a spacing token."}]
+               source "(def gap (if wide? [0.3 1] 1)) (defn view [] [:div {:style {:padding gap}}])"
+               run (results-by-rule source config)]
+           [(:unlisted-style-value run) (:comma-joined-value run)]))
+      "vector in the def can be props data, which Garden does not read"))
+
+(deftest bare-def-in-two-files-left-alone
+  (is (empty? (project-values {"app/p1.cljs" "(ns app.parts) (def dim 0.3)"
+                               "app/p2.cljs" "(ns app.parts) (def dim 0.4)"
+                               "app/a.cljs" "(ns app.a (:require [app.parts :refer [dim]] [spade.core :refer [defclass]])) (defclass tone [] {:opacity dim})"}))
+      "name with two defs in the run is ambiguous"))
+
 (deftest evidence-without-config
   (let [loc (z/of-string (str imports "(def data {:--asset \"abc\"}) (def timeout 30) (defclass tone [] {:--size \"1px\"})"))
         evidence-types (fn [config]
@@ -1519,7 +1614,7 @@
                                 set)))]
     (is (= #{} (evidence-types []))
         "variables and token names are not collected")
-    (is (= #{::style-values/variable ::style-values/alias} (evidence-types entries))
+    (is (= #{::style-values/variable ::style-values/alias ::style-values/constant} (evidence-types entries))
         "allow lists need them")))
 
 (deftest flat-vector-with-config

@@ -84,6 +84,11 @@ Run this group alone with `--only style-values`. `unlisted-style-value` does not
 (defclass hatch-tone []
   {:opacity "var(--hatch-shown)"})
 
+;; a def, reported at the def
+(def ^:private hushed 0.3)
+(defclass hush-tone []
+  {:opacity hushed})
+
 ;; fix
 (defclass whisper-tone []
   {:opacity app.tokens/opacity-50})
@@ -304,6 +309,13 @@ In a Spade style, the elements of a vector are checked one by one, so `[["5px" 0
 [`comma-joined-value`](#comma-joined-value) checks how Garden joins them. A vector in a props map or an inline `:style`
 is left alone, since Garden does not read it.
 
+A symbol without a namespace that is the whole value is looked up as a `def` of the run, in its own namespace or through
+a `:refer`. The rule checks the values that the `def` gives, in the same way as those of a variable, and reports them at
+the `def` with its name as the property. A `def` of a listed token passes. A vector in the value of the `def` is left
+alone, since a props map can use it as data. A symbol that names a parameter of the declaration, a local of the Hiccup
+props, no `def` of the run, or more than one, is left alone. So is a symbol that is one part of a value, in a `str` call
+or a Garden vector, since they can print the value in another way.
+
 A symbol written with a namespace is checked when its namespace is a declared alias or contains a dot. Aliases resolve
 to their full namespaces; dotted namespaces are taken as written. An unlisted token of another family is reported. A
 token passes when its `def` in the files of the run only gives another name to a token on the list, directly or through
@@ -319,7 +331,7 @@ core macro is left alone.
 - Data maps, a `def` that no style uses, and maps inside calls that are not named above. A CSS variable in such a `def`
   is still checked when a configured property reads it.
 - Props that `:components` and `:nested-props` do not name, such as the `:options` of a chart.
-- Symbols without a namespace, including locals, referred tokens and definitions of the same file.
+- Symbols without a namespace that name a parameter, a local or no `def` of the run, or that are one part of a value.
 - Symbols whose namespace has no dot and is not a declared alias.
 - `nil`, booleans, maps, sets and calls other than the listed core branches and `str`.
 - Declarations and values with metadata, such as `^:generated (defclass …)` or `{:opacity ^number (when shown? 0.5)}`.
