@@ -86,6 +86,22 @@
       (str/starts-with? source "::") nil
       (or (string? value) (boolean? value) (keyword? value) (char? value)) (str value))))
 
+(defn- local?
+  "True when a form around loc binds the bare name at that place."
+  [loc bare-name]
+  (boolean (some #(contains? (:platforms %) :cljs) (heads/binding-scopes loc bare-name))))
+
+(defn- bare-full-name
+  "Return the full name that a symbol without a namespace refers to, or nil for a parameter or a local.
+
+  No form that the rule follows binds a name, so in a declaration only its parameters can be locals."
+  [loc {:keys [ns-info bound? props?]}]
+  (let [value (literal loc)]
+    (when (and (simple-symbol? value)
+               (not (or (bound? (name value)) (and props? (local? loc (name value))))))
+      (or (parser/resolve-full-symbol (name value) ns-info)
+          (symbol (:ns-name ns-info) (name value))))))
+
 (defn- trim-important
   "Drop a trailing `!important` from the last text of a value's items."
   [items]
@@ -97,8 +113,10 @@
   "Return a value as a vector of characters and forms, or nil for a value the rule leaves alone.
 
   A form is `{:symbol full-name}`, with nil for a form whose text is not known. Keeping it apart from the
-  characters lets any character be text."
-  [loc ns-info]
+  characters lets any character be text. A symbol without a namespace is `{:symbol full-name :bare? true}`, and counts
+  only when a `def` of the run gives it a value."
+  [loc {:keys [ns-info]
+        :as context}]
   (if (= :list (z/tag loc))
     (->> loc
          parser/written-child-locs
@@ -109,10 +127,13 @@
                      (conj items {:symbol (when (qualified-symbol? (literal arg)) (checked-value arg ns-info))})))
                  [])
          trim-important)
-    (when-some [checked (checked-value loc ns-info)]
-      (if (symbol? checked)
-        [{:symbol checked}]
-        (vec checked)))))
+    (if-let [full-name (bare-full-name loc context)]
+      [{:symbol full-name
+        :bare? true}]
+      (when-some [checked (checked-value loc ns-info)]
+        (if (symbol? checked)
+          [{:symbol checked}]
+          (vec checked))))))
 
 (declare renderings)
 
@@ -135,11 +156,11 @@
 
   Garden joins a vector with commas, and a vector inside it with spaces. The items then hold the separator as a keyword.
   A vector in a props map is data, since Garden does not read it."
-  [loc separator {:keys [ns-info props?]
+  [loc separator {:keys [props?]
                   :as context}]
   (if (= :vector (z/tag loc))
     (when-not props? (vector-renderings loc separator context))
-    (some-> (value-items loc ns-info) vector)))
+    (some-> (value-items loc context) vector)))
 
 (defn- split-items
   "Split items at each separator outside quotes, escapes and parentheses. Keep empty parts."
@@ -198,9 +219,10 @@
                      {:variable variable
                       :fallback? (some? fallback)})
       text [:raw]
-      (= 1 (count part)) (let [full-name (:symbol (first part))]
+      (= 1 (count part)) (let [{full-name :symbol
+                                :as item} (first part)]
                            (when-not (or (nil? full-name) (contains? allow full-name))
-                             [{:symbol full-name}])))))
+                             [item])))))
 
 (defn- element-references [allow element]
   (when-not (contains? allow (items->text element))
@@ -212,7 +234,8 @@
   "Return what keeps a value from being allowed as written.
 
   An empty set means that the value is allowed. An element is `:raw` for text that is not on the list,
-  `{:symbol full-name}` for a token that is not on it, or `{:variable name :fallback? boolean}`. A part that joins text
+  `{:symbol full-name}` for a token that is not on it, with `:bare? true` for a symbol without a namespace, or
+  `{:variable name :fallback? boolean}`. A part that joins text
   and a form adds nothing, since its text is not known."
   [allow items]
   (if (contains? allow (items->text items))
@@ -251,23 +274,15 @@
                        (take-while #(not (style-call? % ns-info bound?)) (rest children))))]
     (str/join " " (map parser/raw head))))
 
-(defn- local?
-  "True when a form around loc binds the bare name at that place."
-  [loc bare-name]
-  (boolean (some #(contains? (:platforms %) :cljs) (heads/binding-scopes loc bare-name))))
-
 (defn- style-name
-  "Return the full name a symbol in a style position refers to, or nil for a local.
-
-  No form that the rule follows binds a name, so in a declaration only its parameters can be locals."
-  [loc {:keys [ns-info bound? props?]}]
+  "Return the full name a symbol in a style position refers to, or nil for a local."
+  [loc {:keys [ns-info]
+        :as context}]
   (let [value (literal loc)]
     (when (symbol? value)
       (if (namespace value)
         (checked-value loc ns-info)
-        (when-not (or (bound? (name value)) (and props? (local? loc (name value))))
-          (or (parser/resolve-full-symbol (name value) ns-info)
-              (symbol (:ns-name ns-info) (name value))))))))
+        (bare-full-name loc context)))))
 
 (declare style-parts)
 
@@ -338,10 +353,11 @@
   "True when a `str` call gives more than one value with spaces between them.
 
   A value that ends with `!important` is left alone, since a Garden vector cannot write it."
-  [loc {:keys [ns-info bound?]}]
+  [loc {:keys [ns-info bound?]
+        :as context}]
   (and (called-core-name loc ns-info '#{cljs.core/str} bound?)
        (not (re-find #"(?i)!important" (parser/raw loc)))
-       (< 1 (count (filter seq (split-items (value-items loc ns-info) blank-item?))))))
+       (< 1 (count (filter seq (split-items (value-items loc context) blank-item?))))))
 
 (defn- read-values
   "Return each value that a part can take, with its place and its items, for a value the rule checks.
@@ -355,7 +371,7 @@
         :when (seq possible)
         :let [[row col] (parser/position result)]]
     {:type :unlisted-style-value
-     :kw (property-name key)
+     :kw (some-> key property-name)
      :top-level top-level
      :selector selector
      :value (written-text result)
@@ -449,6 +465,19 @@
             (when (seq entries) (variables parts context))
             (style-uses parts nil))))
 
+(defn- constant
+  "Return the values that a `def` gives to its name, for a value that a symbol without a namespace can stand for.
+
+  A finding in them is at the `def`, with the name of the `def` as its property."
+  [full-name value context]
+  (when (contains? #{:token :list} (some-> value z/tag))
+    {:type ::constant
+     :symbol full-name
+     :values (mapv #(assoc % :kw (keyword (name full-name)))
+                   (read-values {:value value
+                                 :selector []}
+                                context))}))
+
 (defn- read-def
   "Return what a `def` holds.
 
@@ -466,6 +495,7 @@
     (when (:top-level context)
       (let [full-name (symbol (:ns-name ns-info) (:top-level context))]
         (concat (when (seq entries) (variables parts context))
+                (when (seq entries) (some-> (constant full-name value context) vector))
                 (when (and (seq entries) (= :token (some-> value z/tag)))
                   [{:type ::alias
                     :symbol full-name
@@ -637,18 +667,23 @@
 (defn- looked-up-findings
   "Return a finding for each rule that a value breaks after a lookup of its variables and tokens, in the order found.
 
-  A variable that the files set is checked at each place that sets it, against the list of the property that uses it."
+  A variable that the files set is checked at each place that sets it, against the list of the property that uses it.
+  A symbol without a namespace is checked in the same way at its `def`, and is left alone when the run has none."
   [usages found]
   (let [assigned (group-by :variable (filter #(= ::variable (:type %)) usages))
+        constants (group-by :symbol (filter #(= ::constant (:type %)) usages))
         aliases (alias-targets usages)
-        reported? (fn [allow {:keys [variable fallback?]
+        reported? (fn [allow {:keys [variable fallback? bare?]
                               full-name :symbol
                               :as reference}]
                     (cond
                       (= :comma reference) false
                       (= :raw reference) true
                       variable (not (or fallback? (contains? assigned variable)))
-                      :else (not (listed-alias? aliases allow full-name))))]
+                      bare? false
+                      :else (not (listed-alias? aliases allow full-name))))
+        followed-values (fn [[kind target]]
+                          (mapcat :values (get (if (= :variable kind) assigned constants) target)))]
     (loop [pending (into clojure.lang.PersistentQueue/EMPTY found)
            seen #{}
            reported []]
@@ -658,12 +693,14 @@
         (let [needed (problems entry property possible)
               unlisted? (some #(reported? (:allow entry) %) needed)
               followed (->> needed
-                            (keep :variable)
+                            (keep #(cond
+                                     (:variable %) [:variable (:variable %)]
+                                     (:bare? %) [:symbol (:symbol %)]))
                             (map #(vector % entry property))
                             (remove seen))]
           (recur (into (pop pending)
-                       (for [[variable] followed
-                             value (mapcat :values (get assigned variable))]
+                       (for [[target] followed
+                             value (followed-values target)]
                          (assoc value :entry entry :property property)))
                  (into seen followed)
                  (cond-> reported
