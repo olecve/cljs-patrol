@@ -1284,11 +1284,44 @@
   (is (= ["0.5"] (found-values "(defclass tone [] {:--a (str ##Inf) :--b (str ##NaN) :--c (str 1/3) :opacity 0.5})"))
       "number without a known text does not stop the run"))
 
-(deftest variable-beside-unlisted-text
-  (is (= ["0.3" "\"var(--a, 0.2)\"" "0.4" "\"0.6 var(--b)\""]
-         (concat (found-values "(defclass tone [] {:--a 0.3 :opacity \"var(--a, 0.2)\"})")
-                 (found-values "(defclass tone [] {:--b 0.4 :opacity \"0.6 var(--b)\"})")))
-      "raw text and the value of the variable are both reported"))
+(deftest variable-beside-unlisted-fallback
+  (is (= ["0.3" "\"var(--a, 0.2)\""] (found-values "(defclass tone [] {:--a 0.3 :opacity \"var(--a, 0.2)\"})"))
+      "raw fallback and the value of the variable are both reported"))
+
+(deftest variable-part-beside-unlisted-part
+  (is (= ["\"0.6 var(--b)\""] (found-values "(defclass tone [] {:--b 0.4 :opacity \"0.6 var(--b)\"})"))
+      "value is reported where it is written, and the variable is not followed"))
+
+(def ^:private shadow-entries
+  '[{:properties #{:box-shadow}
+     :allow #{"none" app.tokens/shadow-s}
+     :message "Use an app.tokens/shadow-* token."}])
+
+(deftest variable-part-of-reported-shadow
+  (is (= ["\"inset 0 0 0 1px var(--ring, transparent)\""]
+         (found-values "(defclass ring-tone [] {\"--ring\" tokens/border-2}) (defclass ring [] {:box-shadow \"inset 0 0 0 1px var(--ring, transparent)\"})"
+                       shadow-entries))
+      "color of the ring is not checked against the shadow list"))
+
+(deftest variable-part-beside-unlisted-token
+  (is (= ["(str \"0 0 var(--halo) \" tokens/ink)"]
+         (found-values "(defclass halo [] {:--halo \"8px\" :box-shadow (str \"0 0 var(--halo) \" tokens/ink)})"
+                       shadow-entries))
+      "token part reports the value, and the variable is not followed"))
+
+(deftest variable-parts-beside-allowed-parts
+  (is (= ["\"5px\""]
+         (found-values "(defclass corner [] {:--r \"5px\" :border-radius \"var(--r) var(--r) 0 0\"})"
+                       [{:properties #{:border-radius}
+                         :allow #{0}
+                         :message "Use a radius token."}]))
+      "variable is followed when every other part is allowed"))
+
+(deftest variable-part-in-other-shadow
+  (is (= ["\"8px\"" "[[\"0 2px var(--blur)\"] [\"var(--blur)\"]]"]
+         (found-values "(defclass layered [] {:--blur \"8px\" :box-shadow [[\"0 2px var(--blur)\"] [\"var(--blur)\"]]})"
+                       shadow-entries))
+      "variable that is a whole shadow after a comma is still followed"))
 
 (deftest variable-set-in-nested-style-prop
   (is (= ["0.3"] (found-values "(defn view [] [other/item {:icon-props {:style {:--x 0.3 :opacity \"var(--x, 0)\"}}}])"

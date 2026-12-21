@@ -287,6 +287,10 @@ The rule also looks up a variable that a configured property reads, with or with
   All source directories of the run count together.
 - A value can be another variable, and the rule follows that one too. A value that is not known here, such as a local,
   is left alone.
+- A variable that is one part of a value is followed only when no other part of that value is reported. In
+  `"inset 0 0 0 1px var(--ring)"`, the value is reported where it is written, and `--ring` is left alone, since it can
+  hold a value of another kind, such as a color. In `"var(--corner) var(--corner) 0 0"` with `0` on the list, the rule
+  follows `--corner`.
 - A variable without a fallback that no file of the run sets is reported where the property reads it.
 - The list can name a variable as written, such as `"var(--page-shown)"`, for one that code outside the run sets. The
   rule does not look up such a variable.
