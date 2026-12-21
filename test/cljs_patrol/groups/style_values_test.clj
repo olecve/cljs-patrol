@@ -1933,3 +1933,18 @@
               :str-joined-value
               (mapv (comp set keys))))
       "finding holds no reading state"))
+
+(deftest allow-under-changed-vector
+  (is (= [":none" ":none" ":none"]
+         (concat (focus-values "(defclass field [] (assoc [:&:focus {:box-shadow :none}] 0 :&:hover))")
+                 (focus-values "(defclass field [] (-> [:&:focus {:box-shadow :none}] (assoc 0 :&:hover)))")
+                 (focus-values "(defclass field [p] (cond-> [:&:focus {:box-shadow :none}] p (assoc 0 :&:hover)))")))
+      "vector that a call changes names no selector"))
+
+(deftest allow-under-vector-inside-changed-vector
+  (is (= [":none"] (focus-values "(defclass field [] (assoc [:& [:&:focus {:box-shadow :none}]] 1 [:&:hover]))"))
+      "call can replace a nested vector too"))
+
+(deftest allow-under-changed-map-below-focus
+  (is (empty? (focus-values "(defclass field [] [:&:focus [:& (assoc {:box-shadow :none} :color :red)]])"))
+      "selector above the call still counts"))

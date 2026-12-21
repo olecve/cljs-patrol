@@ -336,15 +336,16 @@
                                  :as context}]
   (let [args (rest (parser/written-child-locs loc))
         read-all (partial mapcat #(style-parts % selector context))
+        read-changed (partial mapcat #(style-parts % selector (assoc context :changed? true)))
         call (called-core-name loc ns-info style-calls bound?)]
     (case call
       nil (when (heads/resolve-head loc ns-info at-rules bound?)
             (read-all (rest args)))
       ("merge" "list" "merge-props") (read-all args)
-      "assoc" (concat (read-all (take 1 args)) (pairs (rest args) selector context))
-      "->" (concat (read-all (take 1 args))
+      "assoc" (concat (read-changed (take 1 args)) (pairs (rest args) selector context))
+      "->" (concat (read-changed (take 1 args))
                    (mapcat #(step-parts % selector context) (rest args)))
-      "cond->" (concat (read-all (take 1 args))
+      "cond->" (concat (read-changed (take 1 args))
                        (mapcat #(step-parts % selector context) (take-nth 2 (drop 2 args))))
       (read-all (branch-results call args)))))
 
@@ -361,7 +362,7 @@
               (let [children (parser/written-child-locs loc)
                     selector (conj selector (selector-head children ns-info bound?))
                     body (if (contains? #{:map :vector} (some-> children first z/tag)) children (rest children))
-                    context (update context :heads (fnil conj []) (head-texts children))]
+                    context (update context :heads (fnil conj []) (when-not (:changed? context) (head-texts children)))]
                 (mapcat #(style-parts % selector context) body)))
     :list (call-parts loc selector context)
     :token (when-let [full-name (style-name loc context)]

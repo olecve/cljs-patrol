@@ -268,8 +268,9 @@ Every entry requires `:properties`, `:allow` and `:message`:
 - `:allow-under` — optional. A non-empty map from a non-empty set of selectors, keywords without a namespace or strings,
   to a non-empty set of values like those of `:allow`. The values are also allowed at any depth below a Spade selector
   vector whose every selector is in the set. `:&:focus` and `"&:focus"` are the same selector, and equal sets add their
-  values up. A vector with another form before its blocks, such as a call, a symbol or metadata, names no selector here.
-  A variable or a `def` gets the values where a style reads it. Hiccup tags and props are not selectors.
+  values up. A vector names no selector here when a form after its selectors is not a map or a vector, such as a call, a
+  symbol or metadata, or when a call such as `assoc` changes it or a vector around it. A variable or a `def` gets the
+  values where a style reads it. Hiccup tags and props are not selectors.
 
 ```clojure
 ;; config {:style-values [{:properties #{:box-shadow} :allow #{app.tokens/shadow-s} :allow-under {#{:&:focus :&:focus-visible} #{"none"}} :message "Use an app.tokens/shadow-* token."}]}
