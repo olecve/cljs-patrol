@@ -110,6 +110,15 @@
   [loc bare-name]
   (boolean (some #(contains? (:platforms %) :cljs) (heads/binding-scopes loc bare-name))))
 
+(defn- own-full-name
+  "Return the full name of a `def` of a file.
+
+  In a file without an `ns` form the name has no namespace, so no `ns/*` of `:allow` lists it."
+  [ns-info def-name]
+  (if (:without-ns-form? ns-info)
+    (symbol def-name)
+    (symbol (:ns-name ns-info) def-name)))
+
 (defn- bare-full-name
   "Return the full name that a symbol without a namespace refers to, or nil for a parameter or a local.
 
@@ -119,7 +128,7 @@
     (when (and (simple-symbol? value)
                (not (or (bound? (name value)) (and props? (local? loc (name value))))))
       (or (parser/resolve-full-symbol (name value) ns-info)
-          (symbol (:ns-name ns-info) (name value))))))
+          (own-full-name ns-info (name value))))))
 
 (defn- trim-important
   "Drop a trailing `!important` from the last text of a value's items."
@@ -592,7 +601,7 @@
         found (findings entries parts context)
         styles (keep :style parts)]
     (when (:top-level context)
-      (let [full-name (symbol (:ns-name ns-info) (:top-level context))]
+      (let [full-name (own-full-name ns-info (:top-level context))]
         (concat (when (seq entries) (variables parts context))
                 (when (seq entries) [(constant full-name value context)])
                 (when (and (seq entries) (= :token (some-> value z/tag)))
@@ -755,13 +764,14 @@
       :else (recur (get aliases current) (conj seen current)))))
 
 (defn- alias-targets
-  "Return the token that each `def` names. A name with different definitions is ambiguous and is left out."
+  "Return the token that each `def` names. A name with more than one `def` is ambiguous and is left out."
   [usages]
-  (into {}
-        (for [[full-name definitions] (group-by :symbol (filter #(= ::alias (:type %)) usages))
-              :let [targets (distinct (map :target definitions))]
-              :when (= 1 (count targets))]
-          [full-name (first targets)])))
+  (let [def-counts (->> usages (filter #(= ::constant (:type %))) (map :symbol) frequencies)]
+    (into {}
+          (for [{full-name :symbol
+                 :keys [target]} (filter #(= ::alias (:type %)) usages)
+                :when (= 1 (def-counts full-name))]
+            [full-name target]))))
 
 (defn- looked-up-findings
   "Return a finding for each rule that a value breaks after a lookup of its variables and tokens, in the order found.

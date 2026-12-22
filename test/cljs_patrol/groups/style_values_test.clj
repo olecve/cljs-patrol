@@ -2212,3 +2212,22 @@
 (deftest namespace-allow-bare-token
   (is (empty? (namespace-values "(ns app.button-theme (:require [spade.core :refer [defclass]])) (def primary-shadow \"0 0 4px red\") (defclass ring [] {:box-shadow primary-shadow})"))
       "token without a namespace in its own listed namespace is not followed"))
+
+(deftest alias-with-second-def-is-ambiguous
+  (is (= [["faded" [] "app.parts/dim"]]
+         (->> {"app/parts.cljs" "(ns app.parts) (def dim app.tokens/opacity-50)"
+               "lib/parts.cljs" "(ns app.parts) (def dim 0.3)"
+               "app/a.cljs" "(ns app.a (:require [spade.core :refer [defclass]])) (defclass faded [] {:opacity app.parts/dim})"}
+              project-values))
+      "name with another def is not an alias of a listed token"))
+
+(deftest namespace-allow-file-without-ns-form
+  (is (= ["0.3"]
+         (->> {"app/a.cljs" "(def dim 0.3) (spade.core/defclass faded [] {:opacity dim})"}
+              (temp-project/run-group (style-values/make-group '[{:properties #{:opacity}
+                                                                  :allow #{unknown/*}
+                                                                  :message "Use an opacity token."}]))
+              :results
+              :unlisted-style-value
+              (mapv :value)))
+      "def of a file without an ns form is still checked"))

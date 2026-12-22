@@ -53,6 +53,7 @@
 
 (deftest malformed-namespace-name-is-conservative
   (is (= {:ns-name "unknown"
+          :without-ns-form? true
           :aliases {}
           :refers {}
           :shadowed-core :all}

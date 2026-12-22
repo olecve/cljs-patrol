@@ -489,6 +489,7 @@
      :macro-refer-alls (alls-of macros)}))
 
 (def ^:private empty-ns-info {:ns-name "unknown"
+                              :without-ns-form? true
                               :aliases {}
                               :refers {}
                               :shadowed-core :all})
