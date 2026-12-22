@@ -64,6 +64,110 @@ reader accepts. A use inside a `#_` form does not count, but the rule needs at l
 
 </details>
 
+### `defclass` in props slot
+
+`defclass-in-props-slot` · default `:warning` · key `:reagent/defclass-in-props-slot` · bugs — A `defclass` call where
+an element takes its props map.
+
+```clojure
+;; flagged
+(defclass row-style []
+  {:display :flex})
+
+(defn row [items]
+  [:div (row-style)
+   items])
+
+;; fix
+(defn row [items]
+  [:div {:class (row-style)}
+   items])
+```
+
+**Left alone:**
+
+```clojure
+;; a defattrs, which returns the props map
+(defattrs row-attrs []
+  {:display :flex})
+
+(defn row [items]
+  [:div (row-attrs)
+   items])
+
+;; the first argument of a component, which may take a class name
+(defn row [items]
+  [row-layout (row-style)
+   items])
+
+;; wrapped in a condition, or a local with the same name
+(defn row [items wide?]
+  [:div (when wide? (row-style))
+   items])
+```
+
+<details>
+<summary>Details</summary>
+
+A `defclass` returns a class name. Reagent renders a string in the props slot as a text child, so the page shows the
+class name and the element gets no style. The rule reports a call to a known `defclass` that is the form right after an
+HTML tag keyword, such as `:div`, `:span.title` or `:<>`. A vector that a re-frame call or effect takes, such as
+`(dispatch [:select (row-style)])`, is not an element. A call inside a reader conditional, `#_` form, quote or style
+declaration is left alone. A name with both a `defclass` and a `defattrs` is left alone. Each call is its own finding,
+so a new one is not hidden by a baseline entry for an older one.
+
+</details>
+
+### `defattrs` in class
+
+`defattrs-in-class` · default `:warning` · key `:reagent/defattrs-in-class` · bugs — A `defattrs` call as the value of
+`:class` in the props map of an element.
+
+```clojure
+;; flagged
+(defattrs row-attrs []
+  {:display :flex})
+
+(defn row [items]
+  [:div {:class (row-attrs)}
+   items])
+
+;; fix
+(defn row [items]
+  [:div (row-attrs)
+   items])
+```
+
+When the element has other props, declare the style with `defclass` and keep `{:class (row-style)}`.
+
+**Left alone:**
+
+```clojure
+;; in the props map of a component, which may take a props map under :class
+(defn row [items]
+  [row-layout {:class (row-attrs)}
+   items])
+
+;; in a vector of classes
+(defn row [items]
+  [:div {:class [(row-attrs)]}
+   items])
+
+;; in a #js object
+(defn mark [from to] (.inline Decoration from to #js {:class (row-attrs)}))
+```
+
+<details>
+<summary>Details</summary>
+
+A `defattrs` returns a props map, `{:class "…"}`. As the value of `:class`, the map is not a class name, and the element
+gets no style. The rule reports a call to a known `defattrs` that is the value of `:class` in the props map of an
+element: the map right after an HTML tag keyword, as [`defclass-in-props-slot`](#defclass-in-props-slot) reads it. A
+component's props map is left alone, since a component may take a props map under `:class` and merge it. A call that a
+local of the same name shadows is left alone too. Each call is its own finding.
+
+</details>
+
 ### Redundant `into` around Hiccup
 
 `redundant-into-hiccup` · default `:warning` · key `:reagent/redundant-into-hiccup` · cleanup — An `into` splicing

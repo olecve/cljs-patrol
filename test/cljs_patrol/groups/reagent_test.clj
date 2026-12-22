@@ -76,10 +76,14 @@
                                     :redundant-fragment []
                                     :inline-component []
                                     :discarded-hiccup []
-                                    :remounting-branch []})]
-    (is (= 10 (count lines)))
-    (is (= 1 (second (first lines))))
-    (is (= 0 (second (second lines))))
+                                    :remounting-branch []
+                                    :defattrs-in-class [{:kw :app.views/row-attrs}]})]
+    (is (= 12 (count lines)))
+    (is (= [["defclass as sole attr:" 1]
+            ["defclass in props slot:" 0]
+            ["defattrs in class:" 1]
+            ["Redundant into-hiccup:" 0]]
+           (take 4 lines)))
     (is (= [["Empty fragment props:" 0]
             ["Redundant fragment:" 0]
             ["Inline component:" 0]
@@ -2224,3 +2228,96 @@
   (is (empty? (undefined-effects
                "(reagent.hooks/use-effect (fn [] (let [] (if ready? (do (start) nil) (stop)))) [])"))
       "nested nil replacement leaves cleanup behavior explicit"))
+
+(def ^:private style-header
+  (str "(ns app.views (:require [re-frame.core :as rf] [spade.core :refer [defclass defattrs]] [app.styles :as styles]))\n"
+       "(defclass row-style [] {:display :flex})\n"
+       "(defattrs row-attrs [] {:display :flex})\n"))
+
+(def ^:private styles-source
+  (str "(ns app.styles (:require [spade.core :refer [defclass defattrs]]))\n"
+       "(defclass title-style [] {:font-weight 600})\n"
+       "(defattrs card-attrs [] {:padding \"8px\"})"))
+
+(defn- misplaced-style-calls
+  "Analyze `body` after two style declarations, and return the forms `rule` reports."
+  [rule body]
+  (->> (temp-project/run-group reagent/group {"app/views.cljs" (str style-header body)
+                                              "app/styles.cljs" styles-source})
+       :results
+       rule
+       (mapv :form)))
+
+(deftest defclass-call-in-props-slot-is-reported
+  (is (= ["[:div (row-style) \"x\"]"]
+         (misplaced-style-calls :defclass-in-props-slot "(defn row [] [:div (row-style) \"x\"])"))
+      "class name in props slot"))
+
+(deftest defclass-call-of-another-namespace-in-props-slot-is-reported
+  (is (= ["[:span.title (styles/title-style)]"]
+         (misplaced-style-calls :defclass-in-props-slot "(defn title [] [:span.title (styles/title-style)])"))
+      "alias resolves to defclass"))
+
+(deftest defclass-call-in-fragment-is-reported
+  (is (= ["[:<> (row-style)]"]
+         (misplaced-style-calls :defclass-in-props-slot "(defn row [] [:<> (row-style)])"))
+      "fragment child renders text"))
+
+(deftest defclass-in-props-slot-leaves-other-places-alone
+  (doseq [body ["(defn row [] [:div {:class (row-style)} \"x\"])"
+                "(defn row [] [:div (row-attrs) \"x\"])"
+                "(defn row [] [:div {} (row-style)])"
+                "(defn row [row-style] [:div (row-style)])"
+                "(defn row [] [row-component (row-style)])"
+                "(defn row [] [:div #_(row-style)])"
+                "(defn row [] [:div (when ok? (row-style))])"
+                "(defn row [] [:div #?(:cljs (row-style))])"
+                "(defn row [] (rf/dispatch [:select (row-style)]))"
+                "(defn row [] '[:div (row-style)])"
+                "(defclass outer [] [:div (row-style)])"]]
+    (is (empty? (misplaced-style-calls :defclass-in-props-slot body))
+        body)))
+
+(deftest defattrs-call-as-class-value-is-reported
+  (is (= ["{:class (row-attrs)}"]
+         (misplaced-style-calls :defattrs-in-class "(defn row [] [:div {:class (row-attrs)} \"x\"])"))
+      "props map as class value"))
+
+(deftest defattrs-call-as-class-value-among-other-props-is-reported
+  (is (= ["{:id \"card\" :class (styles/card-attrs)}"]
+         (misplaced-style-calls :defattrs-in-class "(defn card [] [:div {:id \"card\" :class (styles/card-attrs)}])"))
+      "alias resolves to defattrs"))
+
+(deftest defattrs-in-class-leaves-other-places-alone
+  (doseq [body ["(defn row [] [:div (row-attrs) \"x\"])"
+                "(defn row [] [:div {:class (row-style)} \"x\"])"
+                "(defn row [row-attrs] [:div {:class (row-attrs)}])"
+                "(defn row [] [:div {:class [(row-attrs)]}])"
+                "(defn row [] [:div {(row-attrs) :class}])"
+                "(defn row [] #js {:class (row-attrs)})"
+                "(defn row [] [:div {:style (row-attrs)}])"
+                "(defn row [] [:div {:class #_(row-attrs) \"a\"}])"
+                "(defn row [] (rf/dispatch [:select {:class (row-attrs)}]))"
+                "(defn row [] [row-component {:class (row-attrs)}])"
+                "(defn row [] [:div {} {:class (row-attrs)}])"
+                "(defn row [] (merge {:class (row-attrs)} props))"]]
+    (is (empty? (misplaced-style-calls :defattrs-in-class body))
+        body)))
+
+(deftest style-with-two-kinds-of-declaration-is-left-alone
+  (is (empty? (misplaced-style-calls :defclass-in-props-slot
+                                     (str "(defattrs row-style [] {:display :grid})\n"
+                                          "(defn row [] [:div (row-style)])")))
+      "name declared as defclass and defattrs"))
+
+(deftest misplaced-style-call-identity-is-the-call-site
+  (let [[finding] (->> (temp-project/run-group reagent/group
+                                               {"app/views.cljs" (str style-header "(defn row [] [:div (row-style)])")})
+                       :results
+                       :defclass-in-props-slot)]
+    (is (= {:rule :defclass-in-props-slot
+            :tag :app.views/row-style
+            :file (:file finding)
+            :form "[:div (row-style)]"}
+           (baseline/issue->identity :defclass-in-props-slot finding))
+        "identity names style and site")))

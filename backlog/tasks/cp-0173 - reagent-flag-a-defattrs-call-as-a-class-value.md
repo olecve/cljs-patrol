@@ -1,7 +1,7 @@
 ---
 id: CP-0173
 title: "reagent: flag a defattrs call as a :class value"
-status: Idea
+status: In Progress
 assignee: []
 created_date: "2026-12-22T17:00:00Z"
 labels:
