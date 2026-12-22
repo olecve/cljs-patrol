@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.0.81] - 2026-12-22
+
+* Check the def behind a style value written without a namespace by @olecve in https://github.com/olecve/cljs-patrol/pull/236
+* Leave a variable part alone when its value is reported where it is written by @olecve in https://github.com/olecve/cljs-patrol/pull/237
+* Allow style values only below listed selectors with :allow-under by @olecve in https://github.com/olecve/cljs-patrol/pull/238
+* Leave values with a listed word alone with :skip-parts by @olecve in https://github.com/olecve/cljs-patrol/pull/239
+* Thread the skip-parts comma test by @olecve in https://github.com/olecve/cljs-patrol/pull/240
+* Allow every token of a namespace with ns/* in :allow by @olecve in https://github.com/olecve/cljs-patrol/pull/241
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.80...v0.0.81
+
 ## [v0.0.80] - 2026-12-21
 
 * Report a selector in source code that reads a test id by @olecve in https://github.com/olecve/cljs-patrol/pull/235
