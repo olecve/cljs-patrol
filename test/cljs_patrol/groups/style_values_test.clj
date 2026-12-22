@@ -2170,3 +2170,45 @@
 (deftest skip-parts-tab-stays-checked
   (is (= ["\"inset\t0 0 red\""] (inset-values "(defclass ring [] {:box-shadow \"inset\t0 0 red\"})"))
       "only plain spaces separate parts of a skipped value"))
+
+(def ^:private namespace-entries
+  '[{:properties #{:box-shadow}
+     :allow #{"none" app.button-theme/*}
+     :message "Use a shadow token."}])
+
+(defn- namespace-values [source] (found-values source namespace-entries))
+
+(deftest namespace-allow-token
+  (is (empty? (namespace-values "(defclass ring [] {:box-shadow app.button-theme/primary-shadow})"))
+      "token of a listed namespace is allowed"))
+
+(deftest namespace-allow-other-namespace
+  (is (= ["app.button-theme.dark/shadow" "tokens/shadow"]
+         (namespace-values "(defclass ring [] {:box-shadow app.button-theme.dark/shadow}) (defclass b [] {:box-shadow tokens/shadow})"))
+      "token of another namespace, also a child namespace, is reported"))
+
+(deftest namespace-allow-raw-value
+  (is (= ["\"0 0 4px red\""] (namespace-values "(defclass ring [] {:box-shadow \"0 0 4px red\"})"))
+      "raw value is still reported"))
+
+(deftest namespace-allow-alias
+  (is (empty? (->> {"app/button_theme.cljs" "(ns app.button-theme) (def primary-shadow \"0 0 4px red\")"
+                    "app/parts.cljs" "(ns app.parts (:require [app.button-theme :as theme])) (def ring theme/primary-shadow)"
+                    "app/a.cljs" "(ns app.a (:require [app.parts :as parts] [spade.core :refer [defclass]])) (defclass tone [] {:box-shadow parts/ring})"}
+                   (temp-project/run-group (style-values/make-group namespace-entries))
+                   :results
+                   :unlisted-style-value))
+      "def of a token of a listed namespace is allowed"))
+
+(deftest namespace-allow-under
+  (is (= ["app.button-theme/ring"]
+         (found-values "(defclass ring [] {:box-shadow app.button-theme/ring} [:&:focus {:box-shadow app.button-theme/ring}])"
+                       '[{:properties #{:box-shadow}
+                          :allow #{"none"}
+                          :allow-under {#{:&:focus} #{app.button-theme/*}}
+                          :message "Use a shadow token."}]))
+      "namespace listed under a selector allows its tokens only there"))
+
+(deftest namespace-allow-bare-token
+  (is (empty? (namespace-values "(ns app.button-theme (:require [spade.core :refer [defclass]])) (def primary-shadow \"0 0 4px red\") (defclass ring [] {:box-shadow primary-shadow})"))
+      "token without a namespace in its own listed namespace is not followed"))

@@ -243,8 +243,9 @@ Every entry requires `:properties`, `:allow` and `:message`:
 
 - `:properties` — a non-empty set of keywords without a namespace, such as `:opacity`, `:border-radius` or
   `:--card-radius`. A keyword or string property key matches by name, with case preserved.
-- `:allow` — a set of numbers, strings and symbols with a namespace. An empty set reports every checked value that
-  `:allow-under` does not allow.
+- `:allow` — a set of numbers, strings and symbols with a namespace. `app.button-theme/*` allows every token of that
+  namespace, and not of its child namespaces, for a family of tokens such as the shadows of each button. An empty set
+  reports every checked value that `:allow-under` does not allow.
 - `:message` — a non-blank string, used as the finding's hint.
 - `:components` — optional. The components whose own props the entry also checks, for a component that passes a prop
   such as `:opacity` to its style. Either a non-empty set of symbols with a namespace, where `app.glyphs/*` names every

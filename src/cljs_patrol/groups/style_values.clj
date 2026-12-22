@@ -230,6 +230,13 @@
 
 (declare references)
 
+(defn- allowed-symbol?
+  "True when `allow` lists a token, or lists `ns/*` for the namespace of the token."
+  [allow full-name]
+  (and (qualified-symbol? full-name)
+       (or (contains? allow full-name)
+           (contains? allow (symbol (namespace full-name) "*")))))
+
 (defn- part-references [allow part]
   (let [text (items->text part)
         {:keys [variable fallback]} (variable-call part)]
@@ -241,7 +248,7 @@
       text [:raw]
       (= 1 (count part)) (let [{full-name :symbol
                                 :as item} (first part)]
-                           (when-not (or (nil? full-name) (contains? allow full-name))
+                           (when-not (or (nil? full-name) (allowed-symbol? allow full-name))
                              [item])))))
 
 (defn- element-references
@@ -743,7 +750,7 @@
   (loop [current full-name
          seen #{}]
     (cond
-      (contains? allow current) true
+      (allowed-symbol? allow current) true
       (or (nil? current) (contains? seen current)) false
       :else (recur (get aliases current) (conj seen current)))))
 
