@@ -113,8 +113,9 @@ A `defclass` returns a class name. Reagent renders a string in the props slot as
 class name and the element gets no style. The rule reports a call to a known `defclass` that is the form right after an
 HTML tag keyword, such as `:div`, `:span.title` or `:<>`. A vector that a re-frame call or effect takes, such as
 `(dispatch [:select (row-style)])`, is not an element. A call inside a reader conditional, `#_` form, quote or style
-declaration is left alone. A name with both a `defclass` and a `defattrs` is left alone. Each call is its own finding,
-so a new one is not hidden by a baseline entry for an older one.
+declaration is left alone. A name with both a `defclass` and a `defattrs` is left alone. A declaration that never runs,
+under `#_`, in a `(comment …)` form or quoted, is not counted. Each call is its own finding, keyed by its element, so a
+new one is not hidden by a baseline entry for an older one.
 
 </details>
 

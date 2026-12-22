@@ -2279,12 +2279,12 @@
         body)))
 
 (deftest defattrs-call-as-class-value-is-reported
-  (is (= ["{:class (row-attrs)}"]
+  (is (= ["[:div {:class (row-attrs)} \"x\"]"]
          (misplaced-style-calls :defattrs-in-class "(defn row [] [:div {:class (row-attrs)} \"x\"])"))
       "props map as class value"))
 
 (deftest defattrs-call-as-class-value-among-other-props-is-reported
-  (is (= ["{:id \"card\" :class (styles/card-attrs)}"]
+  (is (= ["[:div {:id \"card\" :class (styles/card-attrs)}]"]
          (misplaced-style-calls :defattrs-in-class "(defn card [] [:div {:id \"card\" :class (styles/card-attrs)}])"))
       "alias resolves to defattrs"))
 
@@ -2321,3 +2321,30 @@
             :form "[:div (row-style)]"}
            (baseline/issue->identity :defclass-in-props-slot finding))
         "identity names style and site")))
+
+(deftest two-calls-in-identical-props-maps-have-two-identities
+  (let [findings (->> (temp-project/run-group reagent/group
+                                              {"app/views.cljs" (str style-header
+                                                                     "(defn a [] [:div {:class (row-attrs)} \"a\"])\n"
+                                                                     "(defn b [] [:span {:class (row-attrs)} \"b\"])")})
+                      :results
+                      :defattrs-in-class)]
+    (is (= 2 (->> findings
+                  (map #(baseline/issue->identity :defattrs-in-class %))
+                  set
+                  count))
+        "each element keys its own finding")))
+
+(deftest function-beside-commented-defclass-is-left-alone
+  (is (empty? (misplaced-style-calls :defclass-in-props-slot
+                                     (str "(comment (defclass title [] {:a 1}))\n"
+                                          "(defn title [] {:class \"t\"})\n"
+                                          "(defn view [] [:div (title)])")))
+      "commented defclass gives no kind"))
+
+(deftest defclass-beside-discarded-defattrs-is-reported
+  (is (= ["[:div (row-style)]"]
+         (misplaced-style-calls :defclass-in-props-slot
+                                (str "#_(defattrs row-style [] {:a 1})\n"
+                                     "(defn view [] [:div (row-style)])")))
+      "discarded defattrs gives no second kind"))

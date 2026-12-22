@@ -907,10 +907,11 @@
          :dynamics []}))))
 
 (defn- style-kinds
-  "Map each style keyword to `:defclass` or `:defattrs`, when every declaration of it has that one kind."
+  "Map each style keyword to `:defclass` or `:defattrs`, when every declaration of it that runs has that one kind."
   [declarations]
   (->> declarations
        (filter #(contains? #{:defclass :defattrs} (:type %)))
+       (remove :inactive)
        (group-by :kw)
        (keep (fn [[kw decls]]
                (let [kinds (set (map :type decls))]

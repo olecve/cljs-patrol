@@ -358,7 +358,7 @@
                              :context context}
                       slot (assoc :slot slot
                                   :col col
-                                  :form (parser/source-snippet (z/up loc))))]})))))
+                                  :form (parser/source-snippet (cond-> (z/up loc) (= :class slot) z/up))))]})))))
 
 (defn- analyze* [{:keys [declarations declarations-in-run file-key usages usages-in-run reportable-file?]}]
   (let [style-decls (filter #(contains? #{:defclass :defattrs} (:type %)) declarations)
