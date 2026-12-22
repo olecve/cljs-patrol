@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.82] - 2026-12-22
+
+* Report a style call in the wrong slot of an element by @olecve in https://github.com/olecve/cljs-patrol/pull/242
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.81...v0.0.82
+
 ## [v0.0.81] - 2026-12-22
 
 * Check the def behind a style value written without a namespace by @olecve in https://github.com/olecve/cljs-patrol/pull/236
