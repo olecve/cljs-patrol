@@ -27,6 +27,15 @@
   (when (contains? #{:token :multi-line} (z/tag loc))
     (try (z/sexpr loc) (catch Exception _ nil))))
 
+(defn- literal-value?
+  "True when a form is a string, a keyword or a number, or a vector of only such forms and vectors of them."
+  [loc]
+  (case (z/tag loc)
+    :token (let [value (literal loc)]
+             (or (string? value) (keyword? value) (number? value)))
+    :vector (every? literal-value? (parser/written-child-locs loc))
+    false))
+
 (defn- raw-text [text]
   (str/trim (str/replace text #"(?i)!important\s*$" "")))
 
@@ -143,8 +152,7 @@
   [loc separator {:keys [ns-info bound?]
                   :as context}]
   (let [elements (for [element (parser/written-child-locs loc)]
-                   (or (seq (mapcat #(or (renderings % :space (assoc context :part? true)) [[{:symbol nil}]])
-                                    (results element ns-info bound?)))
+                   (or (seq (mapcat #(renderings % :space (assoc context :part? true)) (results element ns-info bound?)))
                        [[{:symbol nil}]]))
         usual (mapv first elements)
         others (for [[index choices] (map-indexed vector elements)
@@ -416,6 +424,7 @@
      :row row
      :col col
      :renderings possible
+     :literal? (literal-value? result)
      :joined? (boolean (and spade? (joins-with-spaces? result context)))}))
 
 (def ^:private space-separated
@@ -459,13 +468,11 @@
        (not-any? #(or (Character/isWhitespace ^char %) (contains? #{\, \( \)} %)) text)))
 
 (defn- skipped?
-  "True when a part of a value is one of the words of `skip-parts`, in any case.
+  "True when a part of a written value is one of the words of `skip-parts`, in any case.
 
-  Only a value whose text is known counts: a form whose text is not known, a CSS comment or an escape can change where
-  a part starts."
+  A CSS comment or an escape can change where a part starts, so a value with one is not skipped."
   [skip-parts items]
-  (and (not-any? #(and (map? %) (nil? (:symbol %))) items)
-       (not-any? #{\\} items)
+  (and (not-any? #{\\} items)
        (not (str/includes? (apply str (filter char? items)) "/*"))
        (some #(contains? skip-parts (some-> (items->text %) lower-case))
              (split-items items #(or (blank-item? %) (= :space %) (= :comma %))))))
@@ -476,11 +483,12 @@
   A property without an entry has no list, so only the commas count. A value with a word of `:skip-parts` has no
   references."
   [{:keys [skip-parts]
-    :as entry} heads property possible]
+    :as entry} heads property {:keys [renderings literal?]}]
   (cond-> (into #{}
                 (when entry
-                  (mapcat #(when-not (skipped? skip-parts %) (references (allowed-at entry heads) %)) possible)))
-    (and (contains? space-separated property) (some #(some #{:comma} %) possible))
+                  (mapcat #(when-not (and literal? (skipped? skip-parts %)) (references (allowed-at entry heads) %))
+                          renderings)))
+    (and (contains? space-separated property) (some #(some #{:comma} %) renderings))
     (conj :comma)))
 
 (defn- findings
@@ -493,7 +501,7 @@
               entry (get entries property)]
         :when (or entry (contains? space-separated property))
         found (read-values part context)
-        :when (or (seq (problems entry (:heads found) property (:renderings found))) (:joined? found))]
+        :when (or (seq (problems entry (:heads found) property found)) (:joined? found))]
     (assoc found :entry entry :property property)))
 
 (defn- variables
@@ -771,9 +779,8 @@
            seen #{}
            reported []]
       (if-let [{:keys [entry property heads]
-                possible :renderings
                 :as current} (peek pending)]
-        (let [needed (problems entry heads property possible)
+        (let [needed (problems entry heads property current)
               unlisted? (some #(reported? (allowed-at entry heads) %) needed)
               followed (->> needed
                             (keep #(cond
@@ -789,7 +796,7 @@
                  (cond-> reported
                    unlisted? (conj (assoc current :hint (:message entry)))
                    (contains? needed :comma) (conj (assoc current :type :comma-joined-value)))))
-        (map #(dissoc % :entry :property :renderings :joined? :heads) reported)))))
+        (map #(dissoc % :entry :property :renderings :joined? :heads :literal?) reported)))))
 
 (defn- joined-findings
   "Return a finding for each value in a Spade declaration that `str` joins with spaces, for the checked properties."
@@ -799,7 +806,7 @@
         :when (and joined? (contains? checked kw))]
     (-> finding
         (assoc :type :str-joined-value)
-        (dissoc :entry :property :renderings :joined? :heads))))
+        (dissoc :entry :property :renderings :joined? :heads :literal?))))
 
 (defn- merge-findings
   "Return one finding for the findings at one place, with the hint of each list that the value is not on."

@@ -1991,8 +1991,8 @@
       "word must be a whole part"))
 
 (deftest skip-parts-str-call
-  (is (empty? (inset-values "(defclass ring [] {:box-shadow (str \"inset 0 0 0 1px \" tokens/ink)})"))
-      "word in the text of a str call counts"))
+  (is (= ["(str \"inset 0 0 0 1px \" tokens/ink)"] (inset-values "(defclass ring [] {:box-shadow (str \"inset 0 0 0 1px \" tokens/ink)})"))
+      "str call is not a written value, since a token can hold any text"))
 
 (deftest skip-parts-garden-vector
   (is (empty? (inset-values "(defclass ring [] {:box-shadow [[:inset 0 0 0 \"1px\" \"red\"]]})"))
@@ -2124,3 +2124,26 @@
                          :allow #{0}
                          :message "Use a radius token."}]))
       "known branch is still reported once"))
+
+(deftest skip-parts-conditional-element
+  (is (= ["[[(when p :inset) 0 0 \"red\"]]"] (inset-values "(defclass ring [p] {:box-shadow [[(when p :inset) 0 0 \"red\"]]})"))
+      "vector with a branch is not a written value"))
+
+(deftest skip-parts-symbol-in-vector
+  (is (= ["[[:inset offset 0 \"red\"]]"] (inset-values "(defclass ring [offset] {:box-shadow [[:inset offset 0 \"red\"]]})"))
+      "vector with a symbol is not a written value"))
+
+(deftest skip-parts-keyword-value
+  (is (empty? (found-values "(defclass ring [] {:box-shadow :inset})" (assoc-in inset-entries [0 :allow] #{})))
+      "keyword is a written value"))
+
+(deftest skip-parts-number-in-vector
+  (is (empty? (inset-values "(defclass ring [] {:box-shadow [[:inset 0 0 0 1 \"red\"]]})"))
+      "vector of strings, keywords and numbers is a written value"))
+
+(deftest vector-with-unknown-branch-matches-whole-value
+  (is (empty? (found-values "(defclass pad [p x] {:--gap \"0\" :padding [[(if p 0 x) \"2px\" \"var(--gap)\"]]})"
+                            [{:properties #{:padding}
+                              :allow #{"0 2px var(--gap)" 0}
+                              :message "Use a spacing token."}]))
+      "branch that is not known adds no rendering"))
