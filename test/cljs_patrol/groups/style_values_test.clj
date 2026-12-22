@@ -1968,3 +1968,204 @@
 (deftest allow-under-list-argument
   (is (empty? (focus-values "(defclass field [] (list [:&:focus {:box-shadow :none}]))"))
       "block in a list keeps its selector"))
+
+(def ^:private inset-entries
+  '[{:properties #{:box-shadow}
+     :allow #{"none" app.tokens/shadow-s}
+     :skip-parts #{"inset"}
+     :message "Use an app.tokens/shadow-* token."}])
+
+(defn- inset-values [source] (found-values source inset-entries))
+
+(deftest skip-parts-string
+  (is (empty? (inset-values "(defclass ring [] {:box-shadow \"inset 0 0 0 1px red\"})"))
+      "value with a listed word is left alone"))
+
+(deftest skip-parts-any-case
+  (is (empty? (found-values "(defclass ring [] {:box-shadow \"INSET 0 0 0 1px red\"})"
+                            (assoc-in inset-entries [0 :skip-parts] #{"Inset"})))
+      "word matches in any case"))
+
+(deftest skip-parts-word-inside-part
+  (is (= ["\"0 0 0 1px insetish\""] (inset-values "(defclass ring [] {:box-shadow \"0 0 0 1px insetish\"})"))
+      "word must be a whole part"))
+
+(deftest skip-parts-str-call
+  (is (= ["(str \"inset 0 0 0 1px \" tokens/ink)"] (inset-values "(defclass ring [] {:box-shadow (str \"inset 0 0 0 1px \" tokens/ink)})"))
+      "str call is not a written value, since a token can hold any text"))
+
+(deftest skip-parts-garden-vector
+  (is (empty? (inset-values "(defclass ring [] {:box-shadow [[:inset 0 0 0 \"1px\" \"red\"]]})"))
+      "element of a Garden vector counts"))
+
+(deftest skip-parts-later-layer
+  (is (empty? (inset-values "(defclass ring [] {:box-shadow \"0 0 2px red, inset 0 0 0 1px red\"})"))
+      "word in any layer leaves the value alone"))
+
+(deftest skip-parts-after-garden-comma
+  (is (empty? (inset-values "(defclass ring [] {:box-shadow [[0 0 \"red\"] [:inset 0 0 \"red\"]]})"))
+      "word right after a Garden comma is a part"))
+
+(deftest skip-parts-variable-not-followed
+  (is (empty? (inset-values "(defclass ring [] {:--ring \"red\" :box-shadow \"inset 0 0 0 1px var(--ring)\"})"))
+      "variable of a skipped value is not followed"))
+
+(deftest skip-parts-variable-value
+  (is (empty? (inset-values "(defclass ring [] {:--ring \"inset 0 0 0 1px red\" :box-shadow \"var(--ring)\"})"))
+      "value of a variable with a listed word is left alone"))
+
+(deftest skip-parts-one-branch
+  (is (= ["\"0 2px 4px red\""]
+         (inset-values "(defclass ring [p] {:box-shadow (if p \"inset 0 0 1px red\" \"0 2px 4px red\")})"))
+      "other branch is still checked"))
+
+(deftest skip-parts-keeps-comma-check
+  (is (= [["[\"inset\" 0]"]]
+         (mapv (juxt :value)
+               (:comma-joined-value (results-by-rule "(defclass ring [] {:padding [\"inset\" 0]})"
+                                                     [{:properties #{:padding}
+                                                       :allow #{0}
+                                                       :skip-parts #{"inset"}
+                                                       :message "Use a spacing token."}]))))
+      "comma rule does not read the list"))
+
+(deftest skip-parts-must-be-words
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
+                        (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{"inset 0"})))
+      "invalid config is reported"))
+
+(deftest skip-parts-must-be-strings
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
+                        (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{:inset})))
+      "invalid config is reported"))
+
+(deftest skip-parts-must-not-be-empty
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
+                        (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{})))
+      "invalid config is reported"))
+
+(deftest skip-parts-must-be-set
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
+                        (style-values/make-group (assoc-in inset-entries [0 :skip-parts] ["inset"])))
+      "invalid config is reported"))
+
+(deftest skip-parts-word-inside-parentheses
+  (is (= ["\"var(--x, 0 inset 0)\"" "\"blur(0 inset 0)\""]
+         (concat (inset-values "(defclass ring [] {:box-shadow \"var(--x, 0 inset 0)\"})")
+                 (inset-values "(defclass ring [] {:box-shadow \"blur(0 inset 0)\"})")))
+      "word inside parentheses is not a part"))
+
+(deftest skip-parts-word-inside-quotes
+  (is (= ["\"'x inset y'\""] (inset-values "(defclass ring [] {:box-shadow \"'x inset y'\"})"))
+      "word inside quotes is not a part"))
+
+(deftest skip-parts-word-after-literal-comma
+  (is (= ["\"0 0 red,inset 0 0 blue\""] (inset-values "(defclass ring [] {:box-shadow \"0 0 red,inset 0 0 blue\"})"))
+      "word joined to a comma is not a part"))
+
+(deftest skip-parts-def-value
+  (is (empty? (inset-values "(def ring \"inset 0 0 red\") (defclass chip [] {:box-shadow ring})"))
+      "value of a def with a listed word is left alone"))
+
+(deftest skip-parts-variable-not-followed-when-rest-allowed
+  (is (empty? (found-values "(defclass ring [] {:--ring \"red\" :box-shadow \"inset var(--ring)\"})"
+                            (assoc-in inset-entries [0 :allow] #{"inset"})))
+      "variable of a skipped value is not followed although no part is raw"))
+
+(deftest skip-parts-in-any-locale
+  (let [default (java.util.Locale/getDefault)]
+    (try
+      (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr"))
+      (is (empty? (inset-values "(defclass ring [] {:box-shadow \"INSET 0 0 red\"})"))
+          "case is matched the same way in every locale")
+      (finally (java.util.Locale/setDefault default)))))
+
+(deftest skip-parts-must-not-hold-unicode-space
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
+                        (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{"a\u2003b"})))
+      "invalid config is reported"))
+
+(deftest skip-parts-must-not-be-blank
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
+                        (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{""})))
+      "invalid config is reported"))
+
+(deftest skip-parts-must-not-hold-comma-or-parenthesis
+  (is (= [true true true]
+         (for [word ["a,b" "a(" "b)"]]
+           (try (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{word}))
+                false
+                (catch clojure.lang.ExceptionInfo e
+                  (str/includes? (ex-message e) ":skip-parts must be")))))
+      "invalid config is reported"))
+
+(deftest skip-parts-branch-with-local
+  (is (= ["[[(if ring? :inset offset) 0 \"red\"]]"]
+         (inset-values "(defclass ring [ring? offset] {:box-shadow [[(if ring? :inset offset) 0 \"red\"]]})"))
+      "branch that is not known keeps the value checked"))
+
+(deftest skip-parts-unknown-form
+  (is (= ["(str (str \"var(--shadow,\") \" inset 0 0 red)\")"]
+         (inset-values "(defclass ring [] {:box-shadow (str (str \"var(--shadow,\") \" inset 0 0 red)\")})"))
+      "form whose text is not known keeps the value checked"))
+
+(deftest skip-parts-css-comment
+  (is (= ["\"0 2px 4px red /* inset */\""] (inset-values "(defclass ring [] {:box-shadow \"0 2px 4px red /* inset */\"})"))
+      "word in a CSS comment is not a part"))
+
+(deftest skip-parts-escape
+  (is (= ["\"\\\\41 inset\""] (inset-values "(defclass ring [] {:box-shadow \"\\\\41 inset\"})"))
+      "escape can join the next part"))
+
+(deftest unknown-branch-in-vector-adds-no-finding
+  (is (= ["[[(if p \"5px\" size) 0]]"]
+         (found-values "(defclass corner [p size] {:border-radius [[(if p \"5px\" size) 0]]})"
+                       [{:properties #{:border-radius}
+                         :allow #{0}
+                         :message "Use a radius token."}]))
+      "known branch is still reported once"))
+
+(deftest skip-parts-conditional-element
+  (is (= ["[[(when p :inset) 0 0 \"red\"]]"] (inset-values "(defclass ring [p] {:box-shadow [[(when p :inset) 0 0 \"red\"]]})"))
+      "vector with a branch is not a written value"))
+
+(deftest skip-parts-symbol-in-vector
+  (is (= ["[[:inset offset 0 \"red\"]]"] (inset-values "(defclass ring [offset] {:box-shadow [[:inset offset 0 \"red\"]]})"))
+      "vector with a symbol is not a written value"))
+
+(deftest skip-parts-keyword-value
+  (is (empty? (found-values "(defclass ring [] {:box-shadow :inset})" (assoc-in inset-entries [0 :allow] #{})))
+      "keyword is a written value"))
+
+(deftest skip-parts-number-in-vector
+  (is (empty? (inset-values "(defclass ring [] {:box-shadow [[:inset 0 0 0 1 \"red\"]]})"))
+      "vector of strings, keywords and numbers is a written value"))
+
+(deftest vector-with-unknown-branch-matches-whole-value
+  (is (empty? (found-values "(defclass pad [p x] {:--gap \"0\" :padding [[(if p 0 x) \"2px\" \"var(--gap)\"]]})"
+                            [{:properties #{:padding}
+                              :allow #{"0 2px var(--gap)" 0}
+                              :message "Use a spacing token."}]))
+      "branch that is not known adds no rendering"))
+
+(deftest skip-parts-important-in-vector
+  (is (= ["[[\"inset!important\" 0 \"red\"]]"] (inset-values "(defclass ring [] {:box-shadow [[\"inset!important\" 0 \"red\"]]})"))
+      "word joined to !important is not a part"))
+
+(deftest skip-parts-unicode-space
+  (is (= ["\"0 0 red\u1680inset\""] (inset-values "(defclass ring [] {:box-shadow \"0 0 red\u1680inset\"})"))
+      "space outside ASCII is part of a name in CSS"))
+
+(deftest skip-parts-keyword-with-important
+  (is (= ["[[:inset!important 0 \"red\"]]"] (inset-values "(defclass ring [] {:box-shadow [[:inset!important 0 \"red\"]]})"))
+      "keyword joined to !important is not a part"))
+
+(deftest skip-parts-control-characters
+  (is (= ["\"0 inset\u0000 red\"" "\"0 red\u000Binset 0\""]
+         (concat (inset-values "(defclass ring [] {:box-shadow \"0 inset\u0000 red\"})")
+                 (inset-values "(defclass ring [] {:box-shadow \"0 red\u000Binset 0\"})")))
+      "value with a control character stays checked"))
+
+(deftest skip-parts-tab-stays-checked
+  (is (= ["\"inset\t0 0 red\""] (inset-values "(defclass ring [] {:box-shadow \"inset\t0 0 red\"})"))
+      "only plain spaces separate parts of a skipped value"))

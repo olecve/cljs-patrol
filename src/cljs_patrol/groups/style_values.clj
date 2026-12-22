@@ -27,6 +27,25 @@
   (when (contains? #{:token :multi-line} (z/tag loc))
     (try (z/sexpr loc) (catch Exception _ nil))))
 
+(defn- plain-text?
+  "True when text has only ASCII letters, digits, spaces and the characters `.-#%(),`."
+  [text]
+  (boolean (re-matches #"[A-Za-z0-9 .#%(),-]*" text)))
+
+(defn- literal-value?
+  "True when a form is a number, a string or keyword of [[plain-text?]], or a vector of only such forms.
+
+  A vector can hold such vectors too. Other characters can change where a part starts: an escape, a comment, `!important` that the reader drops, or a space
+  that CSS reads as a letter."
+  [loc]
+  (case (z/tag loc)
+    :token (let [value (literal loc)]
+             (or (number? value)
+                 (and (string? value) (plain-text? value))
+                 (and (keyword? value) (plain-text? (name value)))))
+    :vector (every? literal-value? (parser/written-child-locs loc))
+    false))
+
 (defn- raw-text [text]
   (str/trim (str/replace text #"(?i)!important\s*$" "")))
 
@@ -415,6 +434,7 @@
      :row row
      :col col
      :renderings possible
+     :literal? (literal-value? result)
      :joined? (boolean (and spade? (joins-with-spaces? result context)))}))
 
 (def ^:private space-separated
@@ -445,13 +465,36 @@
               value values]
           value)))
 
+(defn- lower-case
+  "Lower the case of text the same way on every machine, whatever its locale."
+  [^String text]
+  (.toLowerCase text java.util.Locale/ROOT))
+
+(defn- skip-word?
+  "True when text can be a part of a value: not blank, and without whitespace, commas or parentheses."
+  [text]
+  (and (string? text)
+       (seq text)
+       (not-any? #(or (Character/isWhitespace ^char %) (contains? #{\, \( \)} %)) text)))
+
+(defn- skipped?
+  "True when a part of a written value is one of the words of `skip-parts`, in any case."
+  [skip-parts items]
+  (some #(contains? skip-parts (some-> (items->text %) lower-case))
+        (split-items items #(or (blank-item? %) (= :space %) (= :comma %)))))
+
 (defn- problems
   "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake.
 
-  A property without an entry has no list, so only the commas count."
-  [entry heads property possible]
-  (cond-> (into #{} (when entry (mapcat #(references (allowed-at entry heads) %) possible)))
-    (and (contains? space-separated property) (some #(some #{:comma} %) possible))
+  A property without an entry has no list, so only the commas count. A value with a word of `:skip-parts` has no
+  references."
+  [{:keys [skip-parts]
+    :as entry} heads property {:keys [renderings literal?]}]
+  (cond-> (into #{}
+                (when entry
+                  (mapcat #(when-not (and literal? (skipped? skip-parts %)) (references (allowed-at entry heads) %))
+                          renderings)))
+    (and (contains? space-separated property) (some #(some #{:comma} %) renderings))
     (conj :comma)))
 
 (defn- findings
@@ -464,7 +507,7 @@
               entry (get entries property)]
         :when (or entry (contains? space-separated property))
         found (read-values part context)
-        :when (or (seq (problems entry (:heads found) property (:renderings found))) (:joined? found))]
+        :when (or (seq (problems entry (:heads found) property found)) (:joined? found))]
     (assoc found :entry entry :property property)))
 
 (defn- variables
@@ -742,9 +785,8 @@
            seen #{}
            reported []]
       (if-let [{:keys [entry property heads]
-                possible :renderings
                 :as current} (peek pending)]
-        (let [needed (problems entry heads property possible)
+        (let [needed (problems entry heads property current)
               unlisted? (some #(reported? (allowed-at entry heads) %) needed)
               followed (->> needed
                             (keep #(cond
@@ -760,7 +802,7 @@
                  (cond-> reported
                    unlisted? (conj (assoc current :hint (:message entry)))
                    (contains? needed :comma) (conj (assoc current :type :comma-joined-value)))))
-        (map #(dissoc % :entry :property :renderings :joined? :heads) reported)))))
+        (map #(dissoc % :entry :property :renderings :joined? :heads :literal?) reported)))))
 
 (defn- joined-findings
   "Return a finding for each value in a Spade declaration that `str` joins with spaces, for the checked properties."
@@ -770,7 +812,7 @@
         :when (and joined? (contains? checked kw))]
     (-> finding
         (assoc :type :str-joined-value)
-        (dissoc :entry :property :renderings :joined? :heads))))
+        (dissoc :entry :property :renderings :joined? :heads :literal?))))
 
 (defn- merge-findings
   "Return one finding for the findings at one place, with the hint of each list that the value is not on."
@@ -846,9 +888,9 @@
 (defn- read-entry [entry]
   (when-not (map? entry)
     (invalid-config "entry must be a map" entry))
-  (when-let [unknown (->> entry keys (remove #{:properties :allow :allow-under :components :nested-props :message}) seq)]
+  (when-let [unknown (->> entry keys (remove #{:properties :allow :allow-under :skip-parts :components :nested-props :message}) seq)]
     (invalid-config (str "entry has unknown keys " (str/join ", " unknown)) entry))
-  (let [{:keys [properties allow allow-under components nested-props message]} entry
+  (let [{:keys [properties allow allow-under skip-parts components nested-props message]} entry
         allowed-value? #(or (number? %) (string? %) (qualified-symbol? %))]
     (when-not (and (set? properties) (seq properties) (every? simple-keyword? properties))
       (invalid-config ":properties must be a non-empty set of keywords without a namespace" entry))
@@ -868,6 +910,11 @@
       (invalid-config (str ":allow-under must be a non-empty map from non-empty sets of selectors, keywords without a namespace or strings, "
                            "to non-empty sets of numbers, strings and symbols with a namespace")
                       entry))
+    (when-not (or (not (contains? entry :skip-parts))
+                  (and (set? skip-parts)
+                       (seq skip-parts)
+                       (every? skip-word? skip-parts)))
+      (invalid-config ":skip-parts must be a non-empty set of words, strings without spaces, commas or parentheses" entry))
     (when-not (or (not (contains? entry :components))
                   (= :all components)
                   (and (set? components) (seq components) (every? qualified-symbol? components)))
@@ -878,7 +925,9 @@
     (when-not (and (string? message) (not (str/blank? message)))
       (invalid-config ":message must be a non-blank string" entry))
     (let [read-allow (fn [values] (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) values))]
-      (cond-> (assoc entry :allow (read-allow allow))
+      (cond-> (assoc entry
+                     :allow (read-allow allow)
+                     :skip-parts (into #{} (map lower-case) skip-parts))
         allow-under (assoc :allow-under (apply merge-with
                                                into
                                                (for [[selectors values] allow-under]
