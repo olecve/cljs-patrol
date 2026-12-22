@@ -2155,3 +2155,17 @@
 (deftest skip-parts-unicode-space
   (is (= ["\"0 0 red\u1680inset\""] (inset-values "(defclass ring [] {:box-shadow \"0 0 red\u1680inset\"})"))
       "space outside ASCII is part of a name in CSS"))
+
+(deftest skip-parts-keyword-with-important
+  (is (= ["[[:inset!important 0 \"red\"]]"] (inset-values "(defclass ring [] {:box-shadow [[:inset!important 0 \"red\"]]})"))
+      "keyword joined to !important is not a part"))
+
+(deftest skip-parts-control-characters
+  (is (= ["\"0 inset\u0000 red\"" "\"0 red\u000Binset 0\""]
+         (concat (inset-values "(defclass ring [] {:box-shadow \"0 inset\u0000 red\"})")
+                 (inset-values "(defclass ring [] {:box-shadow \"0 red\u000Binset 0\"})")))
+      "value with a control character stays checked"))
+
+(deftest skip-parts-tab-stays-checked
+  (is (= ["\"inset\t0 0 red\""] (inset-values "(defclass ring [] {:box-shadow \"inset\t0 0 red\"})"))
+      "only plain spaces separate parts of a skipped value"))

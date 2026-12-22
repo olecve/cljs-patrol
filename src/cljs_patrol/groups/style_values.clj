@@ -27,16 +27,22 @@
   (when (contains? #{:token :multi-line} (z/tag loc))
     (try (z/sexpr loc) (catch Exception _ nil))))
 
-(defn- literal-value?
-  "True when a form is a string without `!`, a keyword or a number, or a vector of only such forms and vectors of them.
+(defn- plain-text?
+  "True when text has only ASCII letters, digits, spaces and the characters `.-#%(),`."
+  [text]
+  (boolean (re-matches #"[A-Za-z0-9 .#%(),-]*" text)))
 
-  The reader drops a trailing `!important`, which can join a word to the next part."
+(defn- literal-value?
+  "True when a form is a number, a string or keyword of [[plain-text?]], or a vector of only such forms.
+
+  A vector can hold such vectors too. Other characters can change where a part starts: an escape, a comment, `!important` that the reader drops, or a space
+  that CSS reads as a letter."
   [loc]
   (case (z/tag loc)
     :token (let [value (literal loc)]
-             (or (and (string? value) (not (str/includes? value "!")))
-                 (keyword? value)
-                 (number? value)))
+             (or (number? value)
+                 (and (string? value) (plain-text? value))
+                 (and (keyword? value) (plain-text? (name value)))))
     :vector (every? literal-value? (parser/written-child-locs loc))
     false))
 
@@ -472,16 +478,10 @@
        (not-any? #(or (Character/isWhitespace ^char %) (contains? #{\, \( \)} %)) text)))
 
 (defn- skipped?
-  "True when a part of a written value is one of the words of `skip-parts`, in any case.
-
-  A CSS comment, an escape or a character outside ASCII, such as a space that CSS reads as a letter, can change where a
-  part starts, so a value with one is not skipped."
+  "True when a part of a written value is one of the words of `skip-parts`, in any case."
   [skip-parts items]
-  (and (not-any? #{\\} items)
-       (every? #(or (not (char? %)) (< (int %) 128)) items)
-       (not (str/includes? (apply str (filter char? items)) "/*"))
-       (some #(contains? skip-parts (some-> (items->text %) lower-case))
-             (split-items items #(or (blank-item? %) (= :space %) (= :comma %))))))
+  (some #(contains? skip-parts (some-> (items->text %) lower-case))
+        (split-items items #(or (blank-item? %) (= :space %) (= :comma %)))))
 
 (defn- problems
   "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake.
