@@ -292,6 +292,23 @@ Every entry requires `:properties`, `:allow` and `:message`:
    {:box-shadow :none}])
 ```
 
+- `:skip-parts` — optional. A non-empty set of words, strings without spaces, commas or parentheses. A value with one of
+  the words as a whole part, in any case, is left alone, and its variables are not followed. The words count also in a
+  later shadow after a comma and in the value of a variable or a `def`. Use it for a value that no token covers, such as
+  an inset ring. [`comma-joined-value`](#comma-joined-value) still checks the value.
+
+```clojure
+;; config {:style-values [{:properties #{:box-shadow} :allow #{"none" app.tokens/shadow-s} :skip-parts #{"inset"} :message "Use an app.tokens/shadow-* token."}]}
+
+;; left alone: an inset ring
+(defclass chip []
+  {:box-shadow "inset 0 0 0 1px var(--chip-ring-color)"})
+
+;; flagged: a raw outer shadow
+(defclass card []
+  {:box-shadow "0 2px 4px rgba(0,0,0,0.1)"})
+```
+
 Any other shape stops the run with a message that names it: a list instead of the vector, an entry that is not a map, an
 unknown or missing key, a namespaced property keyword, a symbol without a namespace, or a property named in two entries.
 

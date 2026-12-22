@@ -445,12 +445,22 @@
               value values]
           value)))
 
+(defn- skipped?
+  "True when a part of a value is one of the words of `skip-parts`, in any case."
+  [skip-parts items]
+  (some #(contains? skip-parts (some-> (items->text %) str/lower-case))
+        (split-items items #(or (blank-item? %) (= :space %) (= :comma %)))))
+
 (defn- problems
   "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake.
 
-  A property without an entry has no list, so only the commas count."
-  [entry heads property possible]
-  (cond-> (into #{} (when entry (mapcat #(references (allowed-at entry heads) %) possible)))
+  A property without an entry has no list, so only the commas count. A value with a word of `:skip-parts` has no
+  references."
+  [{:keys [skip-parts]
+    :as entry} heads property possible]
+  (cond-> (into #{}
+                (when entry
+                  (mapcat #(when-not (skipped? skip-parts %) (references (allowed-at entry heads) %)) possible)))
     (and (contains? space-separated property) (some #(some #{:comma} %) possible))
     (conj :comma)))
 
@@ -846,9 +856,9 @@
 (defn- read-entry [entry]
   (when-not (map? entry)
     (invalid-config "entry must be a map" entry))
-  (when-let [unknown (->> entry keys (remove #{:properties :allow :allow-under :components :nested-props :message}) seq)]
+  (when-let [unknown (->> entry keys (remove #{:properties :allow :allow-under :skip-parts :components :nested-props :message}) seq)]
     (invalid-config (str "entry has unknown keys " (str/join ", " unknown)) entry))
-  (let [{:keys [properties allow allow-under components nested-props message]} entry
+  (let [{:keys [properties allow allow-under skip-parts components nested-props message]} entry
         allowed-value? #(or (number? %) (string? %) (qualified-symbol? %))]
     (when-not (and (set? properties) (seq properties) (every? simple-keyword? properties))
       (invalid-config ":properties must be a non-empty set of keywords without a namespace" entry))
@@ -868,6 +878,11 @@
       (invalid-config (str ":allow-under must be a non-empty map from non-empty sets of selectors, keywords without a namespace or strings, "
                            "to non-empty sets of numbers, strings and symbols with a namespace")
                       entry))
+    (when-not (or (not (contains? entry :skip-parts))
+                  (and (set? skip-parts)
+                       (seq skip-parts)
+                       (every? #(and (string? %) (re-matches #"[^\s,()]+" %)) skip-parts)))
+      (invalid-config ":skip-parts must be a non-empty set of words, strings without spaces, commas or parentheses" entry))
     (when-not (or (not (contains? entry :components))
                   (= :all components)
                   (and (set? components) (seq components) (every? qualified-symbol? components)))
@@ -878,7 +893,9 @@
     (when-not (and (string? message) (not (str/blank? message)))
       (invalid-config ":message must be a non-blank string" entry))
     (let [read-allow (fn [values] (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) values))]
-      (cond-> (assoc entry :allow (read-allow allow))
+      (cond-> (assoc entry
+                     :allow (read-allow allow)
+                     :skip-parts (into #{} (map str/lower-case) skip-parts))
         allow-under (assoc :allow-under (apply merge-with
                                                into
                                                (for [[selectors values] allow-under]
