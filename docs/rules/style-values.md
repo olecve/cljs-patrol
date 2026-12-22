@@ -292,10 +292,12 @@ Every entry requires `:properties`, `:allow` and `:message`:
    {:box-shadow :none}])
 ```
 
-- `:skip-parts` — optional. A non-empty set of words, strings without spaces, commas or parentheses. A value with one of
-  the words as a whole part, in any case, is left alone, and its variables are not followed. The words count also in a
-  later shadow after a comma and in the value of a variable or a `def`. Use it for a value that no token covers, such as
-  an inset ring. [`comma-joined-value`](#comma-joined-value) still checks the value.
+- `:skip-parts` — optional. A non-empty set of words, strings without whitespace, commas or parentheses. A value with
+  one of the words as a whole part, in any case, is left alone, and its variables are not followed, so no rule checks
+  their values. A part is text between spaces or Garden separators, outside parentheses and quotes, so `"red,inset"` and
+  `"blur(0 inset 0)"` do not count. The words count also in the value of a variable or a `def`. Use it for a value that
+  no token covers, such as an inset ring. [`comma-joined-value`](#comma-joined-value) and
+  [`str-joined-value`](#str-joined-value) still check the value itself.
 
 ```clojure
 ;; config {:style-values [{:properties #{:box-shadow} :allow #{"none" app.tokens/shadow-s} :skip-parts #{"inset"} :message "Use an app.tokens/shadow-* token."}]}

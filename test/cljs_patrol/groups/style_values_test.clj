@@ -2048,3 +2048,53 @@
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
                         (style-values/make-group (assoc-in inset-entries [0 :skip-parts] ["inset"])))
       "invalid config is reported"))
+
+(deftest skip-parts-word-inside-parentheses
+  (is (= ["\"var(--x, 0 inset 0)\"" "\"blur(0 inset 0)\""]
+         (concat (inset-values "(defclass ring [] {:box-shadow \"var(--x, 0 inset 0)\"})")
+                 (inset-values "(defclass ring [] {:box-shadow \"blur(0 inset 0)\"})")))
+      "word inside parentheses is not a part"))
+
+(deftest skip-parts-word-inside-quotes
+  (is (= ["\"'x inset y'\""] (inset-values "(defclass ring [] {:box-shadow \"'x inset y'\"})"))
+      "word inside quotes is not a part"))
+
+(deftest skip-parts-word-after-literal-comma
+  (is (= ["\"0 0 red,inset 0 0 blue\""] (inset-values "(defclass ring [] {:box-shadow \"0 0 red,inset 0 0 blue\"})"))
+      "word joined to a comma is not a part"))
+
+(deftest skip-parts-def-value
+  (is (empty? (inset-values "(def ring \"inset 0 0 red\") (defclass chip [] {:box-shadow ring})"))
+      "value of a def with a listed word is left alone"))
+
+(deftest skip-parts-variable-not-followed-when-rest-allowed
+  (is (empty? (found-values "(defclass ring [] {:--ring \"red\" :box-shadow \"inset var(--ring)\"})"
+                            (assoc-in inset-entries [0 :allow] #{"inset"})))
+      "variable of a skipped value is not followed although no part is raw"))
+
+(deftest skip-parts-in-any-locale
+  (let [default (java.util.Locale/getDefault)]
+    (try
+      (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr"))
+      (is (empty? (inset-values "(defclass ring [] {:box-shadow \"INSET 0 0 red\"})"))
+          "case is matched the same way in every locale")
+      (finally (java.util.Locale/setDefault default)))))
+
+(deftest skip-parts-must-not-hold-unicode-space
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
+                        (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{"a\u2003b"})))
+      "invalid config is reported"))
+
+(deftest skip-parts-must-not-be-blank
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":skip-parts must be"
+                        (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{""})))
+      "invalid config is reported"))
+
+(deftest skip-parts-must-not-hold-comma-or-parenthesis
+  (is (= [true true true]
+         (for [word ["a,b" "a(" "b)"]]
+           (try (style-values/make-group (assoc-in inset-entries [0 :skip-parts] #{word}))
+                false
+                (catch clojure.lang.ExceptionInfo e
+                  (str/includes? (ex-message e) ":skip-parts must be")))))
+      "invalid config is reported"))

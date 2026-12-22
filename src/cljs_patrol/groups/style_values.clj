@@ -445,10 +445,22 @@
               value values]
           value)))
 
+(defn- lower-case
+  "Lower the case of text the same way on every machine, whatever its locale."
+  [^String text]
+  (.toLowerCase text java.util.Locale/ROOT))
+
+(defn- skip-word?
+  "True when text can be a part of a value: not blank, and without whitespace, commas or parentheses."
+  [text]
+  (and (string? text)
+       (seq text)
+       (not-any? #(or (Character/isWhitespace ^char %) (contains? #{\, \( \)} %)) text)))
+
 (defn- skipped?
   "True when a part of a value is one of the words of `skip-parts`, in any case."
   [skip-parts items]
-  (some #(contains? skip-parts (some-> (items->text %) str/lower-case))
+  (some #(contains? skip-parts (some-> (items->text %) lower-case))
         (split-items items #(or (blank-item? %) (= :space %) (= :comma %)))))
 
 (defn- problems
@@ -881,7 +893,7 @@
     (when-not (or (not (contains? entry :skip-parts))
                   (and (set? skip-parts)
                        (seq skip-parts)
-                       (every? #(and (string? %) (re-matches #"[^\s,()]+" %)) skip-parts)))
+                       (every? skip-word? skip-parts)))
       (invalid-config ":skip-parts must be a non-empty set of words, strings without spaces, commas or parentheses" entry))
     (when-not (or (not (contains? entry :components))
                   (= :all components)
@@ -895,7 +907,7 @@
     (let [read-allow (fn [values] (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) values))]
       (cond-> (assoc entry
                      :allow (read-allow allow)
-                     :skip-parts (into #{} (map str/lower-case) skip-parts))
+                     :skip-parts (into #{} (map lower-case) skip-parts))
         allow-under (assoc :allow-under (apply merge-with
                                                into
                                                (for [[selectors values] allow-under]
