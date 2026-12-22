@@ -906,8 +906,35 @@
          :usages []
          :dynamics []}))))
 
-(defn- analyze* [{:keys [declarations usages usages-in-run]}]
+(defn- style-kinds
+  "Map each style keyword to `:defclass` or `:defattrs`, when every declaration of it that runs has that one kind."
+  [declarations]
+  (->> declarations
+       (filter #(contains? #{:defclass :defattrs} (:type %)))
+       (remove :inactive)
+       (group-by :kw)
+       (keep (fn [[kw decls]]
+               (let [kinds (set (map :type decls))]
+                 (when (= 1 (count kinds))
+                   [kw (first kinds)]))))
+       (into {})))
+
+(defn- misplaced-style-calls
+  "Return the calls in `usages` in `slot` whose style has `kind`, one finding each, as `rule`."
+  [usages kw->kind slot kind rule]
+  (->> usages
+       (filter #(and (= :style-call (:type %))
+                     (= slot (:slot %))
+                     (= kind (kw->kind (:kw %)))))
+       (map #(-> (select-keys % [:kw :file :row :col :form])
+                 (assoc :type rule)))
+       (parser/distinct-by (juxt :file :row :col))
+       (sort-by (juxt :file :row :col))
+       vec))
+
+(defn- analyze* [{:keys [declarations declarations-in-run usages usages-in-run]}]
   (let [style-decls (filter #(= :defclass (:type %)) declarations)
+        kw->kind (style-kinds (or declarations-in-run declarations))
         style-calls (filter #(= :style-call (:type %)) (or usages-in-run usages))
         usages-by-kw (group-by :kw style-calls)
         defclass-as-sole-attr (for [decl style-decls
@@ -924,6 +951,8 @@
         controlled-input-dispatch (filter #(= :controlled-input-dispatch (:type %)) declarations)
         inline-handler-logic (filter #(= :inline-handler-logic (:type %)) declarations)]
     {:defclass-as-sole-attr (vec defclass-as-sole-attr)
+     :defclass-in-props-slot (misplaced-style-calls usages kw->kind :props :defclass :defclass-in-props-slot)
+     :defattrs-in-class (misplaced-style-calls usages kw->kind :class :defattrs :defattrs-in-class)
      :redundant-into-hiccup (vec redundant-into)
      :empty-fragment-props (vec empty-fragment-props)
      :redundant-fragment (vec redundant-fragment)
@@ -938,6 +967,8 @@
                                 vec)}))
 
 (defn- summary-lines* [{:keys [defclass-as-sole-attr
+                               defclass-in-props-slot
+                               defattrs-in-class
                                redundant-into-hiccup
                                empty-fragment-props
                                redundant-fragment
@@ -948,6 +979,8 @@
                                inline-handler-logic
                                effect-returns-undefined]}]
   [["defclass as sole attr:" (count defclass-as-sole-attr)]
+   ["defclass in props slot:" (count defclass-in-props-slot)]
+   ["defattrs in class:" (count defattrs-in-class)]
    ["Redundant into-hiccup:" (count redundant-into-hiccup)]
    ["Empty fragment props:" (count empty-fragment-props)]
    ["Redundant fragment:" (count redundant-fragment)]
@@ -975,6 +1008,12 @@
   (suggestions [_]
     {:effect-returns-undefined
      "Reagent treats any non-function return value as no cleanup. Replace js/undefined with nil."
+     :defclass-in-props-slot
+     (str "A defclass returns a class name, so in the props slot it renders as text and the element gets no style. "
+          "Write {:class (style-fn)}, or declare the style with defattrs.")
+     :defattrs-in-class
+     (str "A defattrs returns a props map, so as a :class value the element gets no style. Pass (style-fn) as the "
+          "props map, or declare the style with defclass when the element needs other props.")
      :defclass-as-sole-attr
      (str "Every use of this defclass is {:class (style-fn)}. Declare it with defattrs and pass (style-fn) as the props "
           "map, without the :class wrapper.")
@@ -1005,6 +1044,8 @@
   (docs-anchors [_]
     {:effect-returns-undefined "effect-returns-undefined"
      :defclass-as-sole-attr "defclass-as-sole-attr"
+     :defclass-in-props-slot "defclass-in-props-slot"
+     :defattrs-in-class "defattrs-in-class"
      :redundant-into-hiccup "redundant-into-around-hiccup"
      :empty-fragment-props "empty-fragment-props"
      :redundant-fragment "redundant-fragment"
@@ -1016,6 +1057,8 @@
   (rule->tier [_]
     {:effect-returns-undefined :cleanup
      :defclass-as-sole-attr :deprecations
+     :defclass-in-props-slot :bugs
+     :defattrs-in-class :bugs
      :redundant-into-hiccup :cleanup
      :empty-fragment-props :cleanup
      :redundant-fragment :cleanup
@@ -1027,6 +1070,8 @@
   (default-levels [_]
     {:effect-returns-undefined :warning
      :defclass-as-sole-attr :warning
+     :defclass-in-props-slot :warning
+     :defattrs-in-class :warning
      :redundant-into-hiccup :warning
      :empty-fragment-props :warning
      :redundant-fragment :warning

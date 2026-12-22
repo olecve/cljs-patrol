@@ -95,7 +95,9 @@
     :redundant-fragment
     :discarded-hiccup
     :remounting-branch
-    :controlled-input-dispatch})
+    :controlled-input-dispatch
+    :defclass-in-props-slot
+    :defattrs-in-class})
 
 (def ^:private selector-keyed-rules
   "Spade rules identified by the declaration plus the one selector at fault.

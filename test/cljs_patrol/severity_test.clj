@@ -123,7 +123,8 @@
                :aria-live-contradicts-role
                :aria-hidden-focusable :nested-interactive-element :non-focusable-tooltip-trigger
                :label-not-associated :aria-label-beside-visible-label :button-missing-type
-               :discarded-hiccup :remounting-branch :controlled-input-dispatch}
+               :discarded-hiccup :remounting-branch :controlled-input-dispatch
+               :defclass-in-props-slot :defattrs-in-class}
              (->> tiered :bugs (map :rule) set)))
       (is (= #{:deprecated-effects :defclass-as-sole-attr
                :defattrs-as-data :mixed-token-groups}

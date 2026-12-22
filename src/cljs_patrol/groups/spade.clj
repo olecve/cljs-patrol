@@ -4,6 +4,7 @@
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.spade.selectors :as selectors]
    [cljs-patrol.heads :as heads]
+   [cljs-patrol.hiccup :as hiccup]
    [cljs-patrol.parser :as parser]
    [cljs-patrol.style-blocks :as blocks]
    [clojure.string :as str]
@@ -267,6 +268,47 @@
          (not (read-as-data? class-map ns-info))
          (not (merged-class-map? class-map ns-info)))))
 
+(defn- props-slot?
+  "True when the call at `loc` is the form right after the tag keyword of an element vector, where its props map goes.
+
+  A vector that a re-frame call or effect takes is an event or a query, not an element."
+  [loc ns-info]
+  (let [vector-loc (z/up loc)]
+    (and (= :vector (some-> vector-loc z/tag))
+         (let [[head-loc props-loc] (parser/written-child-locs vector-loc)]
+           (and props-loc
+                (identical? (z/node props-loc) (z/node loc))
+                (= :token (z/tag head-loc))
+                (hiccup/html-tag? (hiccup/parse-tag (parser/raw head-loc)))))
+         (not (hiccup/inside-non-hiccup-form? vector-loc))
+         (not (hiccup/re-frame-vector? vector-loc ns-info)))))
+
+(defn- class-value?
+  "True when the call at `loc` is the value of `:class` in the props map of an element vector.
+
+  A component may take a props map under `:class` on purpose, so its props map is left alone."
+  [loc ns-info]
+  (let [map-loc (z/up loc)]
+    (and (= :map (some-> map-loc z/tag))
+         (let [forms (vec (parser/written-child-locs map-loc))
+               index (count (take-while #(not (identical? (z/node %) (z/node loc))) forms))]
+           (and (odd? index)
+                (< index (count forms))
+                (= :token (z/tag (forms (dec index))))
+                (= ":class" (parser/raw (forms (dec index))))))
+         (props-slot? map-loc ns-info))))
+
+(defn- call-slot
+  "Return `:props` or `:class` when the call at `loc` sits in the props slot of an element or under `:class`, else nil.
+
+  A call whose head names a local is not a style call, so it has no slot."
+  [loc op-raw ns-info]
+  (when-let [slot (cond
+                    (props-slot? loc ns-info) :props
+                    (class-value? loc ns-info) :class)]
+    (when-not (heads/locally-bound? loc op-raw)
+      slot)))
+
 (defn- handle-list
   "Detect style declarations and usages from list nodes.
   Handles: defclass/defattrs declarations, and catch-all style function calls."
@@ -304,14 +346,19 @@
                         :as-data
 
                         (class-only-map-call? loc ns-info)
-                        :class-only-map)]
+                        :class-only-map)
+              slot (when-not (= :discarded context) (call-slot loc op-raw ns-info))
+              [_ col] (when slot (parser/position loc))]
           {:decls []
            :dynamics []
-           :usages [{:kw resolved
-                     :type :style-call
-                     :file file
-                     :row row
-                     :context context}]})))))
+           :usages [(cond-> {:kw resolved
+                             :type :style-call
+                             :file file
+                             :row row
+                             :context context}
+                      slot (assoc :slot slot
+                                  :col col
+                                  :form (parser/source-snippet (cond-> (z/up loc) (= :class slot) z/up))))]})))))
 
 (defn- analyze* [{:keys [declarations declarations-in-run file-key usages usages-in-run reportable-file?]}]
   (let [style-decls (filter #(contains? #{:defclass :defattrs} (:type %)) declarations)
