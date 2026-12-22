@@ -2147,3 +2147,11 @@
                               :allow #{"0 2px var(--gap)" 0}
                               :message "Use a spacing token."}]))
       "branch that is not known adds no rendering"))
+
+(deftest skip-parts-important-in-vector
+  (is (= ["[[\"inset!important\" 0 \"red\"]]"] (inset-values "(defclass ring [] {:box-shadow [[\"inset!important\" 0 \"red\"]]})"))
+      "word joined to !important is not a part"))
+
+(deftest skip-parts-unicode-space
+  (is (= ["\"0 0 red\u1680inset\""] (inset-values "(defclass ring [] {:box-shadow \"0 0 red\u1680inset\"})"))
+      "space outside ASCII is part of a name in CSS"))

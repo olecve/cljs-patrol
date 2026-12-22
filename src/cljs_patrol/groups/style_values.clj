@@ -28,11 +28,15 @@
     (try (z/sexpr loc) (catch Exception _ nil))))
 
 (defn- literal-value?
-  "True when a form is a string, a keyword or a number, or a vector of only such forms and vectors of them."
+  "True when a form is a string without `!`, a keyword or a number, or a vector of only such forms and vectors of them.
+
+  The reader drops a trailing `!important`, which can join a word to the next part."
   [loc]
   (case (z/tag loc)
     :token (let [value (literal loc)]
-             (or (string? value) (keyword? value) (number? value)))
+             (or (and (string? value) (not (str/includes? value "!")))
+                 (keyword? value)
+                 (number? value)))
     :vector (every? literal-value? (parser/written-child-locs loc))
     false))
 
@@ -470,9 +474,11 @@
 (defn- skipped?
   "True when a part of a written value is one of the words of `skip-parts`, in any case.
 
-  A CSS comment or an escape can change where a part starts, so a value with one is not skipped."
+  A CSS comment, an escape or a character outside ASCII, such as a space that CSS reads as a letter, can change where a
+  part starts, so a value with one is not skipped."
   [skip-parts items]
   (and (not-any? #{\\} items)
+       (every? #(or (not (char? %)) (< (int %) 128)) items)
        (not (str/includes? (apply str (filter char? items)) "/*"))
        (some #(contains? skip-parts (some-> (items->text %) lower-case))
              (split-items items #(or (blank-item? %) (= :space %) (= :comma %))))))

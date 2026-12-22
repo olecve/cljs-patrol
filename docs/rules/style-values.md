@@ -297,9 +297,9 @@ Every entry requires `:properties`, `:allow` and `:message`:
   checks their values. A written value is a string, a keyword, or a Garden vector of only strings, keywords, numbers and
   such vectors, also in a branch or as the value of a variable or a `def`. A `str` call, a token or a local can hold any
   text, so a value with one stays checked. A part is text between spaces or Garden separators, outside parentheses and
-  quotes, so `"red,inset"` and `"blur(0 inset 0)"` do not count, and a value with a CSS comment or an escape stays
-  checked. Use it for a value that no token covers, such as an inset ring. [`comma-joined-value`](#comma-joined-value)
-  and [`str-joined-value`](#str-joined-value) still check the value itself.
+  quotes, so `"red,inset"` and `"blur(0 inset 0)"` do not count, and a value with a CSS comment, an escape, a `!` or a
+  character outside ASCII stays checked. Use it for a value that no token covers, such as an inset ring.
+  [`comma-joined-value`](#comma-joined-value) and [`str-joined-value`](#str-joined-value) still check the value itself.
 
 ```clojure
 ;; config {:style-values [{:properties #{:box-shadow} :allow #{"none" app.tokens/shadow-s} :skip-parts #{"inset"} :message "Use an app.tokens/shadow-* token."}]}
