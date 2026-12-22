@@ -2021,12 +2021,13 @@
 
 (deftest skip-parts-keeps-comma-check
   (is (= [["[\"inset\" 0]"]]
-         (mapv (juxt :value)
-               (:comma-joined-value (results-by-rule "(defclass ring [] {:padding [\"inset\" 0]})"
-                                                     [{:properties #{:padding}
-                                                       :allow #{0}
-                                                       :skip-parts #{"inset"}
-                                                       :message "Use a spacing token."}]))))
+         (->> [{:properties #{:padding}
+                :allow #{0}
+                :skip-parts #{"inset"}
+                :message "Use a spacing token."}]
+              (results-by-rule "(defclass ring [] {:padding [\"inset\" 0]})")
+              :comma-joined-value
+              (mapv (juxt :value))))
       "comma rule does not read the list"))
 
 (deftest skip-parts-must-be-words
