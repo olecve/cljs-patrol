@@ -2231,3 +2231,28 @@
               :unlisted-style-value
               (mapv :value)))
       "def of a file without an ns form is still checked"))
+
+(deftest alias-with-two-defs-in-other-file-is-ambiguous
+  (is (= [["faded" [] "app.parts/dim"]]
+         (project-values {"app/parts.cljs" "(ns app.parts) (def dim app.tokens/opacity-50)"
+                          "lib/parts.cljs" "(ns app.parts) (def dim 0.3) (def dim 0.4)"
+                          "app/a.cljs" "(ns app.a (:require [spade.core :refer [defclass]])) (defclass faded [] {:opacity app.parts/dim})"}))
+      "name with two defs in one file is not an alias of a listed token"))
+
+(deftest same-alias-in-two-files
+  (is (empty? (project-values {"app/parts.cljs" "(ns app.parts) (def dim app.tokens/opacity-50)"
+                               "lib/parts.cljs" "(ns app.parts) (def dim app.tokens/opacity-50)"
+                               "app/a.cljs" "(ns app.a (:require [spade.core :refer [defclass]])) (defclass faded [] {:opacity app.parts/dim})"}))
+      "defs that name the same listed token pass"))
+
+(deftest bare-name-with-two-defs-in-other-file-is-not-followed
+  (is (empty? (project-values {"app/a.cljs" "(ns app.a (:require [spade.core :refer [defclass]])) (def dim 0.3) (defclass faded [] {:opacity dim})"
+                               "lib/a.cljs" "(ns app.a) (def dim 1) (def dim 0)"}))
+      "name with two defs in one file is ambiguous across the run"))
+
+(deftest alias-with-form-def-is-ambiguous
+  (is (= [["faded" [] "app.parts/dim"]]
+         (project-values {"app/parts.cljs" "(ns app.parts) (def dim app.tokens/opacity-50)"
+                          "lib/parts.cljs" "(ns app.parts) (def dim (if enabled? 0.3 0.4))"
+                          "app/a.cljs" "(ns app.a (:require [spade.core :refer [defclass]])) (defclass faded [] {:opacity app.parts/dim})"}))
+      "name with a def of a form is not an alias of a listed token"))

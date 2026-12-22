@@ -615,7 +615,9 @@
                     :styles (vec styles)}]))))))
 
 (defn- handle-file
-  "Read the Spade declarations and the `def` forms of a file. A name with more than one `def` is ambiguous and is not read."
+  "Read the Spade declarations and the `def` forms of a file.
+
+  A name with more than one `def` is ambiguous: it is not read, and is marked so that no other file's `def` of it counts."
   [entries loc ns-info file]
   (let [forms (->> (iterate z/right loc)
                    (take-while some?)
@@ -628,7 +630,12 @@
                        (mapcat #(read-declaration entries % ns-info file)))
                   (->> defs
                        (filter #(= 1 (get name-counts (top-level-name %))))
-                       (mapcat #(read-def entries % ns-info file)))))}))
+                       (mapcat #(read-def entries % ns-info file)))
+                  (when (seq entries)
+                    (for [[def-name def-count] name-counts
+                          :when (and def-name (< 1 def-count))]
+                      {:type ::ambiguous
+                       :symbol (own-full-name ns-info def-name)}))))}))
 
 (defn- component
   "Return the full name of a Hiccup vector's component, or nil for a tag, a local or an unknown head."
@@ -764,14 +771,20 @@
       :else (recur (get aliases current) (conj seen current)))))
 
 (defn- alias-targets
-  "Return the token that each `def` names. A name with more than one `def` is ambiguous and is left out."
+  "Return the token that each `def` names.
+
+  A name is left out when one of its `def`s names another value or another token, or when a file has more than one
+  `def` of it."
   [usages]
-  (let [def-counts (->> usages (filter #(= ::constant (:type %))) (map :symbol) frequencies)]
+  (let [by-name (group-by :symbol (filter #(contains? #{::alias ::constant ::ambiguous} (:type %)) usages))]
     (into {}
-          (for [{full-name :symbol
-                 :keys [target]} (filter #(= ::alias (:type %)) usages)
-                :when (= 1 (def-counts full-name))]
-            [full-name target]))))
+          (for [[full-name records] by-name
+                :let [types (frequencies (map :type records))
+                      targets (->> records (filter #(= ::alias (:type %))) (map :target) distinct)]
+                :when (and (not (contains? types ::ambiguous))
+                           (= (get types ::alias) (get types ::constant))
+                           (= 1 (count targets)))]
+            [full-name (first targets)]))))
 
 (defn- looked-up-findings
   "Return a finding for each rule that a value breaks after a lookup of its variables and tokens, in the order found.
@@ -782,9 +795,10 @@
   than one."
   [usages found]
   (let [assigned (group-by :variable (filter #(= ::variable (:type %)) usages))
+        ambiguous (into #{} (comp (filter #(= ::ambiguous (:type %))) (map :symbol)) usages)
         constants (into {}
                         (for [[full-name definitions] (group-by :symbol (filter #(= ::constant (:type %)) usages))
-                              :when (= 1 (count definitions))]
+                              :when (and (= 1 (count definitions)) (not (contains? ambiguous full-name)))]
                           [full-name definitions]))
         aliases (alias-targets usages)
         reported? (fn [allow {:keys [variable fallback? bare?]
