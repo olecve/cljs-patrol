@@ -1,7 +1,7 @@
 ---
 id: CP-0101
 title: "reagent: flag a defclass call in the props slot of a Hiccup vector"
-status: In Progress
+status: Done
 priority: high
 labels: ["reagent", "spade", "cljs"]
 created_date: "2026-12-03"
