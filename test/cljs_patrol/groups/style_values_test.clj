@@ -1796,3 +1796,175 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #":properties must be a non-empty set of properties that take spaces"
                           (style-values/make-group {:str-joined-value {:properties properties}}))
         (str "malformed properties stop run: " properties))))
+
+(def ^:private focus-entries
+  '[{:properties #{:box-shadow}
+     :allow #{app.tokens/shadow-s}
+     :allow-under {#{:&:focus :&:focus-visible} #{"none"}}
+     :message "Use an app.tokens/shadow-* token."}])
+
+(defn- focus-values [source] (found-values source focus-entries))
+
+(deftest allow-under-focus-reset
+  (is (empty? (focus-values "(defclass field [] [:& [:&:focus-visible {:box-shadow :none}]])"))
+      "value is allowed below a listed selector"))
+
+(deftest allow-under-elsewhere
+  (is (= [":none"] (focus-values "(defclass field [] {:box-shadow :none})"))
+      "value is not allowed outside the listed selectors"))
+
+(deftest allow-under-deeper-selector
+  (is (empty? (focus-values "(defclass field [] [:&:focus [:svg {:box-shadow \"none\"}]])"))
+      "value is allowed at any depth below a listed selector"))
+
+(deftest allow-under-string-selector
+  (is (empty? (focus-values "(defclass field [] [\"&:focus\" {:box-shadow :none}])"))
+      "string selector matches by its text"))
+
+(deftest allow-under-selector-list
+  (is (= [":none"] (focus-values "(defclass field [] [:&:focus :&:hover {:box-shadow :none}])"))
+      "head with a selector that is not listed does not match"))
+
+(deftest allow-under-other-value
+  (is (= ["\"0 0 2px red\""] (focus-values "(defclass field [] [:&:focus {:box-shadow \"0 0 2px red\"}])"))
+      "only the listed values are allowed below the selector"))
+
+(deftest allow-under-call-head
+  (is (= [":none"] (focus-values "(defclass field [] [(focus-selector) {:box-shadow :none}])"))
+      "head that is not a keyword or a string does not match"))
+
+(deftest allow-under-variable-set-below-read-outside
+  (is (= [":none"] (focus-values "(defclass field [] [:&:focus {:--ring :none}] {:box-shadow \"var(--ring)\"})"))
+      "variable is checked below the selectors where it is read"))
+
+(deftest allow-under-variable-read-below
+  (is (empty? (focus-values "(defclass field [] {:--ring :none} [:&:focus {:box-shadow \"var(--ring)\"}])"))
+      "variable read below a listed selector gets its values"))
+
+(deftest allow-under-variable-read-below-and-outside
+  (is (= [":none"] (focus-values "(defclass field [] {:--ring :none} [:&:focus {:box-shadow \"var(--ring)\"}]) (defclass card [] {:box-shadow \"var(--ring)\"})"))
+      "read outside the selector still reports the value"))
+
+(deftest allow-under-def-read-below
+  (is (empty? (focus-values "(def ring :none) (defclass field [] [:&:focus {:box-shadow ring}])"))
+      "def read below a listed selector gets its values"))
+
+(deftest allow-under-hiccup-tag-and-prop
+  (is (= [":none"]
+         (found-values "(defn view [] [:div {:style {:box-shadow :none}}])"
+                       (assoc-in focus-entries [0 :allow-under] {#{:div} #{"none"}
+                                                                 #{:style} #{"none"}})))
+      "tags and props are not selectors"))
+
+(deftest allow-under-head-with-branch
+  (is (= [":none"] (focus-values "(defclass field [p] [:&:focus (if p :&:hover :&:active) (merge {:box-shadow :none})])"))
+      "head with a branch names no selector"))
+
+(deftest allow-under-head-with-metadata
+  (is (= [":none"] (focus-values "(defclass field [] [:&:focus ^:private other {:box-shadow :none}])"))
+      "head with metadata names no selector"))
+
+(deftest allow-under-auto-resolved-keyword
+  (is (= [":none"] (found-values "(defclass field [] [::focus {:box-shadow :none}])"
+                                 (assoc-in focus-entries [0 :allow-under] {#{"focus"} #{"none"}})))
+      "keyword with a namespace is not a selector"))
+
+(deftest allow-under-equal-selector-sets
+  (is (empty? (found-values "(defclass field [] [:&:focus {:box-shadow :none} [:a {:box-shadow :initial}]])"
+                            (assoc-in focus-entries [0 :allow-under] {#{:&:focus} #{"none"}
+                                                                      #{"&:focus"} #{"initial"}})))
+      "values of equal selector sets add up"))
+
+(deftest allow-under-qualified-selector-config
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {#{:app/focus} #{"none"}})))
+      "invalid config is reported"))
+
+(deftest allow-under-empty-values
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {#{:&:focus} #{}})))
+      "invalid config is reported"))
+
+(deftest allow-under-must-be-map
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] [#{:&:focus} #{"none"}])))
+      "invalid config is reported"))
+
+(deftest allow-under-selectors-must-be-keywords-or-strings
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {#{'focus} #{"none"}})))
+      "invalid config is reported"))
+
+(deftest allow-under-values-must-be-allowed-values
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {#{:&:focus} #{:none}})))
+      "invalid config is reported"))
+
+(deftest allow-under-empty-sets
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {#{} #{"none"}})))
+      "invalid config is reported"))
+
+(deftest allow-under-number
+  (is (empty? (found-values "(defclass field [] [:&:focus {:box-shadow 0}])" (assoc-in focus-entries [0 :allow-under] {#{:&:focus} #{0}})))
+      "number in the config matches the written number"))
+
+(deftest allow-under-aliased-token
+  (is (empty? (found-values "(def ring app.tokens/shadow-none) (defclass field [] [:&:focus {:box-shadow app.core/ring}])"
+                            (assoc-in focus-entries [0 :allow-under] {#{:&:focus} #{'app.tokens/shadow-none}})))
+      "def of a token allowed below the selector passes"))
+
+(deftest allow-under-head-with-call
+  (is (= [":none"] (focus-values "(defclass field [] [:&:focus (other/selector) {:box-shadow :none}])"))
+      "head with a form that is not a keyword or a string does not match"))
+
+(deftest allow-under-must-not-be-empty
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #":allow-under must be"
+                        (style-values/make-group (assoc-in focus-entries [0 :allow-under] {})))
+      "invalid config is reported"))
+
+(deftest allow-under-empty-head
+  (is (= [":none"] (focus-values "(defclass field [] [{:box-shadow :none}])"))
+      "head without a selector does not match"))
+
+(deftest str-joined-finding-keys
+  (is (= [#{:type :kw :top-level :selector :value :form :file :row :col :tier}]
+         (->> (results-by-rule "(defclass tone [size] [:&:focus {:padding (str size \"px 4px\")}])" [])
+              :str-joined-value
+              (mapv (comp set keys))))
+      "finding holds no reading state"))
+
+(deftest allow-under-changed-vector
+  (is (= [":none" ":none" ":none"]
+         (concat (focus-values "(defclass field [] (assoc [:&:focus {:box-shadow :none}] 0 :&:hover))")
+                 (focus-values "(defclass field [] (-> [:&:focus {:box-shadow :none}] (assoc 0 :&:hover)))")
+                 (focus-values "(defclass field [p] (cond-> [:&:focus {:box-shadow :none}] p (assoc 0 :&:hover)))")))
+      "vector that a call changes names no selector"))
+
+(deftest allow-under-vector-inside-changed-vector
+  (is (= [":none"] (focus-values "(defclass field [] (assoc [:& [:&:focus {:box-shadow :none}]] 1 [:&:hover]))"))
+      "call can replace a nested vector too"))
+
+(deftest allow-under-changed-map-below-focus
+  (is (empty? (focus-values "(defclass field [] [:&:focus [:& (assoc {:box-shadow :none} :color :red)]])"))
+      "selector above the call still counts"))
+
+(deftest allow-under-shared-style
+  (is (= [["rule" ":none"]] (mapv (juxt :top-level :value) (findings "(def rule [:&:focus {:box-shadow :none}]) (defclass field [] (assoc rule 0 :&:hover))" focus-entries)))
+      "vector of a def names no selector, since a use can change it"))
+
+(deftest allow-under-threaded-step
+  (is (= [":none" ":none"]
+         (concat (focus-values "(defclass field [] (-> {} (merge [:&:focus {:box-shadow :none}]) :&:focus))")
+                 (focus-values "(defclass field [p] (cond-> {} p (merge [:&:focus {:box-shadow :none}])))")))
+      "vector in a threaded step names no selector"))
+
+(deftest allow-under-merge-argument
+  (is (= [":none" ":none"]
+         (concat (focus-values "(defclass field [] (merge {} [:&:focus {:box-shadow :none}]))")
+                 (focus-values "(defclass field [] (reagent.core/merge-props {} [:&:focus {:box-shadow :none}]))")))
+      "vector that merge reads as an entry names no selector"))
+
+(deftest allow-under-list-argument
+  (is (empty? (focus-values "(defclass field [] (list [:&:focus {:box-shadow :none}]))"))
+      "block in a list keeps its selector"))

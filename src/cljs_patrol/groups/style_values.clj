@@ -294,13 +294,33 @@
         (checked-value loc ns-info)
         (bare-full-name loc context)))))
 
+(defn- selector-text
+  "Return the text of a selector form, a keyword without a namespace or a string, or nil for another form."
+  [form]
+  (cond
+    (simple-keyword? form) (name form)
+    (string? form) form))
+
+(defn- head-texts
+  "Return the text of each selector of a Spade vector, with nil for a token that is not one.
+
+  The result is nil when a form before the blocks is not a token. The selectors are keywords without a namespace and strings, written before maps and vectors. Any other form, such as
+  a call, a symbol or metadata, can change the selector, so the vector names no selector here."
+  [children]
+  (let [[head body] (split-with #(= :token (z/tag %)) children)
+        texts (map (comp selector-text literal) head)]
+    (when (and (seq texts)
+               (every? #(contains? #{:map :vector} (z/tag %)) body))
+      texts)))
+
 (declare style-parts)
 
-(defn- pairs [locs selector]
+(defn- pairs [locs selector {:keys [heads]}]
   (for [[key value] (partition 2 locs)]
     {:key key
      :value value
-     :selector selector}))
+     :selector selector
+     :heads heads}))
 
 (defn- step-parts
   "Read one step of a `->` or `cond->` over a style map."
@@ -308,7 +328,7 @@
                   :as context}]
   (let [args (rest (parser/written-child-locs step))]
     (case (called-core-name step ns-info '#{cljs.core/assoc cljs.core/merge reagent.core/merge-props} bound?)
-      "assoc" (pairs args selector)
+      "assoc" (pairs args selector context)
       ("merge" "merge-props") (mapcat #(style-parts % selector context) args)
       nil)))
 
@@ -316,16 +336,19 @@
                                  :as context}]
   (let [args (rest (parser/written-child-locs loc))
         read-all (partial mapcat #(style-parts % selector context))
+        changed (assoc context :changed? true)
+        read-changed (partial mapcat #(style-parts % selector changed))
         call (called-core-name loc ns-info style-calls bound?)]
     (case call
       nil (when (heads/resolve-head loc ns-info at-rules bound?)
             (read-all (rest args)))
-      ("merge" "list" "merge-props") (read-all args)
-      "assoc" (concat (read-all (take 1 args)) (pairs (rest args) selector))
-      "->" (concat (read-all (take 1 args))
-                   (mapcat #(step-parts % selector context) (rest args)))
-      "cond->" (concat (read-all (take 1 args))
-                       (mapcat #(step-parts % selector context) (take-nth 2 (drop 2 args))))
+      "list" (read-all args)
+      ("merge" "merge-props") (read-changed args)
+      "assoc" (concat (read-changed (take 1 args)) (pairs (rest args) selector context))
+      "->" (concat (read-changed (take 1 args))
+                   (mapcat #(step-parts % selector changed) (rest args)))
+      "cond->" (concat (read-changed (take 1 args))
+                       (mapcat #(step-parts % selector changed) (take-nth 2 (drop 2 args))))
       (read-all (branch-results call args)))))
 
 (defn- style-parts
@@ -336,11 +359,12 @@
   [loc selector {:keys [ns-info bound? props?]
                  :as context}]
   (case (z/tag loc)
-    :map (pairs (parser/written-child-locs loc) selector)
+    :map (pairs (parser/written-child-locs loc) selector context)
     :vector (when-not props?
               (let [children (parser/written-child-locs loc)
                     selector (conj selector (selector-head children ns-info bound?))
-                    body (if (contains? #{:map :vector} (some-> children first z/tag)) children (rest children))]
+                    body (if (contains? #{:map :vector} (some-> children first z/tag)) children (rest children))
+                    context (update context :heads (fnil conj []) (when-not (:changed? context) (head-texts children)))]
                 (mapcat #(style-parts % selector context) body)))
     :list (call-parts loc selector context)
     :token (when-let [full-name (style-name loc context)]
@@ -373,7 +397,7 @@
   "Return each value that a part can take, with its place and its items, for a value the rule checks.
 
   With `:spade?` a value also says whether `str` joins it with spaces."
-  [{:keys [key value selector]}
+  [{:keys [key value selector heads]}
    {:keys [ns-info bound? file top-level spade?]
     :as context}]
   (for [result (results value ns-info bound?)
@@ -384,6 +408,7 @@
      :kw (some-> key property-name)
      :top-level top-level
      :selector selector
+     :heads heads
      :value (written-text result)
      :form (written-text result)
      :file file
@@ -408,12 +433,24 @@
     :scroll-margin-inline :scroll-padding :scroll-padding-block :scroll-padding-inline :text-decoration :transform
     :transform-origin})
 
+(defn- allowed-at
+  "Return the values that an entry allows below the selector heads of a Spade style.
+
+  They are its `:allow`, and the values of `:allow-under` for each set of selectors that holds every selector of a
+  head."
+  [{:keys [allow allow-under]} heads]
+  (into allow
+        (for [[selectors values] allow-under
+              :when (some #(and % (every? selectors %)) heads)
+              value values]
+          value)))
+
 (defn- problems
   "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake.
 
   A property without an entry has no list, so only the commas count."
-  [entry property possible]
-  (cond-> (into #{} (when entry (mapcat #(references (:allow entry) %) possible)))
+  [entry heads property possible]
+  (cond-> (into #{} (when entry (mapcat #(references (allowed-at entry heads) %) possible)))
     (and (contains? space-separated property) (some #(some #{:comma} %) possible))
     (conj :comma)))
 
@@ -427,7 +464,7 @@
               entry (get entries property)]
         :when (or entry (contains? space-separated property))
         found (read-values part context)
-        :when (or (seq (problems entry property (:renderings found))) (:joined? found))]
+        :when (or (seq (problems entry (:heads found) property (:renderings found))) (:joined? found))]
     (assoc found :entry entry :property property)))
 
 (defn- variables
@@ -496,6 +533,7 @@
   [entries form ns-info file]
   (let [context {:ns-info ns-info
                  :bound? #{}
+                 :changed? true
                  :file file
                  :top-level (top-level-name form)}
         value (->> form parser/written-child-locs (drop 2) last)
@@ -678,7 +716,8 @@
 (defn- looked-up-findings
   "Return a finding for each rule that a value breaks after a lookup of its variables and tokens, in the order found.
 
-  A variable that the files set is checked at each place that sets it, against the list of the property that uses it.
+  A variable that the files set is checked at each place that sets it, against the list of the property that uses it,
+  below the selectors of that use.
   A symbol without a namespace is checked in the same way at its `def`, and is left alone when the run has none or more
   than one."
   [usages found]
@@ -702,26 +741,26 @@
     (loop [pending (into clojure.lang.PersistentQueue/EMPTY found)
            seen #{}
            reported []]
-      (if-let [{:keys [entry property]
+      (if-let [{:keys [entry property heads]
                 possible :renderings
                 :as current} (peek pending)]
-        (let [needed (problems entry property possible)
-              unlisted? (some #(reported? (:allow entry) %) needed)
+        (let [needed (problems entry heads property possible)
+              unlisted? (some #(reported? (allowed-at entry heads) %) needed)
               followed (->> needed
                             (keep #(cond
                                      (:variable %) [:variable (:variable %)]
                                      (:bare? %) [:symbol (:symbol %)]))
-                            (map #(vector % entry property))
+                            (map #(vector % entry property heads))
                             (remove seen))]
           (recur (into (pop pending)
                        (for [[target] followed
                              value (followed-values target)]
-                         (assoc value :entry entry :property property)))
+                         (assoc value :entry entry :property property :heads heads)))
                  (into seen followed)
                  (cond-> reported
                    unlisted? (conj (assoc current :hint (:message entry)))
                    (contains? needed :comma) (conj (assoc current :type :comma-joined-value)))))
-        (map #(dissoc % :entry :property :renderings :joined?) reported)))))
+        (map #(dissoc % :entry :property :renderings :joined? :heads) reported)))))
 
 (defn- joined-findings
   "Return a finding for each value in a Spade declaration that `str` joins with spaces, for the checked properties."
@@ -731,7 +770,7 @@
         :when (and joined? (contains? checked kw))]
     (-> finding
         (assoc :type :str-joined-value)
-        (dissoc :entry :property :renderings :joined?))))
+        (dissoc :entry :property :renderings :joined? :heads))))
 
 (defn- merge-findings
   "Return one finding for the findings at one place, with the hint of each list that the value is not on."
@@ -807,13 +846,28 @@
 (defn- read-entry [entry]
   (when-not (map? entry)
     (invalid-config "entry must be a map" entry))
-  (when-let [unknown (->> entry keys (remove #{:properties :allow :components :nested-props :message}) seq)]
+  (when-let [unknown (->> entry keys (remove #{:properties :allow :allow-under :components :nested-props :message}) seq)]
     (invalid-config (str "entry has unknown keys " (str/join ", " unknown)) entry))
-  (let [{:keys [properties allow components nested-props message]} entry]
+  (let [{:keys [properties allow allow-under components nested-props message]} entry
+        allowed-value? #(or (number? %) (string? %) (qualified-symbol? %))]
     (when-not (and (set? properties) (seq properties) (every? simple-keyword? properties))
       (invalid-config ":properties must be a non-empty set of keywords without a namespace" entry))
-    (when-not (and (set? allow) (every? #(or (number? %) (string? %) (qualified-symbol? %)) allow))
+    (when-not (and (set? allow) (every? allowed-value? allow))
       (invalid-config ":allow must be a set of numbers, strings and symbols with a namespace" entry))
+    (when-not (or (not (contains? entry :allow-under))
+                  (and (map? allow-under)
+                       (seq allow-under)
+                       (every? (fn [[selectors values]]
+                                 (and (set? selectors)
+                                      (seq selectors)
+                                      (every? selector-text selectors)
+                                      (set? values)
+                                      (seq values)
+                                      (every? allowed-value? values)))
+                               allow-under)))
+      (invalid-config (str ":allow-under must be a non-empty map from non-empty sets of selectors, keywords without a namespace or strings, "
+                           "to non-empty sets of numbers, strings and symbols with a namespace")
+                      entry))
     (when-not (or (not (contains? entry :components))
                   (= :all components)
                   (and (set? components) (seq components) (every? qualified-symbol? components)))
@@ -823,7 +877,12 @@
       (invalid-config ":nested-props must be a non-empty set of keywords without a namespace" entry))
     (when-not (and (string? message) (not (str/blank? message)))
       (invalid-config ":message must be a non-blank string" entry))
-    (assoc entry :allow (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) allow))))
+    (let [read-allow (fn [values] (into #{} (map #(if (symbol? %) % (raw-text (if (number? %) (pr-str %) %)))) values))]
+      (cond-> (assoc entry :allow (read-allow allow))
+        allow-under (assoc :allow-under (apply merge-with
+                                               into
+                                               (for [[selectors values] allow-under]
+                                                 {(into #{} (map selector-text) selectors) (read-allow values)})))))))
 
 (defn- read-joined-properties
   "Return the properties that `str-joined-value` checks. Without `:properties` it checks every property that takes spaces."
