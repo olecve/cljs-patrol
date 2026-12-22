@@ -2098,3 +2098,29 @@
                 (catch clojure.lang.ExceptionInfo e
                   (str/includes? (ex-message e) ":skip-parts must be")))))
       "invalid config is reported"))
+
+(deftest skip-parts-branch-with-local
+  (is (= ["[[(if ring? :inset offset) 0 \"red\"]]"]
+         (inset-values "(defclass ring [ring? offset] {:box-shadow [[(if ring? :inset offset) 0 \"red\"]]})"))
+      "branch that is not known keeps the value checked"))
+
+(deftest skip-parts-unknown-form
+  (is (= ["(str (str \"var(--shadow,\") \" inset 0 0 red)\")"]
+         (inset-values "(defclass ring [] {:box-shadow (str (str \"var(--shadow,\") \" inset 0 0 red)\")})"))
+      "form whose text is not known keeps the value checked"))
+
+(deftest skip-parts-css-comment
+  (is (= ["\"0 2px 4px red /* inset */\""] (inset-values "(defclass ring [] {:box-shadow \"0 2px 4px red /* inset */\"})"))
+      "word in a CSS comment is not a part"))
+
+(deftest skip-parts-escape
+  (is (= ["\"\\\\41 inset\""] (inset-values "(defclass ring [] {:box-shadow \"\\\\41 inset\"})"))
+      "escape can join the next part"))
+
+(deftest unknown-branch-in-vector-adds-no-finding
+  (is (= ["[[(if p \"5px\" size) 0]]"]
+         (found-values "(defclass corner [p size] {:border-radius [[(if p \"5px\" size) 0]]})"
+                       [{:properties #{:border-radius}
+                         :allow #{0}
+                         :message "Use a radius token."}]))
+      "known branch is still reported once"))

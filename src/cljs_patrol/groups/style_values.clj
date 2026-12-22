@@ -143,7 +143,8 @@
   [loc separator {:keys [ns-info bound?]
                   :as context}]
   (let [elements (for [element (parser/written-child-locs loc)]
-                   (or (seq (mapcat #(renderings % :space (assoc context :part? true)) (results element ns-info bound?)))
+                   (or (seq (mapcat #(or (renderings % :space (assoc context :part? true)) [[{:symbol nil}]])
+                                    (results element ns-info bound?)))
                        [[{:symbol nil}]]))
         usual (mapv first elements)
         others (for [[index choices] (map-indexed vector elements)
@@ -458,10 +459,16 @@
        (not-any? #(or (Character/isWhitespace ^char %) (contains? #{\, \( \)} %)) text)))
 
 (defn- skipped?
-  "True when a part of a value is one of the words of `skip-parts`, in any case."
+  "True when a part of a value is one of the words of `skip-parts`, in any case.
+
+  Only a value whose text is known counts: a form whose text is not known, a CSS comment or an escape can change where
+  a part starts."
   [skip-parts items]
-  (some #(contains? skip-parts (some-> (items->text %) lower-case))
-        (split-items items #(or (blank-item? %) (= :space %) (= :comma %)))))
+  (and (not-any? #(and (map? %) (nil? (:symbol %))) items)
+       (not-any? #{\\} items)
+       (not (str/includes? (apply str (filter char? items)) "/*"))
+       (some #(contains? skip-parts (some-> (items->text %) lower-case))
+             (split-items items #(or (blank-item? %) (= :space %) (= :comma %))))))
 
 (defn- problems
   "Return the [[references]] of each value a form can give, and `:comma` when Garden joins one with commas by mistake.
