@@ -590,6 +590,21 @@
         (is (string? (:unreadable (first unreadable-files)))
             "reason given")))))
 
+(deftest analyze-project-reads-qualified-symbol-with-numeric-name
+  ;; The symbol is written here as code, so the self-check in CI must read it on the release classpath.
+  (with-project {"a.cljs" (str "(ns a)\n(def x '" 'test/5 ")")}
+    (fn [dir files]
+      (let [errors (java.io.StringWriter.)
+            declarations (binding [*err* errors]
+                           (doall (:declarations (parser/analyze-project (memory-fs/typed dir)
+                                                                         [(file-probe (constantly nil))]
+                                                                         nil
+                                                                         1))))]
+        (is (= files (map :file declarations))
+            "file read")
+        (is (not (str/includes? (str errors) "WARN"))
+            "no warning")))))
+
 (deftest parallel-run-rethrows-first-failing-file
   (with-project four-files
     (fn [dir files]
