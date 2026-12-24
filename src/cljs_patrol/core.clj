@@ -438,7 +438,7 @@
               (println (str "Report written to " (:report-path opts)))
               (doseq [{:keys [group-results]} run-results]
                 (print-summary enabled-groups group-results)))
-      :edn (edn-reporter/print-report enabled-groups sources run-results policy)
+      :edn (edn-reporter/print-report enabled-groups sources run-results policy unreadable)
       :markdown (md-reporter/print-report enabled-groups sources run-results)
       (console/print-report (console-findings enabled-groups run-results (fn [{:keys [rule]}] (severity/label policy rule)))
                             {:docs (docs-by-rule enabled-groups)

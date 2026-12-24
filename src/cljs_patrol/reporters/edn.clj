@@ -37,10 +37,13 @@
   "Print analysis results as EDN to stdout.
 
   File paths are absolute for direct use with editor/tooling integrations.
-  Counts follow the resolved policy."
+  Counts follow the resolved policy. `:unreadable-files` lists each file of `unreadable` that could not be parsed,
+  when there is one."
   ([enabled-groups sources run-results]
    (print-report enabled-groups sources run-results (severity/policy enabled-groups {} {} false)))
   ([enabled-groups sources run-results policy]
+   (print-report enabled-groups sources run-results policy (mapcat :unreadable-files run-results)))
+  ([enabled-groups sources run-results policy unreadable]
    (let [file-system (-> sources first :path fs/file-system-of)
          merged (->> enabled-groups
                      (map-indexed (fn [g-idx g]
@@ -57,13 +60,13 @@
          docs (->> enabled-groups
                    (map (fn [g] [(group/group-id g) (group/docs-urls g)]))
                    (into {}))
-         unreadable (->> run-results (mapcat :unreadable-files) vec)
          output (cond-> (merge {:source-dirs (absolute-dirs sources)
                                 :results merged
                                 :suggestions suggestions
                                 :docs docs}
                                (count-by-tier merged policy))
-                  (seq unreadable) (assoc :unreadable-files unreadable))]
+                  (seq unreadable) (assoc :unreadable-files
+                                          (mapv #(with-absolute-file-path file-system %) unreadable)))]
      (println (pr-str output)))))
 
 (defn- with-tier [identities rule->tier]
@@ -108,5 +111,7 @@
                          :warning-count (->> new-sorted
                                              (remove blocking-pred)
                                              count)}
-                  (seq unreadable) (assoc :unreadable-files (vec unreadable)))]
+                  (seq unreadable) (assoc :unreadable-files
+                                          (mapv #(with-absolute-file-path (-> sources first :path fs/file-system-of) %)
+                                                unreadable)))]
      (println (pr-str output)))))

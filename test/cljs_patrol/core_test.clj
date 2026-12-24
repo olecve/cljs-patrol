@@ -334,8 +334,39 @@
   (with-clean-project
     (fn [src broken]
       (disk/write! broken "(ns broken")
-      (is (str/includes? (:err (run-main "--only" "idioms" src (str src "/../src")))
-                         "could not parse 1 file(s)")))))
+      (let [{:keys [err out]} (run-main "--only" "idioms" "--output" "edn" src (str src "/../src"))]
+        (is (str/includes? err "could not parse 1 file(s)")
+            "error counts file once")
+        (is (= 1 (count (:unreadable-files (edn/read-string out))))
+            "report lists file once")))))
+
+(defn- absolute-normalized
+  "Give `text` normalized when it is an absolute path, else nil."
+  [text]
+  (let [path (java.nio.file.Paths/get text (make-array String 0))]
+    (when (.isAbsolute path)
+      (str (.normalize path)))))
+
+(deftest edn-reports-give-unreadable-file-as-absolute-path
+  (with-clean-project
+    (fn [src broken]
+      (let [relative-src (-> (java.nio.file.Paths/get "" (make-array String 0))
+                             .toAbsolutePath
+                             (.relativize (java.nio.file.Paths/get src (make-array String 0)))
+                             str)
+            unreadable-paths (fn [options]
+                               (->> (apply run-main "--only" "idioms" "--output" "edn" (conj options relative-src))
+                                    :out
+                                    edn/read-string
+                                    :unreadable-files
+                                    (map (comp absolute-normalized :file))))]
+        (is (= 0 (:exit (run-main "--only" "idioms" "--baseline-write" relative-src)))
+            "baseline written while every file reads")
+        (disk/write! broken "(ns broken")
+        (is (= [(str broken)] (unreadable-paths []))
+            "standalone report gives absolute path")
+        (is (= [(str broken)] (unreadable-paths ["--baseline"]))
+            "baseline report gives absolute path")))))
 
 (deftest list-rules-marks-disabled-rules
   (let [{:keys [exit out]} (run-main "--only" "spade" "--rules" "{:unused-styles :off}" "--list-rules")

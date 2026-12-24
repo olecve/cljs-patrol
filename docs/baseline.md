@@ -122,12 +122,25 @@ src/app/subs.cljs
 3 baseline issues no longer present. Run --baseline-write to refresh the baseline.
 ```
 
+A file that cannot be parsed fails the run. It reports nothing, so the run cannot tell which baselined findings it still
+holds and counts none as fixed. The totals line says so, and the files are listed with their reasons:
+
+```
+✖ 1 file could not be parsed · 8 in baseline, 0 fixed
+
+Error: could not parse 1 file(s), so nothing in them was checked:
+  src/app/subs.cljs: Unexpected EOF. [at line 40, column 1]
+```
+
 All output formats work with `--baseline`:
 
 ```bash
 clojure -M:run --baseline --output edn src/cljs/myapp   # {:new-issues [...] :baseline-issues [...] :fixed-issues [...] :exit-code 0}
 clojure -M:run --baseline --output html src/cljs/myapp  # report.html with visual new/baseline distinction
 ```
+
+The EDN report adds `:unreadable-files`, each `{:file :unreadable}` with an absolute path, when a file could not be
+parsed.
 
 ## Strict mode
 
