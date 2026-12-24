@@ -197,20 +197,89 @@
       :list (or (empty? children) (= "quote" (z/string (first children))))
       false)))
 
-(defn- actual-sides
+(def ^:private thrown-heads
+  "Forms of `is` that run their body and check what it throws, with the number of arguments before the body."
+  {"thrown?" 1
+   "thrown-with-msg?" 2})
+
+(defn- thrown-body
+  "Return the nodes of the body of a `thrown?` or `thrown-with-msg?` form.
+
+  The class and the pattern state what is expected, so the body is always the code under test."
+  [comparison]
+  (when-let [expected-count (get thrown-heads (parser/sym-name (z/down comparison)))]
+    (->> (parser/written-child-locs comparison)
+         rest
+         (drop expected-count)
+         (map z/node))))
+
+(defn- literal-comparison-sides
   "Return the nodes of a comparison's arguments when another argument states the expected value as a literal.
 
   In `(is (= :ok (when (map? result) (:code result))))` the literal is the expectation, so the `when` only guards the
   actual value: when it does not hold, the comparison fails rather than being skipped."
+  [arguments]
+  (when (some literal-value? arguments)
+    (->> arguments
+         (remove literal-value?)
+         (map z/node))))
+
+(def ^:private non-call-heads
+  "Heads of lists that work out a value in place rather than call the code under test."
+  (into #{"quote" "do" "let" "letfn" "fn" "fn*"} conditional-heads))
+
+(defn- symbol-token
+  "Return the symbol `loc` is written as, or nil."
+  [loc]
+  (when (= :token (z/tag loc))
+    (let [value (try (z/sexpr loc) (catch Exception _ nil))]
+      (when (symbol? value)
+        value))))
+
+(defn- call?
+  "True when `loc` is a call to a named function."
+  [loc]
+  (boolean
+   (when-let [head (when (= :list (z/tag loc))
+                     (some-> loc z/down symbol-token))]
+     (not (contains? non-call-heads (name head))))))
+
+(defn- plain-symbol? [loc]
+  (boolean
+   (when-let [value (symbol-token loc)]
+     (nil? (namespace value)))))
+
+(defn- picked-call?
+  "True when `loc` is an `if` or `if-not` whose two branches are both calls."
+  [loc]
+  (let [[head _ & branches] (parser/written-child-locs loc)]
+    (and (= :list (z/tag loc))
+         (contains? #{"if" "if-not"} (parser/sym-name head))
+         (= 2 (count branches))
+         (every? call? branches))))
+
+(defn- picked-call-sides
+  "Return the node of a conditional that only picks the call under test, when the other argument names the expected value.
+
+  In `(is (= expected-exit (if children? (run-in-children) (run))))` the local states the expectation, and each branch
+  calls the code under test, so the conditional computes no expected value."
+  [arguments]
+  (let [[first-argument second-argument] arguments]
+    (when (= 2 (count arguments))
+      (cond
+        (and (plain-symbol? first-argument) (picked-call? second-argument)) [(z/node second-argument)]
+        (and (plain-symbol? second-argument) (picked-call? first-argument)) [(z/node first-argument)]))))
+
+(defn- actual-sides
+  "Return the nodes of an assertion that hold only the actual value, where a conditional states no expectation."
   [is-loc ns-info]
-  (let [comparison (second (parser/written-child-locs is-loc))
-        arguments (when (= :list (some-> comparison z/tag))
-                    (rest (parser/written-child-locs comparison)))]
-    (when (and (some literal-value? arguments)
-               (heads/resolve-head comparison ns-info comparison-heads))
-      (->> arguments
-           (remove literal-value?)
-           (map z/node)))))
+  (let [comparison (second (parser/written-child-locs is-loc))]
+    (when (= :list (some-> comparison z/tag))
+      (or (thrown-body comparison)
+          (when (heads/resolve-head comparison ns-info comparison-heads)
+            (let [arguments (rest (parser/written-child-locs comparison))]
+              (concat (literal-comparison-sides arguments)
+                      (picked-call-sides arguments))))))))
 
 (defn- inside-any?
   "True when `loc` or one of its parents up to `stop` is one of `nodes`."

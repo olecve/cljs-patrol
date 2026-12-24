@@ -280,6 +280,63 @@
   (is (= [0 0 1]
          (counts (str referred-ns "(is (= (if admin? :allowed :denied) (permission user)))")))))
 
+(deftest conditional-in-thrown-with-msg-body-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (thrown-with-msg? ExceptionInfo #\"cancelled\""
+                      " (if children? (run-in-children {} '[a b] []) (run '[a b] []))))")))))
+
+(deftest conditional-in-thrown-body-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (thrown? ExceptionInfo (when ready (run))))")))))
+
+(deftest conditional-in-thrown-class-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (thrown? (if strict? ExceptionInfo Exception) (run)))")))))
+
+(deftest conditional-in-thrown-with-msg-pattern-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (thrown-with-msg? ExceptionInfo (if strict? #\"a\" #\"b\") (run)))")))))
+
+(deftest conditional-picking-call-beside-local-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= expected-exit (if children? (run-in-children {} '[a b] []) (run '[a b] []))))")))))
+
+(deftest conditional-picking-call-before-local-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= (if-not children? (run '[a b] []) (app/run-in-children '[a b] [])) expected))")))))
+
+(deftest conditional-picking-literal-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= actual (if owner? \"You\" \"Them\")))")))))
+
+(deftest conditional-picking-call-or-literal-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= actual (if owner? (label :you) \"Them\")))")))))
+
+(deftest conditional-picking-let-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= actual (if owner? (let [label \"You\"] label) (label :them))))")))))
+
+(deftest conditional-picking-conditional-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= actual (if owner? (when admin? (run)) (run))))")))))
+
+(deftest guard-on-call-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= expected (when ready (run))))")))))
+
+(deftest guard-on-two-calls-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= expected (when ready (prepare) (run))))")))))
+
+(deftest conditional-picking-call-beside-qualified-name-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= fixtures/expected (if children? (run-in-children) (run))))")))))
+
+(deftest conditional-picking-call-in-three-way-comparison-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= expected (if children? (run-in-children) (run)) other))")))))
+
 (deftest conditional-inside-expected-collection-is-reported
   (is (= [0 0 1]
          (counts (str referred-ns "(is (= [0 (if ready 1 0)] (values)))")))

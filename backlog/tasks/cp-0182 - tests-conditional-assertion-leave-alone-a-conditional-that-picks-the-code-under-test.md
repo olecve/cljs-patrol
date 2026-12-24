@@ -1,7 +1,7 @@
 ---
 id: CP-0182
 title: "tests: conditional-assertion leaves alone a conditional that picks the code under test"
-status: To Do
+status: Done
 assignee: []
 created_date: "2026-12-24T12:00:00Z"
 labels:
@@ -49,16 +49,24 @@ the expected value is stated, so nothing is computed or skipped.
 - Whether `(let [actual (if children? (run-in-children …) (run …))] (is (= expected-exit actual)))` is already left
   alone. If so, the docs can name it as the rewrite until shape 2 lands.
 
+### Fix
+
+Both shapes are left alone. In `thrown?` and `thrown-with-msg?`, every argument after the class and the pattern is the
+actual side. In a resolved core comparison of exactly two arguments, an `if` or `if-not` whose two branches are both
+calls is the actual side when the other argument is a symbol without a namespace. A branch that is a literal, a `let`, a
+`do`, a `fn` or another conditional keeps the finding, and so do a `when` guard, a qualified name and a comparison of
+three arguments. The miss in the open question is accepted.
+
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Definition of Done
 
 <!-- DOD:BEGIN -->
 
-- [ ] Both examples above give no finding.
-- [ ] `(is (= (if admin? :allowed :denied) (permission user)))` and `(is (= actual (if owner? "You" "Them")))` still
+- [x] Both examples above give no finding.
+- [x] `(is (= (if admin? :allowed :denied) (permission user)))` and `(is (= actual (if owner? "You" "Them")))` still
       give one.
-- [ ] A guard around the whole `is` still reports.
-- [ ] Rule docs list both new left-alone cases.
+- [x] A guard around the whole `is` still reports.
+- [x] Rule docs list both new left-alone cases.
 
 <!-- DOD:END -->
