@@ -333,11 +333,19 @@
 (deftest conditional-picking-threaded-calls-beside-local-is-left-alone
   (is (= [0 0 0]
          (counts (str referred-ns "(is (= expected (if strict? (-> input (parse {:strict true})) (-> input parse))))")))
-      "a threading macro or binding usually wraps the call under test"))
+      "a threading macro usually wraps the call under test"))
 
 (deftest conditional-picking-core-qualified-let-beside-local-is-reported
   (is (= [0 0 1]
          (counts (str referred-ns "(is (= actual (if owner? (clojure.core/let* [] 1) (label :them))))")))))
+
+(deftest conditional-picking-binding-beside-local-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= expected (if strict? (binding [*strict* true] (run)) (run))))")))))
+
+(deftest conditional-picking-cljs-core-let-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= actual (if owner? (cljs.core/let [label 1] label) (label :them))))")))))
 
 (deftest conditional-picking-project-call-named-and-beside-local-is-left-alone
   (is (= [0 0 0]

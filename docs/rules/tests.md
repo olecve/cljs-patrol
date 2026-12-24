@@ -204,11 +204,12 @@ rather than being skipped. A local binding named `=`, `not=` or `==` does not re
 explicit core refer. In a resolved core comparison of exactly two arguments, an `if` or `if-not` whose two branches are
 both calls is left alone too when the other argument is a name without a namespace: the name states the expectation, and
 the conditional only picks which code runs. A branch that works out a value in place is still reported: a literal, a
-quoted form, `let`, `letfn`, `do`, `fn`, `loop`, `for`, `or`, `and`, `cond->`, `cond->>` or another conditional. These
-are missed: a pair of calls that work out the expected value, such as `(if owner? (label :you) (label :them))`, a
-threading macro, `binding` or `doto` in a branch, which usually wrap the call under test, and a conditional inside the
-test or the arguments of the `if` left alone. A conditional in the body of a bare `thrown?` (after the class) or
-`thrown-with-msg?` (after the class and the pattern) is left alone: the class, and the pattern, state the expectation.
+quoted form, another conditional, or `let`, `letfn`, `do`, `fn`, `loop`, `for`, `or`, `and`, `cond->` or `cond->>`,
+written bare or from `clojure.core` or `cljs.core`, including the `*` forms such as `let*`. These are missed: a pair of
+calls that work out the expected value, such as `(if owner? (label :you) (label :them))`; a branch built with `->`,
+`->>`, `some->`, `some->>`, `as->`, `binding` or `doto`, since these usually wrap the call under test; and a conditional
+in the test or in the call arguments of such an `if`. A conditional in the body of a bare `thrown?` (after the class) or
+`thrown-with-msg?` (after the class and the pattern) is left alone: the class and the pattern state the expectation.
 Reported rather than blocking, because the guard shape has defensible uses: a `when` narrowing a `doseq` to the
 combination under test reads as deliberate. Set `:tests/conditional-assertion :error` in `:rules` to enforce it.
 
