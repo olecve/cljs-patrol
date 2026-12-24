@@ -82,7 +82,11 @@ jobs:
         # docs/rules.md itself calls established on the JVM. A new rule in any of
         # these groups has to be added here, or it will not gate.
         # Set the higher-order weight for this run so CLI tests use their own settings.
+        # The run only warns about a file it cannot read, so the step checks its
+        # stderr. This step runs without the test dependencies, as the release
+        # does, so it also catches a reader that the test classpath hides.
         run: |
+          status=0
           clojure -M:run --experimental-clj --higher-order-weight 2 --only docstrings,tests,layout,idioms,comments --rules \
             '{:docstring-summary :error
               :docstring-indentation :error
@@ -105,7 +109,13 @@ jobs:
               :bang-prefixed-binding :error
               :commented-out-code :error
               :restating-comment :error}' \
-            src test dev build.clj
+            src test dev build.clj 2> patrol-stderr.txt || status=$?
+          cat patrol-stderr.txt >&2
+          if grep -q "could not parse" patrol-stderr.txt; then
+            echo "::error::cljs-patrol could not read a file"
+            exit 1
+          fi
+          exit $status
 
   native-verify:
     needs: test
