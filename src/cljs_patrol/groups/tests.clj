@@ -197,6 +197,14 @@
       :list (or (empty? children) (= "quote" (z/string (first children))))
       false)))
 
+(defn- symbol-token
+  "Return the symbol `loc` is written as, or nil."
+  [loc]
+  (when (= :token (z/tag loc))
+    (let [value (try (z/sexpr loc) (catch Exception _ nil))]
+      (when (symbol? value)
+        value))))
+
 (def ^:private thrown-heads
   "Forms of `is` that run their body and check what it throws, with the number of arguments before the body."
   {"thrown?" 1
@@ -207,7 +215,9 @@
 
   The class and the pattern state what is expected, so the body is always the code under test."
   [comparison]
-  (when-let [expected-count (get thrown-heads (parser/sym-name (z/down comparison)))]
+  (when-let [expected-count (let [head (some-> comparison z/down symbol-token)]
+                              (when (and head (nil? (namespace head)))
+                                (get thrown-heads (name head))))]
     (->> (parser/written-child-locs comparison)
          rest
          (drop expected-count)
@@ -226,15 +236,9 @@
 
 (def ^:private non-call-heads
   "Heads of lists that work out a value in place rather than call the code under test."
-  (into #{"quote" "do" "let" "letfn" "fn" "fn*"} conditional-heads))
-
-(defn- symbol-token
-  "Return the symbol `loc` is written as, or nil."
-  [loc]
-  (when (= :token (z/tag loc))
-    (let [value (try (z/sexpr loc) (catch Exception _ nil))]
-      (when (symbol? value)
-        value))))
+  (into #{"quote" "do" "let" "letfn" "fn" "fn*" "loop" "for" "binding" "doto"
+          "or" "and" "->" "->>" "cond->" "cond->>" "some->" "some->>" "as->"}
+        conditional-heads))
 
 (defn- call?
   "True when `loc` is a call to a named function."

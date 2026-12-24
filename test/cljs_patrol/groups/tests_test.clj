@@ -289,6 +289,11 @@
   (is (= [0 0 0]
          (counts (str referred-ns "(is (thrown? ExceptionInfo (when ready (run))))")))))
 
+(deftest conditional-in-qualified-thrown-call-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (checks/thrown? ExceptionInfo (if strict? :a :b)))")))
+      "only a bare thrown? is the form that runs its body"))
+
 (deftest conditional-in-thrown-class-is-reported
   (is (= [0 0 1]
          (counts (str referred-ns "(is (thrown? (if strict? ExceptionInfo Exception) (run)))")))))
@@ -320,6 +325,14 @@
 (deftest conditional-picking-conditional-beside-local-is-reported
   (is (= [0 0 1]
          (counts (str referred-ns "(is (= actual (if owner? (when admin? (run)) (run))))")))))
+
+(deftest conditional-picking-threaded-value-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= actual (if owner? (or nickname \"You\") (label :them))))")))))
+
+(deftest conditional-with-one-call-branch-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= expected (if ready (run))))")))))
 
 (deftest guard-on-call-beside-local-is-reported
   (is (= [0 0 1]
