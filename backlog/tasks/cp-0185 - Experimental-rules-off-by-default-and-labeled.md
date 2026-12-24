@@ -1,7 +1,7 @@
 ---
 id: CP-0185
 title: "Experimental rules: off by default and labeled"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-24T16:00:00Z"
 labels:
@@ -34,15 +34,22 @@ that says plainly it may still change.
 - Whether a group wide `:<group>/*` level should turn experimental rules on. Proposed: no, they are turned on one by
   one.
 
+### Fix
+
+A group marks rules experimental through the optional `RuleExperimental` protocol. Such a rule defaults to `:off`, and
+`group/validate-experimental` checks that only experimental rules default to `:off`. Only the rule's own key, bare or
+qualified, sets its level: group and tier keys leave it off. `--list-rules` adds `[experimental]`, and docs/severity.md
+describes the lifecycle. Each experimental rule's page says so under its heading when the first one lands.
+
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Definition of Done
 
 <!-- DOD:BEGIN -->
 
-- [ ] An experimental rule reports nothing by default and reports at the level `:rules` sets.
-- [ ] `--list-rules` and the rule docs label it experimental.
-- [ ] A group default such as `:docstrings/*` does not turn it on.
-- [ ] docs/severity.md describes experimental rules.
+- [x] An experimental rule reports nothing by default and reports at the level `:rules` sets.
+- [x] `--list-rules` and the rule docs label it experimental.
+- [x] A group default such as `:docstrings/*` does not turn it on.
+- [x] docs/severity.md describes experimental rules.
 
 <!-- DOD:END -->

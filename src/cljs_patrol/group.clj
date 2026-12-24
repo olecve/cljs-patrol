@@ -19,7 +19,7 @@
   (suggestions [g] "Map of issue-key -> fix suggestion string.")
   (docs-anchors [g] "Map of issue-key -> anchor of the rule's heading on its docs page, docs/rules/<group-id>.md.")
   (rule->tier [g] "Map of rule->tier (:bugs, :deprecations, :cleanup). Rules absent are info-only.")
-  (default-levels [g] "Map of every rule to its explicit default level (:info, :warning or :error).")
+  (default-levels [g] "Map of every rule to its explicit default level, :off only for an experimental rule.")
   (platforms [g] "Default platform set for the group's rules.")
   (file-extensions [g] "Set of file extensions (e.g. #{\".cljs\" \".cljc\"}) this group applies to."))
 
@@ -29,6 +29,31 @@
 (extend-protocol RulePlatforms
   Object
   (rule-platforms [_] {}))
+
+(defprotocol RuleExperimental
+  (experimental-rules [g] "Set of rules that report nothing until `:rules` names them, and may change in any release."))
+
+(extend-protocol RuleExperimental
+  Object
+  (experimental-rules [_] #{}))
+
+(defn experimental? [g rule]
+  (contains? (experimental-rules g) rule))
+
+(defn validate-experimental
+  "Check that each experimental rule is a known rule whose default level is `:off`, and that no other rule is off."
+  [g]
+  (let [defaults (default-levels g)]
+    (doseq [rule (experimental-rules g)]
+      (when-not (contains? defaults rule)
+        (throw (ex-info "Experimental rule is unknown." {:group (group-id g)
+                                                         :rule rule}))))
+    (doseq [[rule level] defaults]
+      (when-not (= (experimental? g rule) (= :off level))
+        (throw (ex-info "An experimental rule defaults to :off, and only an experimental rule does."
+                        {:group (group-id g)
+                         :rule rule
+                         :default level}))))))
 
 (defn platforms-for-rule [g rule]
   (get (rule-platforms g) rule (platforms g)))

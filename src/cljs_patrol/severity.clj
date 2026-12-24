@@ -36,7 +36,8 @@
                      {:rule rule
                       :group (group/group-id g)
                       :tier (get (group/rule->tier g) rule)
-                      :default (get (group/default-levels g) rule)}])))
+                      :default (get (group/default-levels g) rule)
+                      :experimental? (group/experimental? g rule)}])))
         groups))
 
 (defn- valid-values [values cli?]
@@ -69,10 +70,14 @@
          (assoc resolved canonical level)))
      {} rules)))
 
-(defn- selected-level [rules k {:keys [group tier default]}]
-  (get rules k
-       (get rules (keyword (name group) "*")
-            (get rules (when tier (keyword "tier" (name tier))) default))))
+(defn- selected-level
+  "Pick the most specific level set for rule `k`. Only the rule's own key turns on an experimental rule."
+  [rules k {:keys [group tier default experimental?]}]
+  (if experimental?
+    (get rules k default)
+    (get rules k
+         (get rules (keyword (name group) "*")
+              (get rules (when tier (keyword "tier" (name tier))) default)))))
 
 (defn removed-setting! [setting replacement]
   (throw (ex-info (str setting " was removed in 0.0.70; use " replacement
@@ -129,7 +134,7 @@
   [:bugs :deprecations :cleanup :info-only])
 
 (defn list-rules
-  "Return a map of tier -> sorted seq of {:rule :group :platforms :suggestion :docs :disabled?} entries.
+  "Return a map of tier -> sorted seq of {:rule :group :platforms :suggestion :docs :disabled? :experimental?} entries.
   Rules absent from a group's rule->tier go under :info-only."
   ([groups] (list-rules groups (policy groups {} {} false)))
   ([groups policy]
@@ -143,6 +148,7 @@
                     :default-level (get (group/default-levels g) rule)
                     :level (get (:levels policy) rule)
                     :disabled? (contains? (off-rules policy) rule)
+                    :experimental? (group/experimental? g rule)
                     :group gid
                     :platforms (group/platforms-for-rule g rule)
                     :tier (get tier-map rule :info-only)
@@ -166,13 +172,14 @@
          line (concat [(str "\n" (if (= tier :info-only)
                                    "no tier:"
                                    (str (name tier) ":")))]
-                      (for [{:keys [rule key group platforms suggestion docs disabled? default-level level]} entries]
+                      (for [{:keys [rule key group platforms suggestion docs disabled? experimental? default-level level]} entries]
                         (cond-> (format "  %-25s (%s)  [%-9s]  %s"
                                         (str rule)
                                         (name group)
                                         (->> platforms (map name) sort (str/join ", "))
                                         (truncate suggestion 80))
                           key (str " [" key " default " default-level " current " level "]")
+                          experimental? (str " [experimental]")
                           disabled? (str " [disabled]")
                           docs (str "\n      " docs))))]
      line)))

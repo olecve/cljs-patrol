@@ -212,7 +212,7 @@
           :let [defaults (group/default-levels g)]]
     (is (= (set (keys (group/suggestions g))) (set (keys defaults)))
         "every rule declares its default beside its tier")
-    (is (every? severity/fail-levels (vals defaults))
+    (is (every? (fn [[rule level]] (or (severity/fail-levels level) (group/experimental? g rule))) defaults)
         "every default is a valid reporting level")
     (is (not (group/failed? g {}))
         "empty group result does not fail")
@@ -354,3 +354,53 @@
         "listing distinguishes default from current level")
     (is (not (str/includes? output "info-only"))
         "listing makes no info-only claim")))
+
+(def ^:private lab-group
+  (reify
+    group/RuleGroup
+    (group-id [_] :lab)
+    (group-name [_] "Lab")
+    (parse-handlers [_] {})
+    (analyze [_ _] {})
+    (summary-lines [_ _] [])
+    (failed? [_ _] false)
+    (suggestions [_] {:trial "Try it."
+                      :steady "Fix it."})
+    (docs-anchors [_] {})
+    (rule->tier [_] {:trial :cleanup
+                     :steady :cleanup})
+    (default-levels [_] {:trial :off
+                         :steady :warning})
+    (platforms [_] #{:cljs})
+    (file-extensions [_] #{".cljs"})
+    group/RuleExperimental
+    (experimental-rules [_] #{:trial})))
+
+(defn- lab-level [rules]
+  (-> (severity/policy [lab-group] {:rules rules} {} false) :levels :trial))
+
+(deftest experimental-rule-is-off-by-default
+  (is (= :off (lab-level {}))))
+
+(deftest experimental-rule-turns-on-with-qualified-key
+  (is (= :warning (lab-level {:lab/trial :warning}))))
+
+(deftest experimental-rule-turns-on-with-bare-key
+  (is (= :error (lab-level {:trial :error}))))
+
+(deftest group-level-leaves-experimental-rule-off
+  (let [levels (:levels (severity/policy [lab-group] {:rules {:lab/* :error}} {} false))]
+    (is (= :off (:trial levels))
+        "experimental rule stays off")
+    (is (= :error (:steady levels))
+        "other rule takes group level")))
+
+(deftest tier-level-leaves-experimental-rule-off
+  (is (= :off (lab-level {:tier/cleanup :error}))))
+
+(deftest rule-listing-labels-experimental-rule
+  (let [output (severity/format-rules (severity/list-rules [lab-group]))]
+    (is (str/includes? output ":lab/trial default :off current :off] [experimental]")
+        "experimental rule carries label")
+    (is (not (str/includes? (->> (str/split-lines output) (filter #(str/includes? % ":steady")) first) "experimental"))
+        "other rule carries no label")))

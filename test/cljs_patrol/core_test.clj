@@ -794,6 +794,11 @@
     (is (nil? (group/validate-platforms g))
         (str (group/group-id g) " declares valid platforms for every rule"))))
 
+(deftest every-group-declares-valid-experimental-rules
+  (doseq [g default-groups]
+    (is (nil? (group/validate-experimental g))
+        (str (group/group-id g) " defaults only its experimental rules to :off"))))
+
 (deftest platform-gate-drops-js-hint-on-clj
   (let [{:keys [results]} (temp-project/run-group
                            (tests/make-group nil true)

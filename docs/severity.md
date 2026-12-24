@@ -34,6 +34,16 @@ clojure -M:run --rules '{:idioms/* :off :idioms/cond-else-nil :error}' src
 config key; specificity applies after merging. A flag tier key therefore does not override a config group key.
 `--fail-level` replaces the configured threshold.
 
+## Experimental rules
+
+An experimental rule defaults to `:off` and reports nothing until its own key sets a level, as in
+`{:rules {:<group>/<rule> :warning}}`. A group key such as `:docstrings/*` or a tier key such as `:tier/cleanup` leaves
+it off, so turning a group or tier on never pulls in a rule that is still being tried.
+
+An experimental rule may change or be removed in any release, and its findings may shift while its false-finding rate is
+settled. It graduates when a release gives it a default level, which the changelog names. `--list-rules` marks it
+`[experimental]`, and its rule page says so under its heading.
+
 ## Tiers
 
 **`bugs`** — silent runtime breakage: a registration overwritten, app-db clobbered, a control that a keyboard or
@@ -92,7 +102,8 @@ clojure -M:run --list-rules
 clojure -M:run --only re-frame --rules '{:tier/cleanup :off}' --list-rules
 ```
 
-Each entry shows its key, default level, current level, tier and platforms.
+Each entry shows its key, default level, current level, tier and platforms, and `[experimental]` for an experimental
+rule.
 
 ## Composing with --baseline
 
