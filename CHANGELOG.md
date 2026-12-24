@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.0.83] - 2026-12-24
+
+* Read a qualified symbol whose name starts with a digit by @olecve in https://github.com/olecve/cljs-patrol/pull/243
+* Fail the run when a file cannot be read by @olecve in https://github.com/olecve/cljs-patrol/pull/244
+* Leave alone a conditional that only picks the code under test by @olecve in https://github.com/olecve/cljs-patrol/pull/245
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.82...v0.0.83
+
 ## [v0.0.82] - 2026-12-22
 
 * Report a style call in the wrong slot of an element by @olecve in https://github.com/olecve/cljs-patrol/pull/242
