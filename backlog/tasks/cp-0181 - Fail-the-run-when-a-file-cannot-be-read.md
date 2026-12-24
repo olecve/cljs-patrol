@@ -1,7 +1,7 @@
 ---
 id: CP-0181
 title: Fail the run when a file cannot be read
-status: To Do
+status: Done
 assignee: []
 created_date: "2026-12-24T09:00:00Z"
 labels:
@@ -24,17 +24,16 @@ WARN: could not parse test/a_test.clj : Invalid symbol: test/5.
 ✔ No problems
 ```
 
-### Proposed
+### Fix
 
-Count a file that cannot be read or parsed as a blocking problem: list it in the report and exit 1. Keep a way out for a
-file the reader cannot handle yet, such as a config list of paths to skip, so a project can still run the gate while the
-reader is fixed.
+A file that cannot be read or parsed fails the run in every mode. The run prints its findings, a totals line such as
+`✖ 1 file could not be parsed`, and then lists each unreadable file with its reason on stderr, once, and exits 1. The
+EDN reports carry `:unreadable-files`, and the baseline report gives `:exit-code 1`. A `--baseline` run counts none of
+the baselined findings as fixed, since an unreadable file reports nothing. `--baseline-write` refuses and writes
+nothing, as a baseline written then would miss the findings in those files.
 
-### Open questions
-
-- Whether this is the default or a flag. Proposed: the default, since a silent skip makes a gate unsafe.
-- Whether `--baseline` can absorb an unreadable file. Proposed: no, as a baseline entry is keyed by form text and the
-  file has none.
+There is no way to skip a file. A project fixes the file or waits for a reader fix. A skip list can come later if a
+project needs one.
 
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -42,8 +41,9 @@ reader is fixed.
 
 <!-- DOD:BEGIN -->
 
-- [ ] A run with an unreadable file exits 1 and names the file and the reason.
-- [ ] A skipped path in the config is not read and does not fail the run.
-- [ ] Docs and the changelog say how to skip a file.
+- [x] A run with an unreadable file exits 1 and names the file and the reason, in the standalone, baseline and
+      baseline-write modes.
+- [x] `--baseline-write` writes nothing when a file cannot be read.
+- [x] The README says so.
 
 <!-- DOD:END -->

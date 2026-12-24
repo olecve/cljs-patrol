@@ -251,6 +251,123 @@
         (is (= [] (:new-issues report) (:fixed-issues report) (:baseline-issues report))
             "excluded group is outside baseline scope")))))
 
+(defn- with-clean-project
+  "Call `f` with the source folder of a project with no idioms finding and the path of a file not yet written there."
+  [f]
+  (temp-dir/with-dir "cljs-patrol-unreadable"
+    (fn [dir]
+      (let [src (str dir "/src")]
+        (disk/write! (disk/path src "clean.cljs") "(ns clean)")
+        (f src (disk/path src "broken.cljs"))))))
+
+(deftest standalone-run-passes-when-every-file-is-read
+  (with-clean-project
+    (fn [src _]
+      (is (= 0 (:exit (run-main "--only" "idioms" src)))))))
+
+(deftest standalone-run-fails-on-file-it-cannot-read
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken")
+      (let [{:keys [exit err out]} (run-main "--only" "idioms" src)]
+        (is (= 1 exit)
+            "unreadable file fails run")
+        (is (str/includes? err (str "Error: could not parse 1 file(s), so nothing in them was checked:\n  " broken ": "))
+            "error names file")
+        (is (= 1 (count (re-seq #"could not parse" err)))
+            "file named once")
+        (is (str/includes? out "\u2716 1 file could not be parsed")
+            "totals line does not claim success")))))
+
+(deftest baseline-write-refuses-when-file-cannot-be-read
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken")
+      (let [{:keys [exit out]} (run-main "--only" "idioms" "--baseline-write" src)]
+        (is (= 1 exit)
+            "write refused")
+        (is (str/includes? out "Refusing to write")
+            "refusal printed")
+        (is (not (fs/exists? (disk/path src ".cljs-patrol/baseline.edn")))
+            "no baseline written")))))
+
+(deftest baseline-compare-fails-on-file-it-cannot-read
+  (with-clean-project
+    (fn [src broken]
+      (is (= 0 (:exit (run-main "--only" "idioms" "--baseline-write" src)))
+          "baseline written while every file reads")
+      (disk/write! broken "(ns broken")
+      (let [{:keys [exit out err]} (run-main "--only" "idioms" "--baseline" "--output" "edn" src)]
+        (is (= 1 exit (:exit-code (edn/read-string out)))
+            "unreadable file fails compare")
+        (is (str/includes? err (str broken ": "))
+            "error names file")))))
+
+(deftest baseline-compare-counts-no-finding-of-unreadable-file-as-fixed
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken) (if (not ready) 1 2)")
+      (is (= 0 (:exit (run-main "--only" "idioms" "--baseline-write" src)))
+          "baseline holds finding")
+      (disk/write! broken "(ns broken")
+      (let [report (edn/read-string (:out (run-main "--only" "idioms" "--baseline" "--output" "edn" src)))]
+        (is (= [] (:fixed-issues report))
+            "finding of unreadable file not fixed")
+        (is (= [(str broken)] (->> report :unreadable-files (map :file)))
+            "report lists unreadable file"))
+      (let [{:keys [out]} (run-main "--only" "idioms" "--baseline" src)]
+        (is (not (str/includes? out "--baseline-write"))
+            "no refresh hint")))))
+
+(deftest standalone-edn-report-lists-unreadable-file
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken")
+      (is (= [(str broken)]
+             (->> (run-main "--only" "idioms" "--output" "edn" src)
+                  :out
+                  edn/read-string
+                  :unreadable-files
+                  (map :file)))))))
+
+(deftest overlapping-roots-list-unreadable-file-once
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken")
+      (let [{:keys [err out]} (run-main "--only" "idioms" "--output" "edn" src (str src "/../src"))]
+        (is (str/includes? err "could not parse 1 file(s)")
+            "error counts file once")
+        (is (= 1 (count (:unreadable-files (edn/read-string out))))
+            "report lists file once")))))
+
+(defn- absolute-normalized
+  "Give `text` normalized when it is an absolute path, else nil."
+  [text]
+  (let [path (java.nio.file.Paths/get text (make-array String 0))]
+    (when (.isAbsolute path)
+      (str (.normalize path)))))
+
+(deftest edn-reports-give-unreadable-file-as-absolute-path
+  (with-clean-project
+    (fn [src broken]
+      (let [relative-src (-> (java.nio.file.Paths/get "" (make-array String 0))
+                             .toAbsolutePath
+                             (.relativize (java.nio.file.Paths/get src (make-array String 0)))
+                             str)
+            unreadable-paths (fn [options]
+                               (->> (apply run-main "--only" "idioms" "--output" "edn" (conj options relative-src))
+                                    :out
+                                    edn/read-string
+                                    :unreadable-files
+                                    (map (comp absolute-normalized :file))))]
+        (is (= 0 (:exit (run-main "--only" "idioms" "--baseline-write" relative-src)))
+            "baseline written while every file reads")
+        (disk/write! broken "(ns broken")
+        (is (= [(str broken)] (unreadable-paths []))
+            "standalone report gives absolute path")
+        (is (= [(str broken)] (unreadable-paths ["--baseline"]))
+            "baseline report gives absolute path")))))
+
 (deftest list-rules-marks-disabled-rules
   (let [{:keys [exit out]} (run-main "--only" "spade" "--rules" "{:unused-styles :off}" "--list-rules")
         lines (str/split-lines out)]

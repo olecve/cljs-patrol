@@ -291,9 +291,10 @@
         file (temp-source-file "(ns a.b\n(defn f [")
         recorder (timings/recorder (ticking-clock))]
     (try
-      (is (nil? (binding [*err* (java.io.StringWriter.)]
-                  (parser/analyze-file (disk/path file) groups recorder)))
-          "unparsable file yields no result")
+      (is (contains? (binding [*err* (java.io.StringWriter.)]
+                       (parser/analyze-file (disk/path file) groups recorder))
+                     :unreadable)
+          "unparsable file yields reason")
       (let [{:keys [phases files]} (timings/summary recorder)]
         (is (= 1 (:parse phases))
             "parse phase holds parse attempt")

@@ -492,7 +492,7 @@
       (is (= "Analyzing 1 files under /work/src// ...\n" (str errors))
           "typed text kept, though Path drops trailing slashes"))))
 
-(deftest analyze-file-warns-with-reason-for-file-it-cannot-read
+(deftest analyze-file-gives-reason-for-file-it-cannot-read
   ;; Jimfs does not check file permissions, so this test locks a file on the real disk.
   (let [dir (temp-dir/create-dir "cljs-patrol")
         file (disk/path dir "a.cljs")
@@ -503,10 +503,10 @@
         file
         (fn []
           (binding [*err* errors]
-            (is (nil? (parser/analyze-file file [(file-probe (constantly nil))]))
-                "file that cannot be read gives no result"))
-          (is (= (str "WARN: could not parse " file " : AccessDeniedException\n") (str errors))
-              "warning names exception class")))
+            (is (= {:unreadable "AccessDeniedException"} (parser/analyze-file file [(file-probe (constantly nil))]))
+                "file that cannot be read gives reason"))
+          (is (= "" (str errors))
+              "nothing printed")))
       (finally
         (temp-dir/delete-dir! dir)))))
 
@@ -563,20 +563,32 @@
     (fn [dir _]
       (is (empty? (analyze-quietly dir [(file-probe (constantly nil))] 4))))))
 
-(deftest parallel-warnings-keep-file-order
+(deftest parallel-run-lists-unreadable-files-in-file-order
   (with-project {"a.cljs" "(ns a"
                  "b.cljs" "(ns b"
                  "c.cljs" "(ns c"}
     (fn [dir files]
       (memory-fs/write! (memory-fs/path (.getFileSystem ^Path dir) (first files))
                         (str (apply str (repeat 20000 "(defn f [x] [:div {:a 1} x])\n")) "(ns a"))
-      (let [errors (java.io.StringWriter.)]
-        (binding [*err* errors]
-          (doall (:declarations (parser/analyze-project (memory-fs/typed dir) [(file-probe (constantly nil))] nil 3))))
-        (is (= files
-               (->> (str/split-lines (str errors))
-                    (keep #(second (re-matches #"WARN: could not parse (\S+) :.*" %)))))
-            "warnings in file order, on caller's stderr")))))
+      (is (= files
+             (->> (binding [*err* (java.io.StringWriter.)]
+                    (parser/analyze-project (memory-fs/typed dir) [(file-probe (constantly nil))] nil 3))
+                  :unreadable-files
+                  (map :file)))))))
+
+(deftest analyze-project-lists-files-it-cannot-read
+  (with-project {"a.cljs" "(ns a)"
+                 "b.cljs" "(ns b"}
+    (fn [dir files]
+      (let [{:keys [unreadable-files]} (binding [*err* (java.io.StringWriter.)]
+                                         (parser/analyze-project (memory-fs/typed dir)
+                                                                 [(file-probe (constantly nil))]
+                                                                 nil
+                                                                 1))]
+        (is (= [(second files)] (map :file unreadable-files))
+            "only unreadable file listed")
+        (is (string? (:unreadable (first unreadable-files)))
+            "reason given")))))
 
 (deftest analyze-project-reads-qualified-symbol-with-numeric-name
   ;; The symbol is written here as code, so the self-check in CI must read it on the release classpath.

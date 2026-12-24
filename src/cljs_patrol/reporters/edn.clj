@@ -37,10 +37,13 @@
   "Print analysis results as EDN to stdout.
 
   File paths are absolute for direct use with editor/tooling integrations.
-  Counts follow the resolved policy."
+  Counts follow the resolved policy. `:unreadable-files` lists each file of `unreadable` that could not be parsed,
+  when there is one."
   ([enabled-groups sources run-results]
    (print-report enabled-groups sources run-results (severity/policy enabled-groups {} {} false)))
   ([enabled-groups sources run-results policy]
+   (print-report enabled-groups sources run-results policy []))
+  ([enabled-groups sources run-results policy unreadable]
    (let [file-system (-> sources first :path fs/file-system-of)
          merged (->> enabled-groups
                      (map-indexed (fn [g-idx g]
@@ -57,11 +60,13 @@
          docs (->> enabled-groups
                    (map (fn [g] [(group/group-id g) (group/docs-urls g)]))
                    (into {}))
-         output (merge {:source-dirs (absolute-dirs sources)
-                        :results merged
-                        :suggestions suggestions
-                        :docs docs}
-                       (count-by-tier merged policy))]
+         output (cond-> (merge {:source-dirs (absolute-dirs sources)
+                                :results merged
+                                :suggestions suggestions
+                                :docs docs}
+                               (count-by-tier merged policy))
+                  (seq unreadable) (assoc :unreadable-files
+                                          (mapv #(with-absolute-file-path file-system %) unreadable)))]
      (println (pr-str output)))))
 
 (defn- with-tier [identities rule->tier]
@@ -73,13 +78,16 @@
   Always includes :new-issues, :baseline-issues, :fixed-issues, :exit-code,
   :blocking-count, and :warning-count (counts apply to the new-issues
   partition, according to the policy).
-  When rule->tier is provided, issues are annotated with :tier."
+  When rule->tier is provided, issues are annotated with :tier. `:unreadable-files` lists each file that could not be
+  parsed, when there is one."
   ([sources new-issues baseline-issues fixed-issues exit-code]
    (print-baseline-report sources new-issues baseline-issues fixed-issues exit-code
                           {:levels (zipmap (map :rule new-issues) (repeat :info))
                            :fail-level :info}
                           nil))
   ([sources new-issues baseline-issues fixed-issues exit-code policy rule->tier]
+   (print-baseline-report sources new-issues baseline-issues fixed-issues exit-code policy rule->tier []))
+  ([sources new-issues baseline-issues fixed-issues exit-code policy rule->tier unreadable]
    (let [abs-dirs (absolute-dirs sources)
          new-sorted (->> new-issues
                          (sort-by str)
@@ -92,15 +100,18 @@
                            vec)
          tier? (boolean rule->tier)
          blocking-pred #(severity/blocking? policy (:rule %))
-         output {:source-dirs abs-dirs
-                 :new-issues (if tier? (with-tier new-sorted rule->tier) new-sorted)
-                 :baseline-issues (if tier? (with-tier baseline-sorted rule->tier) baseline-sorted)
-                 :fixed-issues (if tier? (with-tier fixed-sorted rule->tier) fixed-sorted)
-                 :exit-code exit-code
-                 :blocking-count (->> new-sorted
-                                      (filter blocking-pred)
-                                      count)
-                 :warning-count (->> new-sorted
-                                     (remove blocking-pred)
-                                     count)}]
+         output (cond-> {:source-dirs abs-dirs
+                         :new-issues (if tier? (with-tier new-sorted rule->tier) new-sorted)
+                         :baseline-issues (if tier? (with-tier baseline-sorted rule->tier) baseline-sorted)
+                         :fixed-issues (if tier? (with-tier fixed-sorted rule->tier) fixed-sorted)
+                         :exit-code exit-code
+                         :blocking-count (->> new-sorted
+                                              (filter blocking-pred)
+                                              count)
+                         :warning-count (->> new-sorted
+                                             (remove blocking-pred)
+                                             count)}
+                  (seq unreadable) (assoc :unreadable-files
+                                          (mapv #(with-absolute-file-path (-> sources first :path fs/file-system-of) %)
+                                                unreadable)))]
      (println (pr-str output)))))
