@@ -1,0 +1,48 @@
+---
+id: CP-0185
+title: "Experimental rules: off by default and labeled"
+status: Idea
+assignee: []
+created_date: "2026-12-24T16:00:00Z"
+labels:
+  - core
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+
+### Problem
+
+Some rule ideas need real code to settle their false-finding rate before they can be on for everyone. Today a rule is
+either on at its default level or not shipped. There is no way to ship a rule that a project turns on to try it, and
+that says plainly it may still change.
+
+### Proposed
+
+1. A group can mark a rule experimental. Its default level is `:off`, so it reports nothing until `:rules` sets a level,
+   for example `{:docstrings/repeats-name-long :warning}`.
+2. `--list-rules` shows `experimental` next to such a rule, and its docs heading carries an "Experimental" note that
+   says the rule may change or be removed in any release.
+3. A baseline write records an experimental rule's findings only when the rule is on, like any other rule.
+4. An experimental rule graduates by changing its default level in a release, with a changelog line.
+
+### Open questions
+
+- Whether the severity model already allows a default level of `:off`, or needs a change. No rule uses it today.
+- Whether a group wide `:<group>/*` level should turn experimental rules on. Proposed: no, they are turned on one by
+  one.
+
+<!-- SECTION:DESCRIPTION:END -->
+
+## Definition of Done
+
+<!-- DOD:BEGIN -->
+
+- [ ] An experimental rule reports nothing by default and reports at the level `:rules` sets.
+- [ ] `--list-rules` and the rule docs label it experimental.
+- [ ] A group default such as `:docstrings/*` does not turn it on.
+- [ ] docs/severity.md describes experimental rules.
+
+<!-- DOD:END -->
