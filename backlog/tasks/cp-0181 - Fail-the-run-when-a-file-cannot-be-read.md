@@ -26,9 +26,11 @@ WARN: could not parse test/a_test.clj : Invalid symbol: test/5.
 
 ### Fix
 
-A file that cannot be read or parsed fails the run in every mode. The run still prints its findings, then lists each
-unreadable file with the reason on stderr and exits 1. `--baseline-write` refuses and writes nothing, as a baseline
-written then would miss the findings in those files. The EDN baseline report gives `:exit-code 1` too.
+A file that cannot be read or parsed fails the run in every mode. The run prints its findings, a totals line such as
+`✖ 1 file could not be parsed`, and then lists each unreadable file with its reason on stderr, once, and exits 1. The
+EDN reports carry `:unreadable-files`, and the baseline report gives `:exit-code 1`. A `--baseline` run counts none of
+the baselined findings as fixed, since an unreadable file reports nothing. `--baseline-write` refuses and writes
+nothing, as a baseline written then would miss the findings in those files.
 
 There is no way to skip a file. A project fixes the file or waits for a reader fix. A skip list can come later if a
 project needs one.

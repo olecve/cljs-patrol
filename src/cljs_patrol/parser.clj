@@ -854,13 +854,6 @@
           :else
           (recur (z/up current) current (conj passed node)))))))
 
-(defn- warn-unparsed
-  "Print the warning for a file that could not be read or parsed, and give {:unreadable reason}."
-  [file-path reason]
-  (binding [*out* *err*]
-    (println "WARN: could not parse" file-path ":" reason))
-  {:unreadable (str reason)})
-
 (defn- parsed-file
   "Give the ns info, reader conditionals and zipper of a file whose `source` was read into `zloc`."
   [source zloc]
@@ -872,13 +865,13 @@
      :zloc zloc}))
 
 (defn- parse-file
-  "Read file and its ns form, or warn and give {:unreadable reason} for a file the reader cannot parse."
-  [file file-path]
+  "Read file and its ns form, or give {:unreadable reason} for a file the reader cannot parse."
+  [file]
   (let [read (try (let [source (fs/read-text file)] [source (z/of-string source)])
                   (catch IOException e
-                    (warn-unparsed file-path (fs/failure-reason e)))
+                    {:unreadable (fs/failure-reason e)})
                   (catch Exception e
-                    (warn-unparsed file-path (.getMessage e))))]
+                    {:unreadable (str (.getMessage e))}))]
     (if (map? read)
       read
       (apply parsed-file read))))
@@ -956,7 +949,7 @@
      (when (seq applicable)
        (if recorder
          (let [started (timings/now recorder)
-               parsed (parse-file file file-path)
+               parsed (parse-file file)
                views (when-not (:unreadable parsed)
                        (file-views parsed file-path applicable ext))
                parse-nanos (- (timings/now recorder) started)]
@@ -968,7 +961,7 @@
                                                :parse parse-nanos
                                                :walk 0})
                parsed)))
-         (let [parsed (parse-file file file-path)]
+         (let [parsed (parse-file file)]
            (if (:unreadable parsed)
              parsed
              (->> (file-views parsed file-path applicable ext)

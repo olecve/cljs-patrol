@@ -51,7 +51,7 @@
   (str n " " word (when (not= 1 n) "s")))
 
 (defn- totals-line [findings {:keys [present fixed strict?]
-                              :as baseline}]
+                              :as baseline} unreadable]
   (let [by-severity (->> findings
                          (map :severity)
                          frequencies)
@@ -66,6 +66,7 @@
                              (str ", " info " info"))
                            ")" baseline-part)
       (and strict? (pos? fixed)) (str "\u2716 No new problems" baseline-part)
+      (pos? unreadable) (str "\u2716 " (counted unreadable "file") " could not be parsed" baseline-part)
       :else (str "\u2714 No " (when baseline "new ") "problems" baseline-part))))
 
 (defn- fixed-line [{:keys [fixed strict?]}]
@@ -87,15 +88,16 @@
   "Print `findings` grouped by file, then the totals and a docs link per rule that fired.
   Options:
     :docs - rule-key -> docs URL
-    :baseline - {:present n :fixed n :strict? bool}, for a run compared against a baseline"
-  [findings {:keys [docs baseline]}]
+    :baseline - {:present n :fixed n :strict? bool}, for a run compared against a baseline
+    :unreadable - how many files could not be parsed"
+  [findings {:keys [docs baseline unreadable]}]
   (doseq [[file file-findings] (->> findings
                                     (group-by :file)
                                     (sort-by key))]
     (println)
     (run! println (file-lines file file-findings)))
   (println)
-  (println (totals-line findings baseline))
+  (println (totals-line findings baseline (or unreadable 0)))
   (some-> (fixed-line baseline) println)
   (when-let [lines (docs-lines findings docs)]
     (println)

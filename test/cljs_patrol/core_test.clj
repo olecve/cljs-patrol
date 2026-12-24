@@ -269,11 +269,15 @@
   (with-clean-project
     (fn [src broken]
       (disk/write! broken "(ns broken")
-      (let [{:keys [exit err]} (run-main "--only" "idioms" src)]
+      (let [{:keys [exit err out]} (run-main "--only" "idioms" src)]
         (is (= 1 exit)
             "unreadable file fails run")
-        (is (str/includes? err (str "Error: could not read 1 file(s), so nothing in them was checked:\n  " broken ": "))
-            "error names file")))))
+        (is (str/includes? err (str "Error: could not parse 1 file(s), so nothing in them was checked:\n  " broken ": "))
+            "error names file")
+        (is (= 1 (count (re-seq #"could not parse" err)))
+            "file named once")
+        (is (str/includes? out "\u2716 1 file could not be parsed")
+            "totals line does not claim success")))))
 
 (deftest baseline-write-refuses-when-file-cannot-be-read
   (with-clean-project
@@ -298,6 +302,40 @@
             "unreadable file fails compare")
         (is (str/includes? err (str broken ": "))
             "error names file")))))
+
+(deftest baseline-compare-counts-no-finding-of-unreadable-file-as-fixed
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken) (if (not ready) 1 2)")
+      (is (= 0 (:exit (run-main "--only" "idioms" "--baseline-write" src)))
+          "baseline holds finding")
+      (disk/write! broken "(ns broken")
+      (let [report (edn/read-string (:out (run-main "--only" "idioms" "--baseline" "--output" "edn" src)))]
+        (is (= [] (:fixed-issues report))
+            "finding of unreadable file not fixed")
+        (is (= [(str broken)] (->> report :unreadable-files (map :file)))
+            "report lists unreadable file"))
+      (let [{:keys [out]} (run-main "--only" "idioms" "--baseline" src)]
+        (is (not (str/includes? out "--baseline-write"))
+            "no refresh hint")))))
+
+(deftest standalone-edn-report-lists-unreadable-file
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken")
+      (is (= [(str broken)]
+             (->> (run-main "--only" "idioms" "--output" "edn" src)
+                  :out
+                  edn/read-string
+                  :unreadable-files
+                  (map :file)))))))
+
+(deftest overlapping-roots-list-unreadable-file-once
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken")
+      (is (str/includes? (:err (run-main "--only" "idioms" src (str src "/../src")))
+                         "could not parse 1 file(s)")))))
 
 (deftest list-rules-marks-disabled-rules
   (let [{:keys [exit out]} (run-main "--only" "spade" "--rules" "{:unused-styles :off}" "--list-rules")

@@ -57,11 +57,13 @@
          docs (->> enabled-groups
                    (map (fn [g] [(group/group-id g) (group/docs-urls g)]))
                    (into {}))
-         output (merge {:source-dirs (absolute-dirs sources)
-                        :results merged
-                        :suggestions suggestions
-                        :docs docs}
-                       (count-by-tier merged policy))]
+         unreadable (->> run-results (mapcat :unreadable-files) vec)
+         output (cond-> (merge {:source-dirs (absolute-dirs sources)
+                                :results merged
+                                :suggestions suggestions
+                                :docs docs}
+                               (count-by-tier merged policy))
+                  (seq unreadable) (assoc :unreadable-files unreadable))]
      (println (pr-str output)))))
 
 (defn- with-tier [identities rule->tier]
@@ -73,13 +75,16 @@
   Always includes :new-issues, :baseline-issues, :fixed-issues, :exit-code,
   :blocking-count, and :warning-count (counts apply to the new-issues
   partition, according to the policy).
-  When rule->tier is provided, issues are annotated with :tier."
+  When rule->tier is provided, issues are annotated with :tier. `:unreadable-files` lists each file that could not be
+  parsed, when there is one."
   ([sources new-issues baseline-issues fixed-issues exit-code]
    (print-baseline-report sources new-issues baseline-issues fixed-issues exit-code
                           {:levels (zipmap (map :rule new-issues) (repeat :info))
                            :fail-level :info}
                           nil))
   ([sources new-issues baseline-issues fixed-issues exit-code policy rule->tier]
+   (print-baseline-report sources new-issues baseline-issues fixed-issues exit-code policy rule->tier []))
+  ([sources new-issues baseline-issues fixed-issues exit-code policy rule->tier unreadable]
    (let [abs-dirs (absolute-dirs sources)
          new-sorted (->> new-issues
                          (sort-by str)
@@ -92,15 +97,16 @@
                            vec)
          tier? (boolean rule->tier)
          blocking-pred #(severity/blocking? policy (:rule %))
-         output {:source-dirs abs-dirs
-                 :new-issues (if tier? (with-tier new-sorted rule->tier) new-sorted)
-                 :baseline-issues (if tier? (with-tier baseline-sorted rule->tier) baseline-sorted)
-                 :fixed-issues (if tier? (with-tier fixed-sorted rule->tier) fixed-sorted)
-                 :exit-code exit-code
-                 :blocking-count (->> new-sorted
-                                      (filter blocking-pred)
-                                      count)
-                 :warning-count (->> new-sorted
-                                     (remove blocking-pred)
-                                     count)}]
+         output (cond-> {:source-dirs abs-dirs
+                         :new-issues (if tier? (with-tier new-sorted rule->tier) new-sorted)
+                         :baseline-issues (if tier? (with-tier baseline-sorted rule->tier) baseline-sorted)
+                         :fixed-issues (if tier? (with-tier fixed-sorted rule->tier) fixed-sorted)
+                         :exit-code exit-code
+                         :blocking-count (->> new-sorted
+                                              (filter blocking-pred)
+                                              count)
+                         :warning-count (->> new-sorted
+                                             (remove blocking-pred)
+                                             count)}
+                  (seq unreadable) (assoc :unreadable-files (vec unreadable)))]
      (println (pr-str output)))))

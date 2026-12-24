@@ -322,18 +322,24 @@
 (def ^:private report-file "report.html")
 
 (defn- unreadable-files
-  "Give each file of `run-results` that the reader could not parse, once per file."
+  "Give each file of `run-results` that the reader could not parse, once per file however its root spells it."
   [run-results]
   (->> run-results
-       (mapcat :unreadable-files)
-       distinct
-       vec))
+       (mapcat (fn [{:keys [source-dir unreadable-files]}]
+                 (let [file-system (fs/file-system-of source-dir)]
+                   (map #(vector (fs/normalized-absolute (fs/path file-system (:file %))) %) unreadable-files))))
+       (reduce (fn [[seen files] [id file]]
+                 (if (contains? seen id)
+                   [seen files]
+                   [(conj seen id) (conj files file)]))
+               [#{} []])
+       second))
 
 (defn- print-unreadable!
   "Print each of `files` to stderr, saying that nothing in it was checked."
   [files]
   (binding [*out* *err*]
-    (println (str "\nError: could not read " (count files) " file(s), so nothing in them was checked:"))
+    (println (str "\nError: could not parse " (count files) " file(s), so nothing in them was checked:"))
     (doseq [{:keys [file unreadable]} files]
       (println (str "  " file ": " unreadable)))))
 
@@ -386,12 +392,14 @@
                                    rule))
           {new-issues :new
            present :present
-           fixed :fixed} (baseline/diff-baseline
-                          (into #{} (filter #(contains? active-rules (:rule %))) ok)
-                          found)
+           all-fixed :fixed} (baseline/diff-baseline
+                              (into #{} (filter #(contains? active-rules (:rule %))) ok)
+                              found)
           policy (:policy opts)
           blocking-new (filter #(severity/blocking? policy (:rule %)) new-issues)
           unreadable (unreadable-files run-results)
+          ;; An unreadable file reports nothing, so its baselined findings would look fixed.
+          fixed (if (seq unreadable) #{} all-fixed)
           exit-code (if (or (seq blocking-new) (seq unreadable) (and (:strict-baseline opts) (seq fixed))) 1 0)]
       (when (= :markdown (:output opts))
         (println "Error: --output markdown is not supported with --baseline.")
@@ -399,7 +407,7 @@
       (case (:output opts)
         :edn (edn-reporter/print-baseline-report
               sources new-issues present fixed exit-code
-              policy rule->tier)
+              policy rule->tier unreadable)
         :html (do
                 (html-reporter/write-baseline-report
                  enabled-groups run-results (:report-path opts)
@@ -411,7 +419,8 @@
                                 {:baseline {:fixed (count fixed)
                                             :present present
                                             :strict? (boolean (:strict-baseline opts))}
-                                 :docs (docs-by-rule enabled-groups)})))
+                                 :docs (docs-by-rule enabled-groups)
+                                 :unreadable (count unreadable)})))
       (when (seq unreadable)
         (print-unreadable! unreadable))
       (exit! opts exit-code))))
@@ -432,7 +441,8 @@
       :edn (edn-reporter/print-report enabled-groups sources run-results policy)
       :markdown (md-reporter/print-report enabled-groups sources run-results)
       (console/print-report (console-findings enabled-groups run-results (fn [{:keys [rule]}] (severity/label policy rule)))
-                            {:docs (docs-by-rule enabled-groups)}))
+                            {:docs (docs-by-rule enabled-groups)
+                             :unreadable (count unreadable)}))
     (when (seq unreadable)
       (print-unreadable! unreadable))
     (exit! opts (if any-failed? 1 0))))
