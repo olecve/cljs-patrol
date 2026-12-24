@@ -123,11 +123,12 @@ src/app/subs.cljs
 ```
 
 A file that cannot be parsed fails the run. It reports nothing, so the run cannot tell which baselined findings it still
-holds and counts none as fixed. The totals line says so, and the files are listed with their reasons:
+holds and counts none as fixed. The files are always listed last, with their reasons. When there is no new problem, the
+totals line names the failure too:
 
 ```
 ✖ 1 file could not be parsed · 8 in baseline, 0 fixed
-
+...
 Error: could not parse 1 file(s), so nothing in them was checked:
   src/app/subs.cljs: Unexpected EOF. [at line 40, column 1]
 ```

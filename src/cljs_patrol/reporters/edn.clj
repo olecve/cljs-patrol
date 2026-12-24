@@ -42,7 +42,7 @@
   ([enabled-groups sources run-results]
    (print-report enabled-groups sources run-results (severity/policy enabled-groups {} {} false)))
   ([enabled-groups sources run-results policy]
-   (print-report enabled-groups sources run-results policy (mapcat :unreadable-files run-results)))
+   (print-report enabled-groups sources run-results policy []))
   ([enabled-groups sources run-results policy unreadable]
    (let [file-system (-> sources first :path fs/file-system-of)
          merged (->> enabled-groups
