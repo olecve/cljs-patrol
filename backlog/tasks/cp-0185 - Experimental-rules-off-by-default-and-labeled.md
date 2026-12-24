@@ -39,7 +39,7 @@ that says plainly it may still change.
 A group marks rules experimental through the optional `RuleExperimental` protocol. Such a rule defaults to `:off`, and
 `group/validate-experimental` checks that only experimental rules default to `:off`. Only the rule's own key, bare or
 qualified, sets its level: group and tier keys leave it off. `--list-rules` adds `[experimental]`, and docs/severity.md
-describes the lifecycle. Each experimental rule's page says so under its heading when the first one lands.
+describes the lifecycle. The note on the rule page, and the docs test for it, come with the first experimental rule.
 
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -48,7 +48,8 @@ describes the lifecycle. Each experimental rule's page says so under its heading
 <!-- DOD:BEGIN -->
 
 - [x] An experimental rule reports nothing by default and reports at the level `:rules` sets.
-- [x] `--list-rules` and the rule docs label it experimental.
+- [x] `--list-rules` labels it experimental.
+- [ ] Its rule page says so under its heading, with a docs test (with the first experimental rule).
 - [x] A group default such as `:docstrings/*` does not turn it on.
 - [x] docs/severity.md describes experimental rules.
 

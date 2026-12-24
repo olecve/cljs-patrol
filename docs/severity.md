@@ -36,12 +36,14 @@ config key; specificity applies after merging. A flag tier key therefore does no
 
 ## Experimental rules
 
-An experimental rule defaults to `:off` and reports nothing until its own key sets a level, as in
-`{:rules {:<group>/<rule> :warning}}`. A group key such as `:docstrings/*` or a tier key such as `:tier/cleanup` leaves
-it off, so turning a group or tier on never pulls in a rule that is still being tried.
+An experimental rule defaults to `:off` and reports nothing until its own key, bare or qualified, sets a level, as in
+`{:rules {:<group>/<rule> :warning}}` or `{:rules {:<rule> :warning}}`. A group key such as `:docstrings/*` or a tier
+key such as `:tier/cleanup` leaves it off, so turning a group or tier on never pulls in a rule that is still being
+tried.
 
 An experimental rule may change or be removed in any release, and its findings may shift while its false-finding rate is
-settled. It graduates when a release gives it a default level, which the changelog names. `--list-rules` marks it
+settled. It graduates when a release gives it a default level, which the changelog names. When a release removes one,
+its key becomes an unknown rule key, which stops the run until the config drops it. `--list-rules` marks it
 `[experimental]`, and its rule page says so under its heading.
 
 ## Tiers
