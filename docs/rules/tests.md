@@ -161,6 +161,19 @@ convention is about, and an assertion with no message says nothing either way.
   (is (= 200 status))
   (when (= 200 status)
     (is (= :order/empty (:code body)))))
+
+;; the body of thrown? and thrown-with-msg? is the code under test
+(is (thrown-with-msg? ExceptionInfo #"cancelled"
+                      (if children?
+                        (run-in-children tasks)
+                        (run tasks))))
+
+;; the local states the expectation; the conditional only picks which call runs
+(doseq [[children? expected-exit] [[true 2] [false 3]]]
+  (is (= expected-exit
+         (if children?
+           (run-in-children tasks)
+           (run tasks)))))
 ```
 
 <details>
@@ -188,9 +201,17 @@ branches per element of a collection, not per assertion. In a resolved core comp
 argument is a literal (a string, number, keyword, boolean, nil, quoted form, or a collection of those), a conditional on
 the actual side is left alone: the literal states the expectation, and when the guard does not hold the comparison fails
 rather than being skipped. A local binding named `=`, `not=` or `==` does not receive this exemption, even with an
-explicit core refer. Reported rather than blocking, because the guard shape has defensible uses: a `when` narrowing a
-`doseq` to the combination under test reads as deliberate. Set `:tests/conditional-assertion :error` in `:rules` to
-enforce it.
+explicit core refer. In a resolved core comparison of exactly two arguments, an `if` or `if-not` whose two branches are
+both calls is left alone too when the other argument is a name without a namespace: the name states the expectation, and
+the conditional only picks which code runs. A branch that works out a value in place is still reported: a literal, a
+quoted form, another conditional, or `let`, `letfn`, `do`, `fn`, `loop`, `for`, `or`, `and`, `cond->` or `cond->>`,
+written bare or from `clojure.core` or `cljs.core`, including the `*` forms such as `let*`. These are missed: a pair of
+calls that work out the expected value, such as `(if owner? (label :you) (label :them))`; a branch built with `->`,
+`->>`, `some->`, `some->>`, `as->`, `binding` or `doto`, since these usually wrap the call under test; and a conditional
+in the test or in the call arguments of such an `if`. A conditional in the body of a bare `thrown?` (after the class) or
+`thrown-with-msg?` (after the class and the pattern) is left alone: the class and the pattern state the expectation.
+Reported rather than blocking, because the guard shape has defensible uses: a `when` narrowing a `doseq` to the
+combination under test reads as deliberate. Set `:tests/conditional-assertion :error` in `:rules` to enforce it.
 
 ```clojure clj
 ;; flagged
