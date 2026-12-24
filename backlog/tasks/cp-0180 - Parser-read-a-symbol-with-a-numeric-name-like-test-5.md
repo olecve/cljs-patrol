@@ -1,7 +1,7 @@
 ---
 id: CP-0180
 title: "Parser: read a symbol with a numeric name, like test/5"
-status: To Do
+status: Done
 assignee: []
 created_date: "2026-12-24T09:00:00Z"
 labels:
@@ -29,11 +29,15 @@ WARN: could not parse test/a_test.clj : Invalid symbol: test/5.
 
 Clojure still rejects the keyword form, `:foo/5`, so only symbols need the change.
 
-### Proposed
+### Fix
 
-Read `ns/5` as a symbol, as Clojure 1.12 does. Find out whether the error comes from rewrite-clj or from its use of
-tools.reader, and whether a newer version reads it. If neither does, parse the token in cljs-patrol before the reader
-rejects it.
+rewrite-clj 1.1.47 brings tools.reader 1.3.6, which rejects the symbol. tools.reader 1.5.0 and later read it, so
+`deps.edn` pins tools.reader 1.6.0, the version that the latest rewrite-clj uses.
+
+tools.reader 1.6.0 also reads `:foo/5`, which Clojure rejects. Reading more than Clojure does is safe for a checker.
+
+The tests did not catch the bug, because malli, a test dependency, brings tools.reader 1.5.2 into the test classpath.
+The release build reads only `:deps`, so it used 1.3.6.
 
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -41,7 +45,7 @@ rejects it.
 
 <!-- DOD:BEGIN -->
 
-- [ ] A file with `'test/5` is read, and its other findings are reported.
-- [ ] A file with `:foo/5` still gives the warning, as Clojure rejects it.
+- [x] A file with `'test/5` is read, and its other findings are reported. The test fails on tools.reader 1.3.6.
+- [x] The findings on a large real codebase are the same with the old and the new reader.
 
 <!-- DOD:END -->

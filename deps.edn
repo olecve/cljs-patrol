@@ -1,6 +1,8 @@
 {:paths ["src" "resources"]
  :deps
  {rewrite-clj/rewrite-clj {:mvn/version "1.1.47"}
+  ;; rewrite-clj 1.1.47 brings tools.reader 1.3.6, which rejects symbols like test/5 that Clojure 1.12 reads.
+  org.clojure/tools.reader {:mvn/version "1.6.0"}
   hiccup/hiccup {:mvn/version "2.0.0-RC3"}
   org.clojure/tools.cli {:mvn/version "1.1.230"}
   com.github.clj-easy/graal-build-time {:mvn/version "1.0.5"}}
