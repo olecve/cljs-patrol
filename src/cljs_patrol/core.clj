@@ -213,6 +213,8 @@
 (defn run-all
   "Analyze each of sources with enabled-groups, return one {:source-dir … :source-text … :group-results [...]} per source.
 
+  Each also carries `:unreadable-files`, each {:file :unreadable reason} of that source the reader could not parse.
+
   A source is {:path its `Path`, :text the folder as typed}. The text is what the progress line and the HTML report print.
   Sources in a run belong to one file system.
   Each directory is judged on its own findings, while `:usages-in-run` and `:declarations-in-run`
@@ -238,22 +240,23 @@
          run-files (->> parsed
                         (mapcat :file-results)
                         (into {} (map file-entry)))]
-     (mapv (fn [source {:keys [declarations dynamic-sites usages file-results]}]
+     (mapv (fn [source {:keys [declarations dynamic-sites usages file-results unreadable-files]}]
              (let [evidence (vals (into run-files (map file-entry) file-results))]
-               (analyze-groups source
-                               {:declarations declarations
-                                :declarations-in-run (->> evidence
-                                                          (mapcat :declarations)
-                                                          vec)
-                                :file-key #(some-> % file-id str)
-                                :reportable-file? reportable-file?
-                                :dynamic-sites dynamic-sites
-                                :usages usages
-                                :usages-in-run (->> evidence
-                                                    (mapcat :usages)
-                                                    vec)}
-                               enabled-groups
-                               recorder)))
+               (assoc (analyze-groups source
+                                      {:declarations declarations
+                                       :declarations-in-run (->> evidence
+                                                                 (mapcat :declarations)
+                                                                 vec)
+                                       :file-key #(some-> % file-id str)
+                                       :reportable-file? reportable-file?
+                                       :dynamic-sites dynamic-sites
+                                       :usages usages
+                                       :usages-in-run (->> evidence
+                                                           (mapcat :usages)
+                                                           vec)}
+                                      enabled-groups
+                                      recorder)
+                      :unreadable-files unreadable-files)))
            sources
            parsed))))
 
@@ -318,6 +321,22 @@
 
 (def ^:private report-file "report.html")
 
+(defn- unreadable-files
+  "Give each file of `run-results` that the reader could not parse, once per file."
+  [run-results]
+  (->> run-results
+       (mapcat :unreadable-files)
+       distinct
+       vec))
+
+(defn- print-unreadable!
+  "Print each of `files` to stderr, saying that nothing in it was checked."
+  [files]
+  (binding [*out* *err*]
+    (println (str "\nError: could not read " (count files) " file(s), so nothing in them was checked:"))
+    (doseq [{:keys [file unreadable]} files]
+      (println (str "  " file ": " unreadable)))))
+
 (defn- available-processors []
   (.availableProcessors (Runtime/getRuntime)))
 
@@ -341,6 +360,10 @@
 (defn- run-baseline-write! [enabled-groups run-results opts baseline rule->tier]
   (let [identities (baseline/collect-identities run-results)
         {:keys [path text]} baseline]
+    (when-let [unreadable (seq (unreadable-files run-results))]
+      (print-unreadable! unreadable)
+      (println (str "\nRefusing to write " text ": it would miss the findings in the files above."))
+      (exit! opts 1))
     (when-let [{:keys [added error]} (baseline-write-refusal baseline identities (:allow-new opts))]
       (if error
         (do
@@ -368,7 +391,8 @@
                           found)
           policy (:policy opts)
           blocking-new (filter #(severity/blocking? policy (:rule %)) new-issues)
-          exit-code (if (or (seq blocking-new) (and (:strict-baseline opts) (seq fixed))) 1 0)]
+          unreadable (unreadable-files run-results)
+          exit-code (if (or (seq blocking-new) (seq unreadable) (and (:strict-baseline opts) (seq fixed))) 1 0)]
       (when (= :markdown (:output opts))
         (println "Error: --output markdown is not supported with --baseline.")
         (exit! opts 1))
@@ -388,13 +412,17 @@
                                             :present present
                                             :strict? (boolean (:strict-baseline opts))}
                                  :docs (docs-by-rule enabled-groups)})))
+      (when (seq unreadable)
+        (print-unreadable! unreadable))
       (exit! opts exit-code))))
 
 (defn- run-standalone! [enabled-groups run-results opts sources]
   (let [policy (:policy opts)
-        any-failed? (standalone-failed? {:enabled-groups enabled-groups
-                                         :run-results run-results
-                                         :policy policy})]
+        unreadable (unreadable-files run-results)
+        any-failed? (or (seq unreadable)
+                        (standalone-failed? {:enabled-groups enabled-groups
+                                             :run-results run-results
+                                             :policy policy}))]
     (case (:output opts)
       :html (do
               (html-reporter/write-report enabled-groups run-results (:report-path opts) policy)
@@ -405,6 +433,8 @@
       :markdown (md-reporter/print-report enabled-groups sources run-results)
       (console/print-report (console-findings enabled-groups run-results (fn [{:keys [rule]}] (severity/label policy rule)))
                             {:docs (docs-by-rule enabled-groups)}))
+    (when (seq unreadable)
+      (print-unreadable! unreadable))
     (exit! opts (if any-failed? 1 0))))
 
 (defn- start-baseline-file

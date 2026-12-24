@@ -251,6 +251,54 @@
         (is (= [] (:new-issues report) (:fixed-issues report) (:baseline-issues report))
             "excluded group is outside baseline scope")))))
 
+(defn- with-clean-project
+  "Call `f` with the source folder of a project with no idioms finding and the path of a file not yet written there."
+  [f]
+  (temp-dir/with-dir "cljs-patrol-unreadable"
+    (fn [dir]
+      (let [src (str dir "/src")]
+        (disk/write! (disk/path src "clean.cljs") "(ns clean)")
+        (f src (disk/path src "broken.cljs"))))))
+
+(deftest standalone-run-passes-when-every-file-is-read
+  (with-clean-project
+    (fn [src _]
+      (is (= 0 (:exit (run-main "--only" "idioms" src)))))))
+
+(deftest standalone-run-fails-on-file-it-cannot-read
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken")
+      (let [{:keys [exit err]} (run-main "--only" "idioms" src)]
+        (is (= 1 exit)
+            "unreadable file fails run")
+        (is (str/includes? err (str "Error: could not read 1 file(s), so nothing in them was checked:\n  " broken ": "))
+            "error names file")))))
+
+(deftest baseline-write-refuses-when-file-cannot-be-read
+  (with-clean-project
+    (fn [src broken]
+      (disk/write! broken "(ns broken")
+      (let [{:keys [exit out]} (run-main "--only" "idioms" "--baseline-write" src)]
+        (is (= 1 exit)
+            "write refused")
+        (is (str/includes? out "Refusing to write")
+            "refusal printed")
+        (is (not (fs/exists? (disk/path src ".cljs-patrol/baseline.edn")))
+            "no baseline written")))))
+
+(deftest baseline-compare-fails-on-file-it-cannot-read
+  (with-clean-project
+    (fn [src broken]
+      (is (= 0 (:exit (run-main "--only" "idioms" "--baseline-write" src)))
+          "baseline written while every file reads")
+      (disk/write! broken "(ns broken")
+      (let [{:keys [exit out err]} (run-main "--only" "idioms" "--baseline" "--output" "edn" src)]
+        (is (= 1 exit (:exit-code (edn/read-string out)))
+            "unreadable file fails compare")
+        (is (str/includes? err (str broken ": "))
+            "error names file")))))
+
 (deftest list-rules-marks-disabled-rules
   (let [{:keys [exit out]} (run-main "--only" "spade" "--rules" "{:unused-styles :off}" "--list-rules")
         lines (str/split-lines out)]

@@ -27,9 +27,10 @@ not get reported twice.
 Files are analyzed in parallel, as many at once as there are processors. `--jobs N` sets how many, up to 256, and
 `--jobs 1` reads them one at a time. The output is the same either way.
 
-By default, exits with code `1` when any blocking issue is found, making it suitable for CI pipelines. Rule levels and
-the blocking threshold are set with [`:rules` and `:fail-level`](docs/severity.md) and existing issues can be ignored
-with [`--baseline`](docs/baseline.md).
+By default, exits with code `1` when any blocking issue is found, making it suitable for CI pipelines. A file that
+cannot be read or parsed fails the run too, since nothing in it was checked, and `--baseline-write` then writes nothing.
+Rule levels and the blocking threshold are set with [`:rules` and `:fail-level`](docs/severity.md) and existing issues
+can be ignored with [`--baseline`](docs/baseline.md).
 
 ### Standalone jar
 

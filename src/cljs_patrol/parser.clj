@@ -855,26 +855,33 @@
           (recur (z/up current) current (conj passed node)))))))
 
 (defn- warn-unparsed
-  "Print the warning for a file that could not be read or parsed, and give nil."
+  "Print the warning for a file that could not be read or parsed, and give {:unreadable reason}."
   [file-path reason]
   (binding [*out* *err*]
     (println "WARN: could not parse" file-path ":" reason))
-  nil)
+  {:unreadable (str reason)})
+
+(defn- parsed-file
+  "Give the ns info, reader conditionals and zipper of a file whose `source` was read into `zloc`."
+  [source zloc]
+  (let [conditionals (if (str/includes? source "#?") (conditional-nodes (z/root zloc)) (IdentityHashMap.))
+        ns-cache (IdentityHashMap.)]
+    {:ns-info (or (find-ns-info zloc conditionals ns-cache) empty-ns-info)
+     :conditionals conditionals
+     :ns-cache ns-cache
+     :zloc zloc}))
 
 (defn- parse-file
-  "Read file and its ns form, or warn and return nil for a file the reader cannot parse."
+  "Read file and its ns form, or warn and give {:unreadable reason} for a file the reader cannot parse."
   [file file-path]
-  (when-let [[source zloc] (try (let [source (fs/read-text file)] [source (z/of-string source)])
-                                (catch IOException e
-                                  (warn-unparsed file-path (fs/failure-reason e)))
-                                (catch Exception e
-                                  (warn-unparsed file-path (.getMessage e))))]
-    (let [conditionals (if (str/includes? source "#?") (conditional-nodes (z/root zloc)) (IdentityHashMap.))
-          ns-cache (IdentityHashMap.)]
-      {:ns-info (or (find-ns-info zloc conditionals ns-cache) empty-ns-info)
-       :conditionals conditionals
-       :ns-cache ns-cache
-       :zloc zloc})))
+  (let [read (try (let [source (fs/read-text file)] [source (z/of-string source)])
+                  (catch IOException e
+                    (warn-unparsed file-path (fs/failure-reason e)))
+                  (catch Exception e
+                    (warn-unparsed file-path (.getMessage e))))]
+    (if (map? read)
+      read
+      (apply parsed-file read))))
 
 (defn- walk-file [{:keys [zloc ns-info]} file-path handlers]
   (binding [*file-memo* (HashMap.)]
@@ -938,6 +945,7 @@
 
 (defn analyze-file
   "Parse the source file at the `Path` `file` and return {:declarations :usages :dynamic-sites}.
+  A file the reader cannot parse gives {:unreadable reason} instead.
   Only groups whose `file-extensions` include this file's extension are invoked. With a
   `recorder`, the time each step and each group's handlers took is added to it."
   ([file enabled-groups] (analyze-file file enabled-groups nil))
@@ -948,20 +956,24 @@
      (when (seq applicable)
        (if recorder
          (let [started (timings/now recorder)
-               parsed (some-> (parse-file file file-path) (file-views file-path applicable ext))
+               parsed (parse-file file file-path)
+               views (when-not (:unreadable parsed)
+                       (file-views parsed file-path applicable ext))
                parse-nanos (- (timings/now recorder) started)]
-           (if parsed
-             (walk-file-timed parsed file-path recorder parse-nanos)
+           (if views
+             (walk-file-timed views file-path recorder parse-nanos)
              (do
                (timings/record-file! recorder {:file file-path
                                                :handlers {}
                                                :parse parse-nanos
                                                :walk 0})
-               nil)))
-         (some-> (parse-file file file-path)
-                 (file-views file-path applicable ext)
-                 (->> (map (fn [[parsed groups]] (walk-file parsed file-path (collect-handlers groups))))
-                      (apply merge-with into))))))))
+               parsed)))
+         (let [parsed (parse-file file file-path)]
+           (if (:unreadable parsed)
+             parsed
+             (->> (file-views parsed file-path applicable ext)
+                  (map (fn [[view groups]] (walk-file view file-path (collect-handlers groups))))
+                  (apply merge-with into)))))))))
 
 (defn enabled-extensions
   "Union of the extensions `enabled-groups` declare, so a file is opened only when some enabled group can read it."
@@ -1026,8 +1038,9 @@
   "Analyze all source files under the source folder `source` using enabled-groups.
 
   `source` is {:path the `Path` to read, :text the folder as typed}, and the progress line prints that text.
-  Returns {:declarations :usages :dynamic-sites} across all files and `:file-results`,
-  the parsed evidence with its source `:file`, including records that carry no file themselves. With a `recorder`, the
+  Returns {:declarations :usages :dynamic-sites} across all files, `:file-results`,
+  the parsed evidence with its source `:file`, including records that carry no file themselves, and
+  `:unreadable-files`, each {:file :unreadable reason} the reader could not parse. With a `recorder`, the
   time discovery and each file took is added to it. Up to `jobs` files are read at once,
   one by default."
   ([source enabled-groups] (analyze-project source enabled-groups nil))
@@ -1041,7 +1054,10 @@
        {:declarations (mapcat :declarations results)
         :usages (mapcat :usages results)
         :dynamic-sites (mapcat :dynamic-sites results)
-        :file-results results}))))
+        :file-results results
+        :unreadable-files (->> results
+                               (filter :unreadable)
+                               (mapv #(select-keys % [:file :unreadable])))}))))
 
 (defn descendant-locs
   "Return the locs strictly inside `loc`, confined to it."

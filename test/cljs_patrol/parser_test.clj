@@ -503,8 +503,8 @@
         file
         (fn []
           (binding [*err* errors]
-            (is (nil? (parser/analyze-file file [(file-probe (constantly nil))]))
-                "file that cannot be read gives no result"))
+            (is (= {:unreadable "AccessDeniedException"} (parser/analyze-file file [(file-probe (constantly nil))]))
+                "file that cannot be read gives reason"))
           (is (= (str "WARN: could not parse " file " : AccessDeniedException\n") (str errors))
               "warning names exception class")))
       (finally
@@ -577,6 +577,20 @@
                (->> (str/split-lines (str errors))
                     (keep #(second (re-matches #"WARN: could not parse (\S+) :.*" %)))))
             "warnings in file order, on caller's stderr")))))
+
+(deftest analyze-project-lists-files-it-cannot-read
+  (with-project {"a.cljs" "(ns a)"
+                 "b.cljs" "(ns b"}
+    (fn [dir files]
+      (let [{:keys [unreadable-files]} (binding [*err* (java.io.StringWriter.)]
+                                         (parser/analyze-project (memory-fs/typed dir)
+                                                                 [(file-probe (constantly nil))]
+                                                                 nil
+                                                                 1))]
+        (is (= [(second files)] (map :file unreadable-files))
+            "only unreadable file listed")
+        (is (string? (:unreadable (first unreadable-files)))
+            "reason given")))))
 
 (deftest parallel-run-rethrows-first-failing-file
   (with-project four-files
