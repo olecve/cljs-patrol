@@ -236,8 +236,7 @@
 
 (def ^:private non-call-heads
   "Heads of lists that work out a value in place rather than call the code under test."
-  (into #{"quote" "do" "let" "letfn" "fn" "fn*" "loop" "for" "binding" "doto"
-          "or" "and" "->" "->>" "cond->" "cond->>" "some->" "some->>" "as->"}
+  (into #{"quote" "do" "let" "let*" "letfn" "letfn*" "fn" "fn*" "loop" "loop*" "for" "or" "and" "cond->" "cond->>"}
         conditional-heads))
 
 (defn- call?
@@ -246,7 +245,8 @@
   (boolean
    (when-let [head (when (= :list (z/tag loc))
                      (some-> loc z/down symbol-token))]
-     (not (contains? non-call-heads (name head))))))
+     (not (and (contains? #{nil "clojure.core" "cljs.core"} (namespace head))
+               (contains? non-call-heads (name head)))))))
 
 (defn- plain-symbol? [loc]
   (boolean

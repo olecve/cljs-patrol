@@ -326,9 +326,22 @@
   (is (= [0 0 1]
          (counts (str referred-ns "(is (= actual (if owner? (when admin? (run)) (run))))")))))
 
-(deftest conditional-picking-threaded-value-beside-local-is-reported
+(deftest conditional-picking-or-value-beside-local-is-reported
   (is (= [0 0 1]
          (counts (str referred-ns "(is (= actual (if owner? (or nickname \"You\") (label :them))))")))))
+
+(deftest conditional-picking-threaded-calls-beside-local-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= expected (if strict? (-> input (parse {:strict true})) (-> input parse))))")))
+      "a threading macro or binding usually wraps the call under test"))
+
+(deftest conditional-picking-core-qualified-let-beside-local-is-reported
+  (is (= [0 0 1]
+         (counts (str referred-ns "(is (= actual (if owner? (clojure.core/let* [] 1) (label :them))))")))))
+
+(deftest conditional-picking-project-call-named-and-beside-local-is-left-alone
+  (is (= [0 0 0]
+         (counts (str referred-ns "(is (= expected (if strict? (s/and input) (run input))))")))))
 
 (deftest conditional-with-one-call-branch-beside-local-is-reported
   (is (= [0 0 1]

@@ -51,12 +51,13 @@ the expected value is stated, so nothing is computed or skipped.
 
 ### Fix
 
-Both shapes are left alone. In `thrown?` and `thrown-with-msg?` without a namespace, every argument after the class and
-the pattern is the actual side. In a resolved core comparison of exactly two arguments, an `if` or `if-not` whose two
-branches are both calls is the actual side when the other argument is a symbol without a namespace. A branch that works
-out a value in place keeps the finding: a literal, a quoted form, `let`, `do`, `fn`, `loop`, `for`, `binding`, `doto`,
-`or`, `and`, a threading macro or a conditional. So do a `when` guard, a one-branch `if`, a qualified name and a
-comparison of three arguments. The miss in the open question is accepted.
+Both shapes are left alone. In a bare `thrown?` and `thrown-with-msg?`, every argument after the class and the pattern
+is the actual side. In a resolved core comparison of exactly two arguments, an `if` or `if-not` whose two branches are
+both calls is the actual side when the other argument is a symbol without a namespace. A branch that works out a value
+in place keeps the finding: a literal, a quoted form, `let`, `letfn`, `do`, `fn`, `loop`, `for`, `or`, `and`, `cond->`,
+`cond->>` or a conditional, unqualified or from core. So do a `when` guard, a one-branch `if`, a qualified name and a
+comparison of three arguments. Accepted misses: calls that compute the expected value, a threading macro, `binding` or
+`doto` in a branch, and a conditional nested in the left-alone `if`.
 
 <!-- SECTION:DESCRIPTION:END -->
 
