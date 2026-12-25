@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.0.84] - 2026-12-25
+
+* Allow opt-in rules that default to off by @olecve in https://github.com/olecve/cljs-patrol/pull/246
+* Add an opt-in rule that reports the :f> shorthand by @olecve in https://github.com/olecve/cljs-patrol/pull/247
+* Add an opt-in rule that reports a computed color compared with a color literal by @olecve in https://github.com/olecve/cljs-patrol/pull/248
+* Report a hand-rolled callback atom that mocks/create replaces by @olecve in https://github.com/olecve/cljs-patrol/pull/249
+* Report a nested text element selector in a Spade style by @olecve in https://github.com/olecve/cljs-patrol/pull/250
+
+**Full Changelog**: https://github.com/olecve/cljs-patrol/compare/v0.0.83...v0.0.84
+
 ## [v0.0.83] - 2026-12-24
 
 * Read a qualified symbol whose name starts with a digit by @olecve in https://github.com/olecve/cljs-patrol/pull/243
