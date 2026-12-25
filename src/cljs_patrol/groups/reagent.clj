@@ -892,6 +892,63 @@
                       :hint (str "Move the body to a named handler in the component's let or a defn-: handle-<thing>-"
                                  (subs (name prop) 3) ".")})))))))
 
+(defn- case-tests
+  "Return the tested value and the test constants of a `case` clause list, the default left out."
+  [[tested & clauses]]
+  (cons tested (take-nth 2 (if (odd? (count clauses)) (butlast clauses) clauses))))
+
+(defn- condp-tests
+  "Return the predicate, the tested value and the test expressions of a `condp` clause list.
+
+  A clause is a test and a result, or a test, `:>>` and a result function; a lone last form is the default."
+  [[predicate tested & clauses]]
+  (loop [remaining clauses
+         tests [predicate tested]]
+    (cond
+      (< (count remaining) 2) tests
+      (= ":>>" (some-> (second remaining) parser/raw)) (recur (drop 3 remaining) (conj tests (first remaining)))
+      :else (recur (drop 2 remaining) (conj tests (first remaining))))))
+
+(defn- branch-tests
+  "Return the locs of a `case` or `condp` form that pick a branch rather than yield one, or nil for another form."
+  [loc ns-info]
+  (when (= :list (some-> loc z/tag))
+    (let [arguments (rest (parser/written-child-locs loc))]
+      (condp = (heads/resolve-head loc ns-info #{'cljs.core/case 'cljs.core/condp})
+        'cljs.core/case (case-tests arguments)
+        'cljs.core/condp (condp-tests arguments)
+        nil))))
+
+(defn- one-of? [loc locs]
+  (boolean (some #(identical? (z/node loc) (z/node %)) locs)))
+
+(defn- case-test-constant?
+  "True when `loc` picks a `case` or `condp` branch rather than yielding one, alone or one list deep, as in a grouped `case` test."
+  [loc ns-info]
+  (let [parent (z/up loc)
+        grandparent (some-> parent z/up)]
+    (or (one-of? loc (branch-tests parent ns-info))
+        (and (= :list (some-> parent z/tag))
+             (one-of? parent (branch-tests grandparent ns-info))))))
+
+(defn- f-shorthand-finding
+  "Return a finding when `loc` renders a component through the `:f>` shorthand."
+  [loc ns-info file]
+  (let [head (some-> loc z/down)]
+    (when (and (= ":f>" (some-> head parser/raw))
+               (parser/active-branch? #{":cljs"} loc)
+               (not (data-vector? loc))
+               (not (inside-comment-form? loc))
+               (not (hiccup/re-frame-vector? loc ns-info))
+               (not (case-test-constant? loc ns-info)))
+      (let [[row col] (parser/position head)]
+        {:kw :f>
+         :type :f-shorthand
+         :form (parser/source-snippet loc)
+         :file file
+         :row row
+         :col col}))))
+
 (defn- handle-vector
   [loc ns-info file]
   (when-not (hiccup/inside-non-hiccup-form? loc)
@@ -899,8 +956,10 @@
                     (empty-fragment-props? loc) (empty-fragment-props-finding loc file)
                     (redundant-fragment? loc ns-info) (redundant-fragment-finding loc file)
                     :else (controlled-input-dispatch-finding loc ns-info file))
+          shorthand (f-shorthand-finding loc ns-info file)
           findings (cond-> (vec (inline-handler-findings loc ns-info file))
-                     finding (conj finding))]
+                     finding (conj finding)
+                     shorthand (conj shorthand))]
       (when (seq findings)
         {:decls (mapv #(hiccup/add-note % (hiccup/mixed-schema-note loc)) findings)
          :usages []
@@ -949,7 +1008,8 @@
         discarded-hiccup (filter #(= :discarded-hiccup (:type %)) declarations)
         remounting-branch (filter #(= :remounting-branch (:type %)) declarations)
         controlled-input-dispatch (filter #(= :controlled-input-dispatch (:type %)) declarations)
-        inline-handler-logic (filter #(= :inline-handler-logic (:type %)) declarations)]
+        inline-handler-logic (filter #(= :inline-handler-logic (:type %)) declarations)
+        f-shorthand (filter #(= :f-shorthand (:type %)) declarations)]
     {:defclass-as-sole-attr (vec defclass-as-sole-attr)
      :defclass-in-props-slot (misplaced-style-calls usages kw->kind :props :defclass :defclass-in-props-slot)
      :defattrs-in-class (misplaced-style-calls usages kw->kind :class :defattrs :defattrs-in-class)
@@ -961,6 +1021,10 @@
      :remounting-branch (vec remounting-branch)
      :controlled-input-dispatch (vec controlled-input-dispatch)
      :effect-returns-undefined (filterv #(= :effect-returns-undefined (:type %)) declarations)
+     :f-shorthand (->> f-shorthand
+                       (parser/distinct-by (juxt :file :row :col))
+                       (sort-by (juxt :file :row :col))
+                       vec)
      :inline-handler-logic (->> (parser/distinct-by (juxt :file :row :col :kw)
                                                     inline-handler-logic)
                                 (sort-by (juxt :file :row :col))
@@ -977,7 +1041,8 @@
                                remounting-branch
                                controlled-input-dispatch
                                inline-handler-logic
-                               effect-returns-undefined]}]
+                               effect-returns-undefined
+                               f-shorthand]}]
   [["defclass as sole attr:" (count defclass-as-sole-attr)]
    ["defclass in props slot:" (count defclass-in-props-slot)]
    ["defattrs in class:" (count defattrs-in-class)]
@@ -989,7 +1054,8 @@
    ["Remounting branch:" (count remounting-branch)]
    ["Controlled input dispatch:" (count controlled-input-dispatch)]
    ["Inline handler logic:" (count inline-handler-logic)]
-   ["Effect returns undefined:" (count effect-returns-undefined)]])
+   ["Effect returns undefined:" (count effect-returns-undefined)]
+   ["f> shorthand:" (count f-shorthand)]])
 
 (defn- failed?* [{:keys [discarded-hiccup]}]
   (boolean (seq discarded-hiccup)))
@@ -1037,6 +1103,9 @@
      :inline-handler-logic
      (str "This inline event handler contains logic. Move the body to a named handler in the component's let "
           "or a defn-, named handle-<thing>-<event>.")
+     :f-shorthand
+     (str "Reagent 2.0's defc defines a function component that works with hooks, so the :f> shorthand is no longer "
+          "needed. Define the component with defc and render it as [component ...].")
      :controlled-input-dispatch
      (str "This controlled text input dispatches a re-frame event on change. The queued update can reset its value "
           "during CJK IME composition and lose characters. Keep the text in local state and commit on blur, "
@@ -1053,7 +1122,8 @@
      :discarded-hiccup "discarded-hiccup"
      :remounting-branch "remounting-branch"
      :controlled-input-dispatch "controlled-input-dispatch"
-     :inline-handler-logic "inline-handler-logic"})
+     :inline-handler-logic "inline-handler-logic"
+     :f-shorthand "f-shorthand"})
   (rule->tier [_]
     {:effect-returns-undefined :cleanup
      :defclass-as-sole-attr :deprecations
@@ -1066,7 +1136,8 @@
      :discarded-hiccup :bugs
      :remounting-branch :bugs
      :controlled-input-dispatch :bugs
-     :inline-handler-logic :cleanup})
+     :inline-handler-logic :cleanup
+     :f-shorthand :cleanup})
   (default-levels [_]
     {:effect-returns-undefined :warning
      :defclass-as-sole-attr :warning
@@ -1079,7 +1150,8 @@
      :discarded-hiccup :error
      :remounting-branch :warning
      :controlled-input-dispatch :warning
-     :inline-handler-logic :warning})
+     :inline-handler-logic :warning
+     :f-shorthand :off})
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
