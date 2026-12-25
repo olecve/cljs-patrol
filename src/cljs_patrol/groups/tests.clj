@@ -1,6 +1,7 @@
 (ns cljs-patrol.groups.tests
   "Rule group: conventions of test code."
   (:require
+   [cljs-patrol.color :as color]
    [cljs-patrol.group :as group]
    [cljs-patrol.heads :as heads]
    [cljs-patrol.hiccup :as hiccup]
@@ -958,6 +959,147 @@
        :hint (str (name var-kw) " is defined as this same string, so the assertion repeats its definition. "
                   "Assert on what the code does with it.")})))
 
+(def ^:private neutral-channels
+  "Black and white, whatever their alpha, as a test may assert them on purpose."
+  #{[0 0 0] [255 255 255]})
+
+(defn- pinned-color?
+  "True when a string literal is a color other than black or white."
+  [loc]
+  (when (literal-string-loc? loc)
+    (when-let [value (color/normalized-literal (z/sexpr loc))]
+      (not (contains? neutral-channels (color/rgb-channels value))))))
+
+(def ^:private style-writes
+  "The names of code that sets a style: a `:style` map, an element's style object or a style helper."
+  #{":style" ".setProperty" ".-style" "-style" ".-cssText" "-cssText" "setStyle"})
+
+(defn- style-write? [token-text]
+  (contains? style-writes (str/replace token-text #"^.*/(?=.)" "")))
+
+(defn- writes-style-or-color?
+  "True when `node`, outside `assertion`, sets a style or holds a string with a color in it."
+  [assertion node]
+  (cond
+    (identical? assertion node) false
+    (n/inner? node) (some #(writes-style-or-color? assertion %) (n/children node))
+    (contains? #{:token :multi-line} (n/tag node))
+    (let [value (n/sexpr node)]
+      (if (string? value)
+        (or (= "style" value) (color/contains-color? value))
+        (style-write? (n/string node))))
+    :else false))
+
+(defn- written-children [node]
+  (remove n/whitespace-or-comment? (n/children node)))
+
+(defn- branch-forms
+  "The forms of a top-level reader conditional, with every branch and its feature keyword, or the form itself."
+  [node]
+  (if (= :reader-macro (n/tag node))
+    (->> node written-children (filter #(= :list (n/tag %))) (mapcat written-children))
+    [node]))
+
+(defn- forms-in-file [loc]
+  (->> loc parser/top-level-loc z/up z/node written-children (mapcat branch-forms)))
+
+(defn- form-head [node]
+  (when (= :list (n/tag node))
+    (some->> node written-children first n/string (re-find #"[^/]+$"))))
+
+(defn- defined-name [node]
+  (loop [name-node (second (written-children node))]
+    (if (= :meta (some-> name-node n/tag))
+      (recur (last (written-children name-node)))
+      (some-> name-node n/string))))
+
+(defn- names-in [node]
+  (->> (tree-seq n/inner? n/children node)
+       (filter #(= :token (n/tag %)))
+       (map n/string)
+       set))
+
+(def ^:private definition-heads #{"def" "defn" "defn-" "defonce"})
+
+(defn- related-forms
+  "Pick the forms of the test's file that can set a style for it.
+
+  These are its own top-level form, the file's `use-fixtures` forms, and every same-file
+  definition they name, followed through the definitions those name in turn."
+  [loc]
+  (let [test-form (z/node (parser/top-level-loc loc))
+        forms (forms-in-file loc)
+        definitions (filter #(and (contains? definition-heads (form-head %)) (not (identical? test-form %))) forms)]
+    (loop [found []
+           added (->> forms (filter #(= "use-fixtures" (form-head %))) (cons test-form))
+           names #{}
+           unread definitions]
+      (if (seq added)
+        (let [names (into names (mapcat names-in) added)
+              {named true
+               unnamed false} (group-by #(contains? names (defined-name %)) unread)]
+          (recur (into found added) named names unnamed))
+        found))))
+
+(defn- test-sets-style?
+  "True when the test that holds `loc` sets a style or writes a color anywhere else.
+
+  The test's fixtures and the same-file definitions it names count as part of the test, so the
+  asserted color may be the test's own input."
+  [loc]
+  (boolean (some #(writes-style-or-color? (z/node loc) %) (related-forms loc))))
+
+(defn- computed-style-call? [loc]
+  (when (= :list (some-> loc z/tag))
+    (let [[head target element] (parser/cljs-child-locs loc)]
+      (case (some-> head parser/raw)
+        "js/getComputedStyle" (some? target)
+        ".getComputedStyle" (and (= "js/window" (some-> target parser/raw)) (some? element))
+        false))))
+
+(defn- computed-style? [loc ns-info]
+  (let [style (heads/unwrap-meta loc)]
+    (or (computed-style-call? style)
+        (when-let [sym (hiccup/unqualified-symbol-name style)]
+          (let [accepted? #(heads/resolve-head % ns-info #{'cljs.core/let 'cljs.core/when-let 'cljs.core/if-let})
+                init (hiccup/lexically-bound-value style sym ns-info accepted?)]
+            (computed-style-call? (heads/unwrap-meta init)))))))
+
+(defn- computed-color-read? [loc ns-info]
+  (when (= :list (some-> loc z/tag))
+    (let [[head style property & extra] (parser/cljs-child-locs loc)
+          member (some-> head parser/raw)]
+      (and member style (empty? extra)
+           (if (= ".getPropertyValue" member)
+             (and (literal-string-loc? property) (re-matches #"(?!--)(?:[\w-]+-)?color" (z/sexpr property)))
+             (and (nil? property) (re-matches #"\.-(?:color|[a-zA-Z][a-zA-Z0-9]*Color)" member)))
+           (computed-style? style ns-info)))))
+
+(def ^:private computed-color-hint
+  (str "This assertion pins the token's current color, so a palette change breaks it although the component did not "
+       "change. Compare with the token resolved in the browser, for example by painting a hidden element with the "
+       "token's CSS variable and reading its computed color."))
+
+(defn- computed-color-finding [paths lint-as loc ns-info file]
+  (when (and (= "is" (test-head lint-as loc ns-info)) (test-file? paths ns-info file))
+    (let [comparison (second (parser/cljs-child-locs loc))]
+      (when (and (= :list (some-> comparison z/tag))
+                 (heads/resolve-head comparison ns-info #{'cljs.core/=}))
+        (let [[_ left right & extra] (parser/cljs-child-locs comparison)]
+          (when (and right (empty? extra)
+                     (some (fn [[literal read]]
+                             (and (pinned-color? literal)
+                                  (computed-color-read? read ns-info)
+                                  (not (test-sets-style? loc))))
+                           [[left right] [right left]])
+                     (compiled-code? loc ns-info))
+            {:type :computed-color-literal
+             :kw 'is
+             :form (parser/normalize-form (parser/raw loc))
+             :file file
+             :row (parser/position-row loc)
+             :hint computed-color-hint}))))))
+
 (defn- find-list-finding [paths lint-as loc ns-info file]
   (or (leading-article-finding lint-as loc ns-info file)
       (when-let [message (inline-assertion-message lint-as loc ns-info)] (assertion-finding loc message file))
@@ -970,10 +1112,11 @@
 (defn- handle-list [paths lint-as loc ns-info file]
   (when-not (hiccup/inside-unrendered-form? loc)
     (let [finding (find-list-finding paths lint-as loc ns-info file)
+          color-finding (computed-color-finding paths lint-as loc ns-info file)
           usage (or (string-constant-usage loc ns-info)
                     (literal-constant-usage paths loc ns-info file))]
-      (when (or finding usage)
-        {:decls (if finding [finding] [])
+      (when (or finding color-finding usage)
+        {:decls (cond-> [] finding (conj finding) color-finding (conj color-finding))
          :usages (if usage [usage] [])
          :dynamics []}))))
 
@@ -990,6 +1133,7 @@
 
 (defn- analyze* [{:keys [declarations usages usages-in-run]}]
   {:literal-constant-assertion (find-literal-constant-assertions usages (or usages-in-run usages))
+   :computed-color-literal (filterv #(= :computed-color-literal (:type %)) declarations)
    :deftest-leading-article (filterv #(= :deftest-leading-article (:type %)) declarations)
    :assertion-message-inline (filterv #(= :assertion-message-inline (:type %)) declarations)
    :conditional-assertion (filterv #(= :conditional-assertion (:type %)) declarations)
@@ -998,13 +1142,14 @@
 
 (defn- summary-lines* [{:keys [deftest-leading-article assertion-message-inline
                                conditional-assertion var-deref-in-test js-hint-in-test
-                               literal-constant-assertion]}]
+                               literal-constant-assertion computed-color-literal]}]
   [["Deftest leading article:" (count deftest-leading-article)]
    ["Assertion message inline:" (count assertion-message-inline)]
    ["Conditional assertion:" (count conditional-assertion)]
    ["Var deref in test:" (count var-deref-in-test)]
    ["Js hint in test:" (count js-hint-in-test)]
-   ["Literal constant assertion:" (count literal-constant-assertion)]])
+   ["Literal constant assertion:" (count literal-constant-assertion)]
+   ["Computed color literal:" (count computed-color-literal)]])
 
 (defn- failed?* [_]
   ;; Nothing here blocks at runtime, and the guard shape has defensible uses — a `when`
@@ -1043,6 +1188,7 @@
      :literal-constant-assertion
      (str "An assertion compares a string literal with the constant defined as that same string, so it repeats the "
           "definition. Assert on what the code does with the constant instead.")
+     :computed-color-literal computed-color-hint
      :var-deref-in-test
      (str "A test reads a var through its var quote, such as @#'ns/x or (deref (var ns/x)). "
           "Call it through the public function that uses it, or move it where it can be public.")})
@@ -1052,6 +1198,7 @@
      :deftest-leading-article "deftest-leading-article"
      :js-hint-in-test "js-hint-in-test"
      :literal-constant-assertion "literal-constant-assertion"
+     :computed-color-literal "computed-color-literal"
      :var-deref-in-test "var-deref-in-test"})
   (rule->tier [_]
     {:deftest-leading-article :cleanup
@@ -1059,19 +1206,22 @@
      :conditional-assertion :cleanup
      :var-deref-in-test :cleanup
      :js-hint-in-test :cleanup
-     :literal-constant-assertion :cleanup})
+     :literal-constant-assertion :cleanup
+     :computed-color-literal :cleanup})
   (default-levels [_]
     {:deftest-leading-article :warning
      :assertion-message-inline :warning
      :conditional-assertion :warning
      :var-deref-in-test :warning
      :js-hint-in-test :warning
-     :literal-constant-assertion :warning})
+     :literal-constant-assertion :warning
+     :computed-color-literal :off})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions)
   group/RulePlatforms
   (rule-platforms [_]
-    {:js-hint-in-test #{:cljs}}))
+    {:js-hint-in-test #{:cljs}
+     :computed-color-literal #{:cljs}}))
 
 (defn make-group
   "Return a tests RuleGroup configured with the given map.

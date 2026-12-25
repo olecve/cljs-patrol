@@ -224,7 +224,7 @@
        (take-while (partial before-binding? cut))
        (reduce (fn [found [form init]]
                  (cond
-                   (= symbol-name (unqualified-symbol-name form)) init
+                   (= symbol-name (unqualified-symbol-name (heads/unwrap-meta form))) init
                    (contains? (cljs-binding-names form) symbol-name) ::shadowed
                    :else found))
                nil)))
@@ -440,17 +440,20 @@
   leaves a var of the same name free to answer. Innermost first. A fn is followed
   through, since a closure really does see the binding around it; what stops the
   search is a form that binds the name itself. Given ns-info, also read the initializers
-  of Reagent's resolved `with-let`, whose bindings persist across renders."
+  of Reagent's resolved `with-let`, whose bindings persist across renders. A binding
+  rejected by `accept-binding?` still shadows outer bindings."
   ([loc symbol-name]
    (lexically-bound-value loc symbol-name nil))
   ([loc symbol-name ns-info]
+   (lexically-bound-value loc symbol-name ns-info (constantly true)))
+  ([loc symbol-name ns-info accept-binding?]
    (loop [child loc
           parent (z/up loc)]
      (when (some? parent)
        (let [found (when (= :list (z/tag parent))
                      (binder-lookup parent child loc symbol-name ns-info))]
          (if (some? found)
-           found
+           (if (or (= ::shadowed found) (accept-binding? parent)) found ::shadowed)
            (recur parent (z/up parent))))))))
 
 (def ^:private top-level-def-heads #{"def" "defonce"})

@@ -835,6 +835,8 @@
         "language rule lists both platforms in stable order")
     (is (re-find #":js-hint-in-test\s+\(tests\)\s+\[cljs\s*\]" out)
         "externs hint rule lists only ClojureScript")
+    (is (re-find #":computed-color-literal\s+\(tests\)\s+\[cljs\s*\][^\n]*default :off current :off" out)
+        "browser color rule lists its platform and opt-in level")
     (is (re-find #":var-deref-in-test\s+\(tests\)\s+\[clj, cljs\]" out)
         "var deref rule lists both platforms")))
 

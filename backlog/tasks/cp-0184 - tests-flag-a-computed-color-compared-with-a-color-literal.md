@@ -1,7 +1,7 @@
 ---
 id: CP-0184
 title: "tests: flag a computed color compared with a color literal"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-24T14:00:00Z"
 labels:
@@ -66,14 +66,29 @@ Left alone:
 - Whether to read `getComputedStyle` through a `let` binding only, or also through a helper that wraps it. Proposed: a
   `let` binding and a direct call only.
 
+### Fix
+
+`computed-color-literal` is an opt-in cleanup rule. Enable it with `{:rules {:tests/computed-color-literal :warning}}`.
+It leaves black and white alone, whatever their alpha. It also leaves alone every assertion in a test that sets a style
+or writes a color anywhere else, in any string. The test counts with its file's `use-fixtures` forms and the same-file
+definitions they name, followed transitively. Later rounds kept finding rarer ways to set a color; the rule docs list
+the ones still not seen. Review rounds kept finding spellings that a same-color match missed, so the guard asks only
+whether the test sets styles or colors at all. A test that asserts two colors is missed. A color that appears only in
+the namespace under test still counts.
+
+The rule reads color fields and `getPropertyValue` calls on `(js/getComputedStyle …)` and
+`(.getComputedStyle js/window …)`, directly or through a name bound by `let`, `when-let` or `if-let`. It does not follow
+helper calls or threading macros, and skips custom properties such as `--brand-color`. The hint describes resolving the
+token in the browser. The helper name needs no configuration for this version.
+
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Definition of Done
 
 <!-- DOD:BEGIN -->
 
-- [ ] Tests cover each literal form, a field read, a `getPropertyValue` read, a literal on either side of `=`, each
+- [x] Tests cover each literal form, a field read, a `getPropertyValue` read, a literal on either side of `=`, each
       left-alone case, and a `:lint-as` wrapper of `is`.
-- [ ] Rule docs updated, with the token fix and the helper.
+- [x] Rule docs updated, with the token fix and the helper.
 
 <!-- DOD:END -->

@@ -448,6 +448,11 @@
                                                         source)))
         (pr-str [mode source]))))
 
+(deftest role-value-spelling-reads-attrs-through-type-hinted-binding
+  (let [result (spelling-results {:role-value :string}
+                                 "(defn view [] (let [^js attrs {:role :group}] [:div attrs]))")]
+    (is (= [:div] (->> result :role-value-spelling (mapv :kw))))))
+
 (deftest role-value-spelling-reports-native-tags-and-settled-attrs
   (let [result (spelling-results {:role-value :string}
                                  (str "(defn view [props] [:main\n"

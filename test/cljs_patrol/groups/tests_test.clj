@@ -752,3 +752,308 @@
               :conditional-assertion
               (mapv :form)))
       "local equality does not supply core comparison assertion exemption"))
+
+(defn- computed-color-findings [form]
+  (:computed-color-literal (findings (str "(ns app.banner-test)\n" (pr-str form)))))
+
+(defn- assert-computed-foreground [color]
+  (computed-color-findings (list 'is (list '= color '(.-color (js/getComputedStyle banner))))))
+
+(deftest reports-short-hex-foreground
+  (is (= ["(is (= \"#abc\" (.-color (js/getComputedStyle banner))))"]
+         (mapv :form (assert-computed-foreground "#abc")))))
+
+(deftest reports-short-hex-with-alpha
+  (is (= 1 (count (assert-computed-foreground "#aBc8")))))
+
+(deftest reports-long-hex-foreground
+  (is (= 1 (count (assert-computed-foreground "#AABBCC")))))
+
+(deftest reports-long-hex-with-alpha
+  (is (= 1 (count (assert-computed-foreground "#AABBCC80")))))
+
+(deftest reports-rgb-border-from-bound-style
+  (is (= 1 (count (computed-color-findings
+                   '(deftest banner-uses-notice-edge
+                      (render! [banner {:kind :notice}])
+                      (let [style (js/getComputedStyle (s/get-by-role "status"))]
+                        (is (= "rgb(245, 166, 35)" (.-borderTopColor style))))))))))
+
+(deftest reports-rgba-after-property-read
+  (is (= 1 (count (computed-color-findings
+                   '(is (= (.getPropertyValue (.getComputedStyle js/window banner) "background-color")
+                           "RGBA(12, 34, 56, 0.5)")))))))
+
+(deftest reports-hsl-from-when-let-style
+  (is (= 1 (count (computed-color-findings
+                   '(when-let [style (.getComputedStyle js/window banner)]
+                      (is (= "hsl(32, 90%, 50%)" (.getPropertyValue style "color")))))))))
+
+(deftest reports-hsla-from-if-let-style
+  (is (= 1 (count (computed-color-findings
+                   '(if-let [style (js/getComputedStyle banner)]
+                      (is (= "hsla(32, 90%, 50%, 0.5)" (.-backgroundColor style)))
+                      (is false)))))))
+
+(deftest reports-color-in-mapped-assertion
+  (let [source "(ns app.banner-test (:require [app.test :as t]))
+                (t/check (= \"#abc\" (.-color (js/getComputedStyle banner))))"]
+    (is (= 1 (count (:computed-color-literal (findings source {:lint-as {'app.test/check 'cljs.test/is}})))))))
+
+(deftest leaves-transparent-foreground-alone
+  (doseq [color ["transparent" "rGbA(0, 0, 0, 0)" "#0000" "#00000000"]]
+    (is (empty? (assert-computed-foreground color))
+        color)))
+
+(deftest leaves-pure-white-foreground-alone
+  (doseq [color ["#FfF" "#FFFfff" "#ffff" "#FFFFFFFF" "rgb(255, 255, 255)" "RGBA(255,255,255, 1)"]]
+    (is (empty? (assert-computed-foreground color))
+        color)))
+
+(deftest leaves-pure-black-foreground-alone
+  (doseq [color ["#000" "#000000" "#000F" "#000000ff" "rgb(0, 0, 0)" "rgba(0,0,0, 1)"]]
+    (is (empty? (assert-computed-foreground color))
+        color)))
+
+(deftest leaves-theme-map-lookup-alone
+  (is (empty? (computed-color-findings '(is (= "#ff0000" (:color theme)))))))
+
+(deftest leaves-resolved-token-comparison-alone
+  (is (empty? (computed-color-findings '(is (= (token-color tokens/notice-edge) (.-color (js/getComputedStyle el))))))))
+
+(deftest leaves-computed-color-in-production-file-alone
+  (is (empty? (:computed-color-literal
+               (findings "(ns app.banner) (is (= \"#abc\" (.-color (js/getComputedStyle banner))))")))))
+
+(deftest leaves-computed-color-in-comment-alone
+  (is (empty? (computed-color-findings '(comment (is (= "#abc" (.-color (js/getComputedStyle banner)))))))))
+
+(deftest leaves-quoted-color-assertion-alone
+  (doseq [source ["'(is (= \"#abc\" (.-color (js/getComputedStyle el))))"
+                  "(quote (is (= \"#abc\" (.-color (js/getComputedStyle el)))))"]]
+    (is (empty? (:computed-color-literal (findings (str "(ns app.banner-test) " source))))
+        source)))
+
+(deftest leaves-multiple-equality-arguments-alone
+  (is (empty? (computed-color-findings '(is (= "#abc" (.-color (js/getComputedStyle el)) other))))))
+
+(deftest leaves-nested-comparison-alone
+  (is (empty? (computed-color-findings '(is (not (= "#abc" (.-color (js/getComputedStyle el)))))))))
+
+(deftest leaves-embedded-color-literals-alone
+  (doseq [value ["1px solid #abc" "color: rgb(1,2,3)" "rgb(1,2,3) rgb(4,5,6)" "rgb(1,2,3) solid" "#abcd0"]]
+    (is (empty? (assert-computed-foreground value))
+        value)))
+
+(deftest leaves-non-color-field-alone
+  (is (empty? (computed-color-findings '(is (= "#abc" (.-colorScheme (js/getComputedStyle el))))))))
+
+(deftest leaves-non-color-property-alone
+  (is (empty? (computed-color-findings '(is (= "#abc" (.getPropertyValue (js/getComputedStyle el) "color-scheme")))))))
+
+(deftest leaves-style-from-unrelated-receiver-alone
+  (is (empty? (computed-color-findings '(is (= "#abc" (.-color (.getComputedStyle widget el))))))))
+
+(deftest leaves-style-from-helper-alone
+  (is (empty? (computed-color-findings '(let [style (computed-style el)] (is (= "#abc" (.-color style))))))))
+
+(deftest leaves-threaded-style-alone
+  (is (empty? (computed-color-findings '(let [style (-> el js/getComputedStyle)] (is (= "#abc" (.-color style))))))))
+
+(deftest leaves-shadowing-parameter-alone
+  (is (empty? (computed-color-findings
+               '(let [s (js/getComputedStyle el)] (fn [s] (is (= "#abc" (.-color s)))))))))
+
+(deftest reports-color-through-type-hinted-binding
+  (let [source "(ns app.banner-test)
+                (let [^js style (js/getComputedStyle el)]
+                  (is (= \"#abc\" (.-color ^js style))))"]
+    (is (= 1 (-> source findings :computed-color-literal count)))))
+
+(deftest uses-earlier-style-binding-in-later-initializer
+  (is (= 1 (count (computed-color-findings
+                   '(let [s (js/getComputedStyle el)
+                          checked (is (= "#abc" (.-color s)))]
+                      checked))))))
+
+(deftest leaves-if-let-else-outside-binding-scope
+  (let [source "(ns app.banner-test)
+                (if-let [s (js/getComputedStyle el)] :ok (is (= \"#abc\" (.-color s))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-when-some-style-alone
+  (let [source "(ns app.banner-test)
+                (when-some [s (js/getComputedStyle el)] (is (= \"#abc\" (.-color s))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest reports-computed-color-alongside-inline-message
+  (let [result (findings "(ns app.banner-test) (is (= \"#abc\" (.-color (js/getComputedStyle el))) \"foreground\")")]
+    (is (= [1 1] (mapv #(count (get result %)) [:computed-color-literal :assertion-message-inline])))))
+
+(deftest counts-computed-color-findings-in-summary
+  (let [result {:computed-color-literal (assert-computed-foreground "#abc")}]
+    (is (some #{["Computed color literal:" 1]} (group/summary-lines tests/group result)))))
+
+(deftest keeps-computed-color-rule-off-by-default
+  (is (= :off (:computed-color-literal (group/default-levels tests/group)))))
+
+(deftest leaves-color-set-by-test-alone
+  (let [source "(ns app.card-test)
+                (deftest card-title-uses-accent
+                  (.setProperty (.-style card) \"--card-accent\" \"rgb(0, 38, 255)\")
+                  (is (= \"rgb(0,38,255)\" (.-color (js/getComputedStyle title)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-asserted-twice-in-test-alone
+  (let [source "(ns app.card-test)
+                (deftest cards-use-notice-edge
+                  (t/is (= \"#f5a623\" (.-borderTopColor (js/getComputedStyle first-card))))
+                  (t/is (= \"rgb(245, 166, 35)\" (.-borderTopColor (js/getComputedStyle second-card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-set-in-hex-and-asserted-in-rgb-alone
+  (let [source "(ns app.swatch-test)
+                (deftest swatch-uses-given-color
+                  (render! [swatch {:style {:color \"#0026FF\"}}])
+                  (is (= \"rgb(0, 38, 255)\" (.-color (js/getComputedStyle swatch-element)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest reports-color-repeated-only-in-other-test
+  (let [source "(ns app.card-test)
+                (deftest first-card-uses-notice-edge
+                  (is (= \"#f5a623\" (.-borderTopColor (js/getComputedStyle first-card)))))
+                (deftest second-card-uses-notice-edge
+                  (is (= \"#f5a623\" (.-borderTopColor (js/getComputedStyle second-card)))))"]
+    (is (= 2 (-> source findings :computed-color-literal count)))))
+
+(deftest leaves-custom-property-alone
+  (let [source "(ns app.tokens-test)
+                (is (= \"#1a73e8\" (.getPropertyValue (js/getComputedStyle root) \"--brand-color\")))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest reports-vendor-prefixed-color-property
+  (let [source "(ns app.number-test)
+                (is (= \"#0026ff\" (.getPropertyValue (js/getComputedStyle n \"::before\") \"-webkit-text-fill-color\")))"]
+    (is (= 1 (-> source findings :computed-color-literal count)))))
+
+(deftest leaves-color-set-in-space-syntax-alone
+  (let [source "(ns app.swatch-test)
+                (deftest swatch-uses-given-color
+                  (.setProperty (.-style swatch-element) \"--swatch\" \"rgb(0 38 255 / 0.5)\")
+                  (is (= \"rgb(0, 38, 255)\" (.-color (js/getComputedStyle swatch-element)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-neutral-color-with-slash-alpha-alone
+  (let [source "(ns app.paper-test)
+                (is (= \"rgb(0 0 0 / 0)\" (.-backgroundColor (js/getComputedStyle paper))))
+                (is (= \"rgba(255, 255, 255, 1.0)\" (.-color (js/getComputedStyle paper))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-in-test-with-style-map-alone
+  (let [source "(ns app.swatch-test)
+                (deftest swatch-uses-given-color
+                  (render! [:div {:style {:color \"red\"}} [swatch]])
+                  (is (= \"rgb(255, 0, 0)\" (.-color (js/getComputedStyle swatch-element)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-in-test-setting-element-style-alone
+  (let [source "(ns app.swatch-test)
+                (deftest swatch-uses-given-color
+                  (set! (.. swatch-element -style -color) \"red\")
+                  (is (= \"rgb(255, 0, 0)\" (.-color (js/getComputedStyle swatch-element)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-in-test-with-embedded-color-alone
+  (let [source "(ns app.card-test)
+                (deftest card-border-uses-given-color
+                  (render! [card {:border \"1px solid hsl(228, 100%, 50%)\"}])
+                  (is (= \"rgb(0, 38, 255)\" (.-borderTopColor (js/getComputedStyle card-element)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest reports-color-when-other-test-sets-style
+  (let [source "(ns app.card-test)
+                (deftest card-renders-with-style
+                  (render! [:div {:style {:color \"red\"}} [card]]))
+                (deftest card-uses-notice-edge
+                  (is (= \"#f5a623\" (.-borderTopColor (js/getComputedStyle card-element)))))"]
+    (is (= 1 (-> source findings :computed-color-literal count)))))
+
+(deftest leaves-color-set-by-fixture-alone
+  (let [source "(ns app.card-test)
+                (use-fixtures :each {:before #(inject-css! \".card { color: blue }\")})
+                (deftest card-uses-injected-color
+                  (is (= \"rgb(0, 0, 255)\" (.-color (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-set-by-named-helper-alone
+  (let [source "(ns app.card-test)
+                (defn- render-tinted! [] (render! [:div {:style {:color \"blue\"}} [card]]))
+                (deftest card-uses-tint
+                  (render-tinted!)
+                  (is (= \"rgb(0, 0, 255)\" (.-color (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest reports-color-when-unnamed-helper-sets-style
+  (let [source "(ns app.card-test)
+                (defn- render-tinted! [] (render! [:div {:style {:color \"blue\"}} [card]]))
+                (deftest card-uses-notice-edge
+                  (render! [card])
+                  (is (= \"#f5a623\" (.-borderTopColor (js/getComputedStyle card)))))"]
+    (is (= 1 (-> source findings :computed-color-literal count)))))
+
+(deftest leaves-color-in-multi-line-css-alone
+  (let [source "(ns app.card-test)
+                (deftest card-uses-sheet-color
+                  (set! (.-textContent sheet) \".card {
+                    border-color: #0026ff;
+                  }\")
+                  (is (= \"rgb(0, 38, 255)\" (.-borderTopColor (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-set-through-style-attribute-alone
+  (let [source "(ns app.card-test)
+                (deftest card-uses-attribute-color
+                  (.setAttribute card \"style\" \"border: solid\")
+                  (is (= \"rgb(0, 38, 255)\" (.-borderTopColor (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-set-through-style-helper-alone
+  (let [source "(ns app.card-test)
+                (deftest card-uses-helper-color
+                  (gstyle/setStyle card \"border\" \"solid\")
+                  (is (= \"rgb(0, 38, 255)\" (.-borderTopColor (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-set-by-named-fixture-alone
+  (let [source "(ns app.card-test)
+                (defn- with-accent [f]
+                  (.setProperty (.. js/document -documentElement -style) \"--accent\" \"rgb(0, 38, 255)\")
+                  (f))
+                (use-fixtures :each with-accent)
+                (deftest card-uses-accent
+                  (is (= \"rgb(0, 38, 255)\" (.-color (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-set-by-nested-helper-alone
+  (let [source "(ns app.card-test)
+                (defn- styled-host [child] [:div {:style {:color \"rgb(0, 38, 255)\"}} child])
+                (defn- render-card! [] (render! [styled-host [card]]))
+                (deftest card-uses-host-color
+                  (render-card!)
+                  (is (= \"rgb(0, 38, 255)\" (.-color (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-set-by-reader-conditional-fixture-alone
+  (let [source "(ns app.card-test)
+                #?(:cljs (use-fixtures :each {:before #(set! (.. js/document -body -style -color) \"blue\")}))
+                (deftest card-uses-body-color
+                  (is (= \"rgb(0, 0, 255)\" (.-color (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))
+
+(deftest leaves-color-from-definition-with-two-metadata-tags-alone
+  (let [source "(ns app.card-test)
+                (def ^:private ^:dynamic *themed* \"rgb(0, 38, 255)\")
+                (deftest card-uses-themed-color
+                  (render! [:div {:data-color *themed*} [card]])
+                  (is (= \"rgb(0, 38, 255)\" (.-color (js/getComputedStyle card)))))"]
+    (is (empty? (-> source findings :computed-color-literal)))))

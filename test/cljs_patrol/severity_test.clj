@@ -140,7 +140,7 @@
                :deftest-leading-article :assertion-message-inline :conditional-assertion :get-by-presence-check
                :lookup-helper-name
                :test-id-query-on-role :test-id-selector
-               :var-deref-in-test :js-hint-in-test :literal-constant-assertion
+               :var-deref-in-test :js-hint-in-test :literal-constant-assertion :computed-color-literal
                :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain :cond-else-nil
                :negated-test :into-empty :plus-minus-one :negated-equality
                :unconditional-cond-threading :vec-of-map-filter :bang-prefixed-binding

@@ -8,8 +8,8 @@ that the baseline uses, and its [tier](../severity.md#tiers).
 Run this group alone with `--only tests`. Its settings live under `:tests` in `.cljs-patrol/config.edn`; see
 [Test paths](#test-paths).
 
-Rules apply to Clojure and ClojureScript, except `js-hint-in-test`, which is **ClojureScript-only**. Reading `.clj`
-requires [`--experimental-clj`](../rules.md#experimental-reading-clj-files).
+Rules apply to Clojure and ClojureScript, except for the **ClojureScript-only** rules `js-hint-in-test` and
+`computed-color-literal`. Reading `.clj` requires [`--experimental-clj`](../rules.md#experimental-reading-clj-files).
 
 ## Rules
 
@@ -429,11 +429,85 @@ Left alone:
 
 </details>
 
+### Computed color literal
+
+`computed-color-literal` · default `:off` · key `:tests/computed-color-literal` · cleanup · ClojureScript-only — An
+assertion compares a computed style's color with a literal.
+
+**Opt-in.** A test may assert a literal on purpose, such as a color the component sets directly. The rule cannot tell
+that case from a pinned token value. Turn it on with `{:rules {:tests/computed-color-literal :warning}}`.
+
+```clojure
+;; config {:rules {:tests/computed-color-literal :warning}}
+;; flagged
+(deftest banner-uses-notice-edge
+  (render! [banner {:kind :notice}])
+  (let [style (js/getComputedStyle (s/get-by-role "status"))]
+    (is (= "rgb(245, 166, 35)" (.-borderTopColor style)))))
+
+;; fix
+(deftest banner-uses-notice-edge
+  (render! [banner {:kind :notice}])
+  (let [style (js/getComputedStyle (s/get-by-role "status"))]
+    (is (= (test-utils/token-color tokens/notice-edge) (.-borderTopColor style)))))
+```
+
+**Left alone:**
+
+```clojure
+;; config {:rules {:tests/computed-color-literal :warning}}
+;; transparent background
+(is (= "rgba(0, 0, 0, 0)" (.-backgroundColor (js/getComputedStyle banner))))
+
+;; explicit white foreground
+(is (= "rgb(255, 255, 255)" (.getPropertyValue (js/getComputedStyle banner) "color")))
+
+;; a value from the theme map
+(is (= "#ff0000" (:color theme)))
+
+;; the test sets a style
+(deftest card-title-uses-accent
+  (.setProperty (.-style card) "--card-accent" "rgb(0, 38, 255)")
+  (is (= "rgb(0, 38, 255)" (.-color (js/getComputedStyle title)))))
+
+;; a custom property, the token's own definition
+(is (= "#1a73e8" (.getPropertyValue (js/getComputedStyle root) "--brand-color")))
+```
+
+<details>
+<summary>Details</summary>
+
+A palette change can break this assertion even when the component still uses the intended token. The example helper
+paints a hidden element with the token's CSS variable and reads its computed color in the same browser.
+
+Either side of a two-argument `=` can hold the literal. The rule recognizes whole hex strings with 3, 4, 6 or 8 digits
+and the functions `rgb`, `rgba`, `hsl` and `hsla`, ignoring case. It skips black and white, whatever their alpha, in
+their hex and integer `rgb` forms.
+
+It also skips every assertion in a test that sets a style or writes a color anywhere else, since the asserted color may
+then be the test's own input. The test counts with the file's `use-fixtures` forms, every same-file definition they
+name, such as a render helper or a fixture function, and the definitions those name in turn. A test sets a style through
+a `:style` key, a `"style"` string, `.setProperty`, `setStyle`, or an element's `.-style` or `.-cssText`. A color is a
+hex or color function, or a CSS `color:` declaration, anywhere in a string, such as `"1px solid #0026ff"`, including the
+colors of the test's other assertions. A test that asserts two colors, or that renders under a styled wrapper, is
+therefore missed. Some ways to set a color are not seen, so their assertions are still reported: a named color outside a
+`color:` declaration, such as `background: blue`, a `"style.color"` path for `oset!`, a dotted `.-style.color` field, a
+named color passed as a prop, such as `{:color "blue"}`, and a helper defined by a macro other than `def`, `defn`,
+`defn-` or `defonce`.
+
+The other side must read `.-color` or a field ending in `Color`, or call `.getPropertyValue` with `"color"` or a
+property name ending in `-color`, other than a custom property such as `--brand-color`. The receiver can be a direct
+`(js/getComputedStyle …)` or `(.getComputedStyle js/window …)` call, or a name bound directly to one by `let`,
+`when-let` or `if-let`. Helpers and threading macros are outside its scope. See [test paths](#test-paths) and
+[wrapper macros](#wrapper-macros-lint-as).
+
+</details>
+
 ## Test paths
 
-`var-deref-in-test`, `js-hint-in-test` and `literal-constant-assertion` need to identify test code. Out of the box, a
-namespace whose name ends in `-test` is taken as test code. Where that convention does not hold, name the directories
-instead, in `.cljs-patrol/config.edn`:
+`var-deref-in-test`, `js-hint-in-test`, `literal-constant-assertion` and `computed-color-literal` need to identify test
+code. Out of the box, a namespace whose name ends in `-test` is taken as test code. Where that convention does not hold,
+name the directories instead, in `.cljs-patrol/config.edn`:
 
 ```clojure
 {:tests {:paths ["test" "spec"]}}
@@ -446,8 +520,8 @@ rather than in a vector.
 
 ### Wrapper macros (`:lint-as`)
 
-Map project wrappers to test vars to apply `deftest-leading-article`, `assertion-message-inline` and
-`conditional-assertion` to them:
+Map project wrappers to test vars to apply `deftest-leading-article`, `assertion-message-inline`,
+`conditional-assertion` and `computed-color-literal` to them:
 
 ```clojure
 {:tests {:lint-as {my.test/deftest clojure.test/deftest

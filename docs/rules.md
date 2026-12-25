@@ -149,10 +149,10 @@ Clojure and `cljs` means ClojureScript.
 The eleven UI groups, `re-frame`, `spade`, `reagent`, `typography`, `colors`, `style-values`, `focus-ring`,
 `forbid-props`, `a11y`, `react-testing-library-cljs` and `css-order`, apply only to ClojureScript.
 
-The five language groups, `docstrings`, `tests`, `layout`, `idioms` and `comments`, apply to both languages, except
-`js-hint-in-test`, which applies only to ClojureScript: `^js` is an externs hint that only ClojureScript reads. It keeps
-its findings on `.cljs` and `.cljc`, and produces none on `.clj`. Rule ids, tiers and baseline identities are the same
-on every platform.
+The five language groups, `docstrings`, `tests`, `layout`, `idioms` and `comments`, apply to both languages, except for
+two ClojureScript rules in the tests group. `js-hint-in-test` checks externs hints and `computed-color-literal` checks
+browser style reads. Both apply to `.cljs` and `.cljc`. Rule ids, tiers and baseline identities are the same on every
+platform.
 
 ## Reading `.cljc` files
 

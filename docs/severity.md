@@ -78,8 +78,8 @@ screen-reader user cannot reach, name or tell apart, and a Spade selector that m
   `redundant-fragment`, `inline-component`, `inline-handler-logic`, `effect-returns-undefined`, `f-shorthand`
 - `docstring-summary`, `docstring-indentation`, `docstring-leading-trailing-whitespace`, `docstring-repeats-name`
 - `css-property-order-outside-in`, `deftest-leading-article`, `assertion-message-inline`, `conditional-assertion`,
-  `var-deref-in-test`, `js-hint-in-test`, `literal-constant-assertion`, `get-by-presence-check`, `lookup-helper-name`,
-  `test-id-query-on-role`, `test-id-selector`
+  `var-deref-in-test`, `js-hint-in-test`, `literal-constant-assertion`, `computed-color-literal`,
+  `get-by-presence-check`, `lookup-helper-name`, `test-id-query-on-role`, `test-id-selector`
 - `form-after-split-map`, `split-map-after-sibling`, `nested-call-chain`, `short-thread`, `cond-else-nil`,
   `negated-test`, `into-empty`, `plus-minus-one`, `negated-equality`, `unconditional-cond-threading`,
   `vec-of-map-filter`, `bang-prefixed-binding`
