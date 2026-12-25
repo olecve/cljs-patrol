@@ -8,6 +8,7 @@
    [cljs-patrol.parser :as parser]
    [cljs-patrol.style-blocks :as blocks]
    [clojure.string :as str]
+   [rewrite-clj.node :as n]
    [rewrite-clj.zip :as z]))
 
 (defn- pseudo-selector-key? [kw-str]
@@ -39,19 +40,71 @@
       (recur (z/right loc) (conj acc (parser/raw loc)))
       acc)))
 
-(defn- parent-selector
-  "The selector path above `block`, empty at the top level of the declaration."
-  [list-loc block]
+(defn- parent-selector [list-loc block]
   (let [parent (z/up block)]
-    (when-not (= (z/node parent) (z/node list-loc))
-      (blocks/selector-label parent))))
+    (when-not (identical? (z/node parent) (z/node list-loc))
+      parent)))
+
+(defn- at-rule-call?
+  "True for a Garden at-rule call such as `(at-media {…} …)` or `(at-supports {…} …)`."
+  [loc]
+  (and (= :list (z/tag loc))
+       (some-> loc z/down parser/sym-name (str/starts-with? "at-"))))
+
+(defn- selector-tokens-label
+  "The keyword, string and symbol selectors of a vector, without child forms or blocks."
+  [vector-loc]
+  (->> vector-loc
+       blocks/selector-head
+       (filter #(= :token (z/tag %)))
+       (map parser/raw)
+       (str/join " ")))
+
+(defn- without-comments [node]
+  (if (n/inner? node)
+    (n/replace-children node (->> (n/children node)
+                                  (remove #(= :comment (n/tag %)))
+                                  (map without-comments)))
+    node))
+
+(defn- form-label
+  "A form's source on one line, without comments or layout."
+  [loc]
+  (-> loc z/node without-comments n/string parser/normalize-form))
+
+(defn- ancestor-label
+  "A selector vector's own selectors, or an at-rule's name and its first argument."
+  [loc]
+  (if (= :vector (z/tag loc))
+    (selector-tokens-label loc)
+    (let [[head query] (parser/written-child-locs loc)]
+      (str/join " " (cond-> [(parser/raw head)] query (conj (form-label query)))))))
+
+(defn- binding-vector?
+  "True for the binding vector of `let`, `for` and the like, which holds names and values, not selectors."
+  [loc]
+  (let [site (cond-> loc (= :meta (some-> loc z/up z/tag)) z/up)
+        parent (z/up site)]
+    (or (and (= :list (some-> parent z/tag))
+             (contains? heads/let-like-heads (some-> parent z/down parser/sym-name))
+             (identical? (z/node site) (some-> parent parser/written-child-locs second z/node)))
+        (= ":let" (some-> site z/left parser/raw)))))
+
+(defn- parent-selector-path [list-loc block]
+  (->> (iterate #(parent-selector list-loc %) block)
+       rest
+       (take-while some?)
+       (filter #(or (= :vector (z/tag %)) (at-rule-call? %)))
+       reverse
+       (map ancestor-label)
+       (str/join " ")))
 
 (defn- consecutive-self-selector-findings
   "Garden reads [:a :b {…}] as a descendant selector at every depth, not only at the top."
   [list-loc style-kw file]
   (for [block (blocks/selector-blocks list-loc)
         :let [selectors (leading-self-selectors block)
-              parent (parent-selector list-loc block)]
+              parent (some-> (parent-selector list-loc block) blocks/selector-label)]
         :when (>= (count selectors) 2)]
     {:kw style-kw
      :type :consecutive-self-selectors
@@ -126,6 +179,37 @@
                                (contains? #{"comment" "quote"} (some-> % z/down parser/sym-name))))
                      (take-while some? (rest (iterate z/up loc))))
                (not (parser/active-branch? #{":cljs"} loc)))))
+
+(def ^:private default-text-elements
+  #{"p" "span" "div" "h1" "h2" "h3" "h4" "h5" "h6" "label" "a" "strong" "em"})
+
+(defn- leading-element [head]
+  (let [selector (if (parser/kw-node? head)
+                   (subs (parser/raw head) 1)
+                   (selectors/string-value head))]
+    (when selector
+      (some-> (re-find #"^\p{L}[^:.#\[\s>+~,]*" selector) str/lower-case))))
+
+(defn- nested-text-element-findings [list-loc style-kw file]
+  (for [block (blocks/selector-blocks list-loc)
+        :when (not (binding-vector? block))
+        :let [elements (->> block
+                            blocks/selector-head
+                            (remove #(= :uneval (z/tag %)))
+                            (keep leading-element)
+                            distinct
+                            vec)]
+        :when (and (seq elements) (not (inactive-declaration? block)))
+        :let [selector (selector-tokens-label block)
+              parent (parent-selector-path list-loc block)]]
+    {:kw style-kw
+     :type :nested-text-element
+     :elements elements
+     :selector selector
+     :block parent
+     :form (str style-kw " " (when (seq parent) (str parent " ")) "[" selector "]")
+     :file file
+     :row (parser/position-row block)}))
 
 (defn- threaded-step?
   "True when list `loc` is a step of a thread-first form, so its own first argument is the second one."
@@ -324,14 +408,15 @@
         (when (and name-loc (= :token (z/tag name-loc)))
           (when-let [style-name (parser/sym-name name-loc)]
             (let [style-kw (keyword ns-name style-name)]
-              {:decls (into (into (into [(cond-> {:kw style-kw
-                                                  :type (keyword operator)
-                                                  :file file
-                                                  :row (parser/position-row name-loc)}
-                                           (inactive-declaration? loc) (assoc :inactive true))]
-                                        (pseudo-findings loc style-kw file))
-                                  (consecutive-self-selector-findings loc style-kw file))
-                            (selectors/findings loc style-kw file))
+              {:decls (-> [(cond-> {:kw style-kw
+                                    :type (keyword operator)
+                                    :file file
+                                    :row (parser/position-row name-loc)}
+                             (inactive-declaration? loc) (assoc :inactive true))]
+                          (into (pseudo-findings loc style-kw file))
+                          (into (consecutive-self-selector-findings loc style-kw file))
+                          (into (selectors/findings loc style-kw file))
+                          (into (nested-text-element-findings loc style-kw file)))
                :usages []
                :dynamics []}))))
 
@@ -360,7 +445,7 @@
                                   :col col
                                   :form (parser/source-snippet (cond-> (z/up loc) (= :class slot) z/up))))]})))))
 
-(defn- analyze* [{:keys [declarations declarations-in-run file-key usages usages-in-run reportable-file?]}]
+(defn- analyze* [text-elements {:keys [declarations declarations-in-run file-key usages usages-in-run reportable-file?]}]
   (let [style-decls (filter #(contains? #{:defclass :defattrs} (:type %)) declarations)
         run-style-decls (->> (or declarations-in-run declarations)
                              (filter #(contains? #{:defclass :defattrs} (:type %)))
@@ -383,19 +468,25 @@
                            decl)]
     {:unused-styles (filterv (set style-decls) (parser/distinct-by :kw unused-styles))
      :defattrs-as-data (vec defattrs-as-data)
+     :nested-text-element (into []
+                                (comp (filter #(= :nested-text-element (:type %)))
+                                      (keep #(let [matched (filterv text-elements (:elements %))]
+                                               (when (seq matched) (assoc % :elements matched)))))
+                                declarations)
      :pseudo-in-main-map (vec pseudo-in-main-map)
      :consecutive-self-selectors (vec consecutive-self-selectors)
      :spade-ampersand-not-at-start (vec ampersand-not-at-start)
      :spade-keyword-combinator-selector (vec keyword-combinator)}))
 
 (defn- summary-lines* [{:keys [unused-styles defattrs-as-data pseudo-in-main-map consecutive-self-selectors
-                               spade-ampersand-not-at-start spade-keyword-combinator-selector]}]
+                               spade-ampersand-not-at-start spade-keyword-combinator-selector nested-text-element]}]
   [["Unused styles:" (count unused-styles)]
    ["defattrs as data:" (count defattrs-as-data)]
    ["Pseudo-selector in main map:" (count pseudo-in-main-map)]
    ["Consecutive self-selectors:" (count consecutive-self-selectors)]
    ["Ampersand not at start:" (count spade-ampersand-not-at-start)]
-   ["Keyword combinator selector:" (count spade-keyword-combinator-selector)]])
+   ["Keyword combinator selector:" (count spade-keyword-combinator-selector)]
+   ["Nested text element:" (count nested-text-element)]])
 
 (defn- failed?* [{:keys [unused-styles pseudo-in-main-map consecutive-self-selectors
                          spade-ampersand-not-at-start spade-keyword-combinator-selector]}]
@@ -405,12 +496,12 @@
                (seq spade-ampersand-not-at-start)
                (seq spade-keyword-combinator-selector))))
 
-(defrecord SpadeGroup []
+(defrecord SpadeGroup [text-elements]
   group/RuleGroup
   (group-id [_] :spade)
   (group-name [_] "Spade")
   (parse-handlers [_] {:handle-list handle-list})
-  (analyze [_ data] (analyze* data))
+  (analyze [_ data] (analyze* text-elements data))
   (summary-lines [_ result] (summary-lines* result))
   (failed? [_ result] (failed?* result))
   (suggestions [_]
@@ -423,6 +514,7 @@
      :pseudo-in-main-map
      (str "Spade emits a pseudo-selector key inside a style map as an invalid CSS property and drops the rule. Move it into "
           "its own vector after the map, e.g. [:&:hover {...}].")
+     :nested-text-element "Give the nested element its own class and apply that class directly to the element."
      :consecutive-self-selectors
      (str "Garden compiles [:&:before :&:after {...}] to a descendant selector, not a comma-joined one. "
           "Split it into sibling vectors [:&:before {...}] [:&:after {...}].")
@@ -435,12 +527,14 @@
   (docs-anchors [_]
     {:consecutive-self-selectors "consecutive-self-selectors"
      :defattrs-as-data "defattrs-as-data"
+     :nested-text-element "nested-text-element"
      :pseudo-in-main-map "pseudo-selector-in-spade-main-map"
      :spade-ampersand-not-at-start "ampersand-not-at-start"
      :spade-keyword-combinator-selector "keyword-combinator-selector"
      :unused-styles "unused-styles"})
   (rule->tier [_]
     {:unused-styles :cleanup
+     :nested-text-element :cleanup
      :defattrs-as-data :deprecations
      :pseudo-in-main-map :bugs
      :consecutive-self-selectors :bugs
@@ -448,6 +542,7 @@
      :spade-keyword-combinator-selector :bugs})
   (default-levels [_]
     {:unused-styles :error
+     :nested-text-element :off
      :defattrs-as-data :warning
      :pseudo-in-main-map :error
      :consecutive-self-selectors :error
@@ -456,4 +551,17 @@
   (platforms [_] #{:cljs})
   (file-extensions [_] #{".cljs" ".cljc"}))
 
-(def group (->SpadeGroup))
+(defn make-group
+  "Return a Spade RuleGroup configured with the given map.
+  Supported keys:
+    :nested-text-elements #{\"p\" …} — the elements `nested-text-element` reports when a
+      selector starts with one. Replaces the default list."
+  ([] (make-group nil))
+  ([config]
+   (let [elements (get config :nested-text-elements default-text-elements)]
+     (when-not (and (set? elements) (every? string? elements))
+       (throw (ex-info (str ":spade :nested-text-elements must be a set of strings, got " (pr-str elements))
+                       {:value elements})))
+     (->SpadeGroup (into #{} (map str/lower-case) elements)))))
+
+(def group (make-group))

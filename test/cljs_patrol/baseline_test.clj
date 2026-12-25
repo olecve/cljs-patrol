@@ -174,6 +174,16 @@
                                       :file "src/app/ui.cljs"
                                       :row 12}))
         "a base-map finding carries no path, so identities recorded before nesting still match")
+    (is (= {:rule :nested-text-element
+            :ns "app.ui"
+            :var "body"
+            :selector ":span.badge"
+            :block ":ul :li"}
+           (baseline/issue->identity :nested-text-element
+                                     {:kw :app.ui/body
+                                      :selector ":span.badge"
+                                      :block ":ul :li"
+                                      :row 10})))
     (is (= {:rule :consecutive-self-selectors
             :ns "app.ui"
             :var "badge-marker-attrs"

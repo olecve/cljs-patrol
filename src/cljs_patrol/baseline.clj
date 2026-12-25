@@ -105,7 +105,7 @@
   "Spade rules identified by the declaration plus the one selector at fault.
   A finding in a nested block adds `:block`, the selector path above it; one in the base map
   carries no such path, so identities recorded before these rules read nested blocks still match."
-  #{:pseudo-in-main-map :spade-ampersand-not-at-start})
+  #{:pseudo-in-main-map :spade-ampersand-not-at-start :nested-text-element})
 
 (def ^:private selector-list-keyed-rules
   "Spade rules identified by the declaration plus the whole selector head at fault.
