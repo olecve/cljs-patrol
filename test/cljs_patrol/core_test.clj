@@ -857,6 +857,24 @@
             (is (str/includes? out "assertion-message-inline"))
             (is (str/includes? out "conditional-assertion"))))))))
 
+(deftest configuring-assertion-wrapper-reports-callback-atom
+  (temp-dir/with-dir "cljs-patrol-callback"
+    (fn [dir]
+      (let [config-path (str dir "/config.edn")
+            src (str dir "/spec")]
+        (disk/write! (disk/path config-path)
+                     "{:tests {:paths [\"spec\"] :lint-as {app.assert/check cljs.test/is}}
+                       :rules {:react-testing-library-cljs/callback-mock-atom :error}}")
+        (disk/write! (disk/path src "checkbox.cljs")
+                     "(ns app.checkbox-spec (:require [app.assert :as a]))
+                      (let [calls (atom nil)]
+                        [checkbox {:on-change #(reset! calls %)}]
+                        (a/check @calls))")
+        (with-redefs [baseline/default-config-path config-path]
+          (let [{:keys [exit out]} (run-main "--only" "react-testing-library-cljs" src)]
+            (is (= 1 exit))
+            (is (str/includes? out "callback-mock-atom"))))))))
+
 (deftest invalid-tests-lint-as-target-stops-run
   (temp-dir/with-dir "cljs-patrol-tests-lint-as"
     (fn [dir]

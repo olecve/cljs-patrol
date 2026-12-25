@@ -178,7 +178,7 @@
     (when (and symbol-name (= symbol-name (parser/raw loc)))
       symbol-name)))
 
-(defn- same-node? [a b]
+(defn same-node? [a b]
   (boolean (and a b (identical? (z/node a) (z/node b)))))
 
 (defn- same-site? [a b]
@@ -876,6 +876,30 @@
   (boolean (some #(and (= :vector (z/tag %))
                        (= :token (some-> % z/down z/tag)))
                  (result-locs loc))))
+
+(defn binding-or-parameter-vector?
+  "True when loc is a binding or parameter vector, which the file walk also visits as a vector."
+  [loc]
+  (let [site (heads/site loc)
+        parent (z/up site)
+        head (heads/parent-head loc)]
+    (or (and (contains? #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some"
+                          "when-first" "binding" "with-open" "with-redefs" "with-let" "with-local-vars"
+                          "doseq" "for" "dotimes" "go-loop" "letfn" "letfn*"} head)
+             (identical? (z/node site) (some-> parent parser/written-child-locs second z/node)))
+        (and (= ":let" (some-> site z/left parser/raw))
+             (= :vector (some-> parent z/tag))
+             (binding-or-parameter-vector? parent))
+        (some (fn [function]
+                (let [function-head (some-> function z/down parser/sym-name)]
+                  (when (or (contains? #{"fn" "fn*" "defn" "defn-" "defmacro" "defmethod" "defc"} function-head)
+                            (and function (heads/method-definition? function))
+                            (contains? #{"letfn" "letfn*"} (some-> function z/up heads/parent-head)))
+                    (some #(identical? (z/node loc) (z/node (:params %)))
+                          (heads/arities (cond-> (some-> function z/down z/right)
+                                           (= "defmethod" function-head) z/right
+                                           (= "defmethod" function-head) z/right))))))
+              [parent (some-> parent z/up)]))))
 
 (defn props-slot
   "Return the child occupying the element's props slot, readable or not.

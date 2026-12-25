@@ -751,30 +751,6 @@
                     (heads/arities (some-> handler z/down z/right))))
       nil)))
 
-(defn- handler-binding-vector?
-  "True when loc is a binding or parameter vector, which the file walk also visits as a vector."
-  [loc]
-  (let [site (heads/site loc)
-        parent (z/up site)
-        head (heads/parent-head loc)]
-    (or (and (contains? #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some"
-                          "when-first" "binding" "with-open" "with-redefs" "with-let" "with-local-vars"
-                          "doseq" "for" "dotimes" "go-loop" "letfn" "letfn*"} head)
-             (identical? (z/node site) (some-> parent parser/written-child-locs second z/node)))
-        (and (= ":let" (some-> site z/left parser/raw))
-             (= :vector (some-> parent z/tag))
-             (handler-binding-vector? parent))
-        (some (fn [function]
-                (let [function-head (some-> function z/down parser/sym-name)]
-                  (when (or (contains? #{"fn" "fn*" "defn" "defn-" "defmacro" "defmethod" "defc"} function-head)
-                            (and function (heads/method-definition? function))
-                            (contains? #{"letfn" "letfn*"} (some-> function z/up heads/parent-head)))
-                    (some #(identical? (z/node loc) (z/node (:params %)))
-                          (heads/arities (cond-> (some-> function z/down z/right)
-                                           (= "defmethod" function-head) z/right
-                                           (= "defmethod" function-head) z/right))))))
-              [parent (some-> parent z/up)]))))
-
 (defn- inside-handler-data?
   "True when a comment or explicit quote encloses loc, including forms inside their data."
   [loc ns-info]
@@ -872,7 +848,7 @@
 
 (defn- inline-handler-findings [loc ns-info file]
   (when (and (hiccup-element? loc)
-             (not (handler-binding-vector? loc))
+             (not (hiccup/binding-or-parameter-vector? loc))
              (not (hiccup/re-frame-vector? loc ns-info))
              (not (inside-handler-data? loc ns-info)))
     (->> loc

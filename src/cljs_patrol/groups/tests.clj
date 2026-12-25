@@ -90,7 +90,7 @@
                  parser/descendant-locs
                  (some parser/reader-conditional-kind)))))))
 
-(defn- test-head
+(defn test-head
   "Return a test role unless the file clearly gives the head another meaning.
 
   Bare names stay eligible unless defined in the file. Unknown aliases and known aliases
