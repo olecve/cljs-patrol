@@ -24,10 +24,11 @@ A rule may default to `:off`. It reports nothing until `:rules` turns it on, and
 
 ### Fix
 
-A group's `default-levels` may give a rule `:off`. Level selection is unchanged: a rule key, group key or tier key turns
-an opt-in rule on like any other rule. docs/severity.md describes opt-in rules, and a docs test checks that each opt-in
-rule's page starts with an **Opt-in.** note and that no other rule's page has one. An earlier draft added separate
-"experimental" rules that only their own key could turn on; it was dropped as more machinery than the rules need.
+A group's `default-levels` may give a rule `:off`. Only the rule's own key, bare or qualified, turns it on: a group or
+tier key leaves it off, so a release that adds an opt-in rule changes nothing until a project names it. docs/severity.md
+describes opt-in rules, and a docs test checks that each opt-in rule's page starts with an **Opt-in.** note and that no
+other rule's page has one. An earlier draft added separate "experimental" rules that only their own key could turn on;
+it was dropped as more machinery than the rules need.
 
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -37,7 +38,8 @@ rule's page starts with an **Opt-in.** note and that no other rule's page has on
 
 - [x] An opt-in rule reports nothing by default and reports at the level `:rules` sets.
 - [x] Left off, it writes nothing to the baseline and never blocks.
-- [x] Its rule page says why it is opt-in, checked by a docs test.
+- [x] A group key such as `:reagent/*` or a tier key leaves it off.
+- [x] Its rule page says why it is opt-in, right under the key line, checked by a docs test.
 - [x] docs/severity.md describes opt-in rules.
 
 <!-- DOD:END -->

@@ -40,7 +40,7 @@ button, or a `button` whose pointer events a wrapper turns off.
 
 ### Proposed
 
-An experimental rule (see CP-0185) in the `spade` group:
+An opt-in rule (see CP-0185) in the `spade` group:
 
 1. Report a selector vector in a `defclass` or `defattrs` whose selector starts with a text element: `p`, `span`, `div`,
    `h1` to `h6`, `label`, `a`, `strong` or `em`, including a pseudo-class such as `p:first-child`.

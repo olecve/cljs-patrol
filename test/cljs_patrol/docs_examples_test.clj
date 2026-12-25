@@ -228,7 +228,7 @@
      :fix (when fix (block-examples example (str ";; fix\n" fix)))
      :left-alone (when left-alone (block-examples left-alone (:code left-alone)))
      :links (->> (str/split section #"\n```" 2) first (re-seq #"\]\(#([^)]+)\)") (map second))
-     :opt-in? (boolean (re-find #"(?m)^\*\*Opt-in\.\*\* \S" section))}))
+     :opt-in? (boolean (re-find #"\A[^\n]*\n\n`[^`]+` ·[^\n]*(?:\n[^\n]+)*\n\n\*\*Opt-in\.\*\* \S{2}" section))}))
 
 (defn- anchors
   "Return the anchors GitHub gives the headings of a page."
@@ -560,7 +560,7 @@
           (is (seq flagged)
               "every rule shows code it flags")
           (is (= (= :off (get (group/default-levels rule-group) rule)) opt-in?)
-              "an opt-in rule's section says why under its heading, and no other section has the note")
+              "an opt-in rule's section says why right under its key line, and no other section has the note")
           (doseq [anchor links]
             (is (contains? (anchors text) anchor)
                 (str "key-line link points at no heading: #" anchor)))

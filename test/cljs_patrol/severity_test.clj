@@ -386,11 +386,15 @@
 (deftest opt-in-rule-turns-on-with-bare-key
   (is (= :error (lab-level {:trial :error}))))
 
-(deftest opt-in-rule-turns-on-with-group-key
-  (is (= :warning (lab-level {:lab/* :warning}))))
+(deftest group-key-leaves-opt-in-rule-off
+  (let [levels (:levels (severity/policy [lab-group] {:rules {:lab/* :error}} {} false))]
+    (is (= :off (:trial levels))
+        "opt-in rule stays off")
+    (is (= :error (:steady levels))
+        "other rule takes group level")))
 
-(deftest opt-in-rule-turns-on-with-tier-key
-  (is (= :warning (lab-level {:tier/cleanup :warning}))))
+(deftest tier-key-leaves-opt-in-rule-off
+  (is (= :off (lab-level {:tier/cleanup :error}))))
 
 (deftest rule-listing-shows-opt-in-default
   (is (str/includes? (severity/format-rules (severity/list-rules [lab-group]))

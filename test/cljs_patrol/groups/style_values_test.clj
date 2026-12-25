@@ -583,7 +583,7 @@
       (is (= 0 exit)
           "list rules succeeds")
       (is (str/includes? out "unlisted-style-value")
-          "opt-in rule stays visible without config")
+          "rule of a config-gated group stays visible without config")
       (is (str/includes? out "warning")
           "catalog displays warning level")
       (is (str/includes? out "cleanup")

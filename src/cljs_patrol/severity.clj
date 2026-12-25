@@ -69,10 +69,14 @@
          (assoc resolved canonical level)))
      {} rules)))
 
-(defn- selected-level [rules k {:keys [group tier default]}]
-  (get rules k
-       (get rules (keyword (name group) "*")
-            (get rules (when tier (keyword "tier" (name tier))) default))))
+(defn- selected-level
+  "Pick the most specific level set for rule `k`. Only the rule's own key turns on a rule that defaults to `:off`."
+  [rules k {:keys [group tier default]}]
+  (if (= :off default)
+    (get rules k default)
+    (get rules k
+         (get rules (keyword (name group) "*")
+              (get rules (when tier (keyword "tier" (name tier))) default)))))
 
 (defn removed-setting! [setting replacement]
   (throw (ex-info (str setting " was removed in 0.0.70; use " replacement

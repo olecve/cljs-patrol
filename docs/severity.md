@@ -36,10 +36,17 @@ config key; specificity applies after merging. A flag tier key therefore does no
 
 ## Opt-in rules
 
-An opt-in rule defaults to `:off` and reports nothing until `:rules` turns it on. A rule key, group key or tier key
-turns it on like any other rule, so `{:rules {:reagent/* :warning}}` also turns on the opt-in rules of `reagent`. Its
-rule page starts with an **Opt-in.** note that says why it is off by default, for example a newer form that a project
-may choose not to adopt, or a rule whose false-finding rate is still being settled.
+An opt-in rule defaults to `:off` and reports nothing until its own key, bare or qualified, sets a level, as in
+`{:rules {:reagent/f-shorthand :warning}}`. A group key such as `:reagent/*` or a tier key such as `:tier/cleanup`
+leaves it off, so a release that adds an opt-in rule changes nothing for a project until the project names it. Its rule
+page has an **Opt-in.** note right under the key line that says why it is off by default, for example a newer form that
+a project may choose not to adopt, or a rule whose false-finding rate is still being settled.
+
+An opt-in rule is not an opt-in group. A group such as `colors` or `style-values` runs only when its config is present,
+and its rules then report at their usual defaults.
+
+A rule page's examples run under the page's `;; config` line, so the config line of an opt-in rule turns it on with its
+own key.
 
 ## Tiers
 
