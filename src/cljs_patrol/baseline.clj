@@ -74,7 +74,8 @@
   inside it, because the collapse above is rare only for element-level rules: a wrapper's
   own snippet runs past the truncation nearly every time, so two differing only past the
   cut would be one identity. `button-missing-type` adds its label's snippet the same way,
-  since a button's props often run past the cut too."
+  since a button's props often run past the cut too. `f-shorthand` accepts the collapse:
+  moving a component to `defc` removes every `[:f> …]` of it at once."
   #{:aria-live-contradicts-role
     :empty-interactive-element
     :repeated-accessible-name
@@ -97,7 +98,8 @@
     :remounting-branch
     :controlled-input-dispatch
     :defclass-in-props-slot
-    :defattrs-in-class})
+    :defattrs-in-class
+    :f-shorthand})
 
 (def ^:private selector-keyed-rules
   "Spade rules identified by the declaration plus the one selector at fault.
