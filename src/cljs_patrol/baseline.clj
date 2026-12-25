@@ -42,7 +42,7 @@
     :cond-else-nil :negated-test :into-empty :plus-minus-one :negated-equality
     :get-by-presence-check :literal-constant-assertion :computed-color-literal :unconditional-cond-threading
     :test-id-query-on-role :test-id-selector :inline-component :inline-handler-logic :commented-out-code :restating-comment :vec-of-map-filter
-    :bang-prefixed-binding :effect-returns-undefined
+    :bang-prefixed-binding :effect-returns-undefined :callback-mock-atom
     :forbidden-prop})
 
 (def ^:private keyword-keyed-rules
@@ -202,7 +202,7 @@
        (cond-> {:rule rule
                 :kind (:kw issue)
                 :file (rel (:file issue))
-                :form (parser/normalize-form (if (= :bang-prefixed-binding rule)
+                :form (parser/normalize-form (if (contains? #{:bang-prefixed-binding :callback-mock-atom} rule)
                                                (:binding-form issue)
                                                (:form issue)))}
          ;; A finding whose form is short — a var name and nothing else — needs the test

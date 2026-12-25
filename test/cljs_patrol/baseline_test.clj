@@ -1127,3 +1127,15 @@
         "formatting does not change handler identity")
     (is (not= identity (baseline/issue->identity :inline-handler-logic (assoc finding :kw :on-blur)))
         "different event has its own identity")))
+
+(deftest callback-mock-atom-identity-tells-callbacks-apart
+  (let [issue {:type :callback-mock-atom
+               :kw 'calls
+               :file "checkbox_test.cljs"
+               :test 'checks-change
+               :form "(atom [])"}]
+    (is (not= (baseline/issue->identity :callback-mock-atom
+                                        (assoc issue :binding-form "calls (atom []) #(swap! calls conj %)"))
+              (baseline/issue->identity :callback-mock-atom
+                                        (assoc issue :binding-form "calls (atom []) (fn [x] (swap! calls conj x))")))
+        "two atoms with one name in one test keep separate identities")))

@@ -3,6 +3,7 @@
   (:require
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.a11y :as a11y]
+   [cljs-patrol.groups.react-testing-library-cljs.callback-mock-atom :as callback-mock-atom]
    [cljs-patrol.groups.tests :as tests]
    [cljs-patrol.heads :as heads]
    [cljs-patrol.hiccup :as hiccup]
@@ -843,10 +844,11 @@
          (sort-by ::order)
          (mapv #(dissoc % ::order)))))
 
-(defn- handle-list [loc ns-info file]
+(defn- handle-list [test-paths lint-as loc ns-info file]
   (when-not (hiccup/inside-unrendered-form? loc)
     (let [finding (or (get-by-presence-finding loc ns-info file)
-                      (lookup-helper-finding loc ns-info file))
+                      (lookup-helper-finding loc ns-info file)
+                      (callback-mock-atom/finding test-paths lint-as loc ns-info file))
           usages (keep identity [(test-id-lookup loc ns-info file)
                                  (when (and (= ":data-testid" (some-> (z/left loc) parser/raw))
                                             (not (data-def-attr-test-id? loc)))
@@ -860,19 +862,22 @@
   {:get-by-presence-check (filterv #(= :get-by-presence-check (:type %)) declarations)
    :lookup-helper-name (filterv #(= :lookup-helper-name (:type %)) declarations)
    :test-id-query-on-role (find-test-id-queries-on-role usages (or usages-in-run usages))
+   :callback-mock-atom (filterv #(= :callback-mock-atom (:type %)) declarations)
    :test-id-selector (filterv #(= :test-id-selector (:type %)) declarations)})
 
-(defn- summary-lines* [{:keys [get-by-presence-check lookup-helper-name test-id-query-on-role test-id-selector]}]
+(defn- summary-lines* [{:keys [get-by-presence-check lookup-helper-name test-id-query-on-role
+                               test-id-selector callback-mock-atom]}]
   [["Get-by presence check:" (count get-by-presence-check)]
    ["Lookup helper name:" (count lookup-helper-name)]
    ["Test id query on role:" (count test-id-query-on-role)]
-   ["Test id selector:" (count test-id-selector)]])
+   ["Test id selector:" (count test-id-selector)]
+   ["Callback mock atom:" (count callback-mock-atom)]])
 
-(defrecord ReactTestingLibraryCljsGroup [test-id-elements test-paths]
+(defrecord ReactTestingLibraryCljsGroup [test-id-elements test-paths lint-as]
   group/RuleGroup
   (group-id [_] :react-testing-library-cljs)
   (group-name [_] "react-testing-library-cljs")
-  (parse-handlers [_] {:handle-list handle-list
+  (parse-handlers [_] {:handle-list (partial handle-list test-paths lint-as)
                        :handle-token (partial handle-token test-paths)
                        :handle-vector (fn [loc ns-info file] (handle-vector test-id-elements loc ns-info file))})
   (analyze [_ data] (analyze* data))
@@ -889,6 +894,7 @@
      :test-id-query-on-role
      (str "A lookup finds an element by its test id, but that element has a role and a name, so the test can find it "
           "the way a screen reader user does. Query it by role and name, which also checks the name stays.")
+     :callback-mock-atom "Use react-testing-library-cljs.mocks/create to record callback arguments in the test."
      :test-id-selector
      (str "Source code selects an element by its test id, so a change to the test id changes the app while the tests "
           "still pass. Give the element its own attribute or an id, select on that, and keep the test id for tests.")})
@@ -896,17 +902,20 @@
     {:get-by-presence-check "get-by-presence-check"
      :lookup-helper-name "lookup-helper-name"
      :test-id-query-on-role "test-id-query-on-role"
-     :test-id-selector "test-id-selector"})
+     :test-id-selector "test-id-selector"
+     :callback-mock-atom "callback-mock-atom"})
   (rule->tier [_]
     {:get-by-presence-check :cleanup
      :lookup-helper-name :cleanup
      :test-id-query-on-role :cleanup
-     :test-id-selector :cleanup})
+     :test-id-selector :cleanup
+     :callback-mock-atom :cleanup})
   (default-levels [_]
     {:get-by-presence-check :warning
      :lookup-helper-name :warning
      :test-id-query-on-role :warning
-     :test-id-selector :warning})
+     :test-id-selector :warning
+     :callback-mock-atom :off})
   (platforms [_] #{:cljs})
   (file-extensions [_] group/cljs-extensions))
 
@@ -966,10 +975,11 @@
       as content. The value may instead be {:tag tag-keyword :role role-string :unknown-with #{prop …}},
       with a tag, a role, or both, naming the role of an element no tag says, and the props that
       change which element it renders or what it shows, such as an `:href`.
-  `test-paths` are the `:tests :paths` that tell test code, where a selector on a test id is left alone."
+  `test-paths` are the `:tests :paths` that tell test code, and `lint-as` maps test wrappers to assertion macros."
   ([] (make-group nil))
   ([config] (make-group config nil))
-  ([{:keys [test-id-elements]} test-paths]
-   (->ReactTestingLibraryCljsGroup (read-test-id-elements test-id-elements) (tests/normalize-paths test-paths))))
+  ([config test-paths] (make-group config test-paths nil))
+  ([{:keys [test-id-elements]} test-paths lint-as]
+   (->ReactTestingLibraryCljsGroup (read-test-id-elements test-id-elements) (tests/normalize-paths test-paths) lint-as)))
 
 (def group (make-group))
