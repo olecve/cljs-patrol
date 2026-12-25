@@ -34,14 +34,14 @@ shape is the safe one, but there is little evidence yet of how often it occurs.
 
 ### Proposed
 
-An experimental rule (see CP-0185) in the `comments` group: report an own-line comment block whose whole text is
+An opt-in rule (see CP-0185) in the `comments` group: report an own-line comment block whose whole text is
 `See <symbol>`, with optional backticks and a final period, when that symbol is the head of a call within the next eight
 lines of the same enclosing form.
 
 ### Open questions
 
-- Is there enough evidence to build it? Proposed: build it experimental, and collect findings from projects that turn it
-  on before it graduates.
+- Is there enough evidence to build it? Proposed: ship it opt-in, and collect findings from projects that turn it on
+  before it graduates.
 
 <!-- SECTION:DESCRIPTION:END -->
 

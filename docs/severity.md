@@ -18,8 +18,8 @@ above `:fail-level`, in that order. The fail level accepts `:info`, `:warning` o
 a plain run and `:info` for `--baseline`. Baseline comparison only blocks on new findings.
 
 Defaults preserve the previous checks: `:error` for rules their group's check names, `:warning` for other rules with a
-tier, and `:info` for `dynamic-sites`. In particular, `reagent` fails on `discarded-hiccup`; its other rules default to
-`:warning`. Every rule page and `--list-rules` shows the defaults.
+tier, `:info` for `dynamic-sites`, and `:off` for an [opt-in rule](#opt-in-rules). In particular, `reagent` fails on
+`discarded-hiccup`; its other rules default to `:warning`. Every rule page and `--list-rules` shows the defaults.
 
 Rule keys (`:idioms/cond-else-nil`) override group keys (`:idioms/*`), which override tier keys (`:tier/cleanup`), which
 override defaults. Rule ids are unique across groups, and bare rule keys name one rule. Unknown keys, levels and fail
@@ -33,6 +33,20 @@ clojure -M:run --rules '{:idioms/* :off :idioms/cond-else-nil :error}' src
 `--rules` takes an EDN map. Bare keys resolve in both config and flag maps before merging. A flag replaces the same
 config key; specificity applies after merging. A flag tier key therefore does not override a config group key.
 `--fail-level` replaces the configured threshold.
+
+## Opt-in rules
+
+An opt-in rule defaults to `:off` and reports nothing until its own key, bare or qualified, sets a level, as in
+`{:rules {:reagent/f-shorthand :warning}}`. A group key such as `:reagent/*` or a tier key such as `:tier/cleanup`
+leaves it off, so a release that adds an opt-in rule changes nothing for a project until the project names it. Its rule
+page has an **Opt-in.** note right under the key line that says why it is off by default, for example a newer form that
+a project may choose not to adopt, or a rule whose false-finding rate is still being settled.
+
+An opt-in rule is not an opt-in group. A group such as `colors` or `style-values` runs only when its config is present,
+and its rules then report at their usual defaults.
+
+A rule page's examples run under the page's `;; config` line, so the config line of an opt-in rule turns it on with its
+own key.
 
 ## Tiers
 

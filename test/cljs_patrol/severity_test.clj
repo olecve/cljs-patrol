@@ -212,8 +212,8 @@
           :let [defaults (group/default-levels g)]]
     (is (= (set (keys (group/suggestions g))) (set (keys defaults)))
         "every rule declares its default beside its tier")
-    (is (every? severity/fail-levels (vals defaults))
-        "every default is a valid reporting level")
+    (is (every? severity/levels (vals defaults))
+        "every default is a valid level")
     (is (not (group/failed? g {}))
         "empty group result does not fail")
     (doseq [[rule level] defaults]
@@ -354,3 +354,48 @@
         "listing distinguishes default from current level")
     (is (not (str/includes? output "info-only"))
         "listing makes no info-only claim")))
+
+(def ^:private lab-group
+  (reify
+    group/RuleGroup
+    (group-id [_] :lab)
+    (group-name [_] "Lab")
+    (parse-handlers [_] {})
+    (analyze [_ _] {})
+    (summary-lines [_ _] [])
+    (failed? [_ _] false)
+    (suggestions [_] {:trial "Try it."
+                      :steady "Fix it."})
+    (docs-anchors [_] {})
+    (rule->tier [_] {:trial :cleanup
+                     :steady :cleanup})
+    (default-levels [_] {:trial :off
+                         :steady :warning})
+    (platforms [_] #{:cljs})
+    (file-extensions [_] #{".cljs"})))
+
+(defn- lab-level [rules]
+  (-> (severity/policy [lab-group] {:rules rules} {} false) :levels :trial))
+
+(deftest opt-in-rule-is-off-by-default
+  (is (= :off (lab-level {}))))
+
+(deftest opt-in-rule-turns-on-with-qualified-key
+  (is (= :warning (lab-level {:lab/trial :warning}))))
+
+(deftest opt-in-rule-turns-on-with-bare-key
+  (is (= :error (lab-level {:trial :error}))))
+
+(deftest group-key-leaves-opt-in-rule-off
+  (let [levels (:levels (severity/policy [lab-group] {:rules {:lab/* :error}} {} false))]
+    (is (= :off (:trial levels))
+        "opt-in rule stays off")
+    (is (= :error (:steady levels))
+        "other rule takes group level")))
+
+(deftest tier-key-leaves-opt-in-rule-off
+  (is (= :off (lab-level {:tier/cleanup :error}))))
+
+(deftest rule-listing-shows-opt-in-default
+  (is (str/includes? (severity/format-rules (severity/list-rules [lab-group]))
+                     ":lab/trial default :off current :off]")))

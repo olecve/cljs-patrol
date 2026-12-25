@@ -36,7 +36,7 @@ the enclosing class name and the parameter names as the code.
 
 ### Proposed
 
-An experimental rule (see CP-0185) in the `docstrings` group, or an experimental option of `docstring-repeats-name`:
+An opt-in rule (see CP-0185) in the `docstrings` group, or an opt-in option of `docstring-repeats-name`:
 
 1. A one-line docstring of up to 12 words is reported when every word left after dropping the filler list is in the var
    name, with plurals folded. Keep today's guards: nonempty content, and no operator or backticked code in the text.

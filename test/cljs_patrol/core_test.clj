@@ -888,6 +888,7 @@
           source (memory-fs/typed base)]
       (doseq [g default-groups
               rule (keys (group/suggestions g))
+              :when (not= :off (get (group/default-levels g) rule))
               mode [:plain :baseline :strict-baseline]
               state [:new :present :fixed]
               :let [baseline? (not= :plain mode)
@@ -943,6 +944,52 @@
           (is (= expected-identities (:ok (baseline/read-baseline {:path path
                                                                    :text (str path)})))
               "default baseline write retains main identities"))))))
+
+(def ^:private trial-group
+  (reify
+    group/RuleGroup
+    (group-id [_] :lab)
+    (group-name [_] "Lab")
+    (parse-handlers [_] {})
+    (analyze [_ _] {})
+    (summary-lines [_ _] [])
+    (failed? [_ _] false)
+    (suggestions [_] {:trial "Try it."})
+    (docs-anchors [_] {})
+    (rule->tier [_] {:trial :cleanup})
+    (default-levels [_] {:trial :off})
+    (platforms [_] #{:cljs})
+    (file-extensions [_] #{".cljs"})))
+
+(defn- trial-runs [base]
+  [{:source-dir base
+    :group-results [{:trial [{:kw :sample/check
+                              :form "(check)"
+                              :file "/work/src/sample.cljs"
+                              :row 1}]}]}])
+
+(deftest opt-in-rule-left-off-drops-its-findings
+  (with-open [file-system (memory-fs/unix)]
+    (let [policy (severity/policy [trial-group] {} {} false)
+          runs (core/filter-off-rules (trial-runs (memory-fs/path file-system "/work/src")) (severity/off-rules policy))]
+      (is (nil? (-> runs first :group-results first :trial))))))
+
+(deftest opt-in-rule-left-off-writes-nothing-to-baseline
+  (with-open [file-system (memory-fs/unix)]
+    (let [path (memory-fs/path file-system "/work/baseline.edn")
+          target {:path path
+                  :text (str path)}
+          policy (severity/policy [trial-group] {} {} true)
+          runs (core/filter-off-rules (trial-runs (memory-fs/path file-system "/work/src")) (severity/off-rules policy))]
+      (capture-exit #(#'core/run-baseline-write! [trial-group] runs {:policy policy} target {}))
+      (is (= #{} (:ok (baseline/read-baseline target)))))))
+
+(deftest opt-in-rule-turned-on-blocks-at-its-level
+  (with-open [file-system (memory-fs/unix)]
+    (let [policy (severity/policy [trial-group] {:rules {:trial :error}} {} false)
+          runs (core/filter-off-rules (trial-runs (memory-fs/path file-system "/work/src")) (severity/off-rules policy))]
+      (is (core/standalone-failed? {:run-results runs
+                                    :policy policy})))))
 
 (deftest confirmation-fail-level-and-baseline-scope
   (with-styles-project
