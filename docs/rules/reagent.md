@@ -968,3 +968,63 @@ baseline identities use the full normalized hook call so moving or reformatting 
 
 Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
 configuration; `--list-rules` shows it beside the default.
+
+### `:f>` shorthand
+
+`f-shorthand` · default `:off` · key `:reagent/f-shorthand` · cleanup — A component rendered through the `:f>`
+shorthand, where `defc` defines it as a function component.
+
+**Opt-in.** `:f>` still works and Reagent does not deprecate it, so moving to `defc` is a project's choice. Turn the
+rule on with `{:rules {:reagent/f-shorthand :warning}}`. See [opt-in rules](../severity.md#opt-in-rules).
+
+```clojure
+;; config {:rules {:reagent/f-shorthand :warning}}
+;; flagged
+(defn- switch-inner [{:keys [label]}]
+  (let [[checked set-checked] (react/useState false)]
+    [:button {:on-click #(set-checked (not checked))} label]))
+
+(defn switch [props]
+  [:f> switch-inner props])
+
+;; fix
+(defc switch [{:keys [label]}]
+  (let [[checked set-checked] (react/useState false)]
+    [:button {:on-click #(set-checked (not checked))} label]))
+```
+
+**Left alone:**
+
+```clojure
+;; a quoted vector is data, not markup
+(def example '[:f> switch-inner {}])
+
+;; a discarded vector is not rendered
+#_[:f> switch-inner {}]
+
+;; code kept for the REPL
+(comment [:f> switch-inner {}])
+
+;; a re-frame event vector
+(rf/dispatch [:f> 1])
+```
+
+<details>
+<summary>Details</summary>
+
+Why: Reagent 2.0 added `defc`, which defines a component that works with React hooks "without using them with the `:f>`
+shortcut". A project that has moved to `defc` wants every component written that way. Reagent does not deprecate `:f>`,
+so the rule is opt-in.
+
+The rule reports a vector whose first item is the `:f>` keyword, once per vector, at the keyword. Left alone:
+
+- a vector that is quoted, discarded, or sits in a style declaration, the ns form, a [data `def`](../rules.md#data-defs)
+  or a `(comment …)` form
+- a re-frame event or subscription vector, and a vector whose second item is a keyword, such as `[:f> :id]`
+- the tested value or a test constant of a `case` or `condp`, a grouped `case` constant included
+- a reader conditional branch for another platform
+
+Identical `[:f> …]` vectors in one file share one baseline entry. Moving a component to `defc` removes all of them at
+once.
+
+</details>

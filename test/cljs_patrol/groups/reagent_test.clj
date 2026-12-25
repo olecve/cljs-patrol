@@ -78,7 +78,7 @@
                                     :discarded-hiccup []
                                     :remounting-branch []
                                     :defattrs-in-class [{:kw :app.views/row-attrs}]})]
-    (is (= 12 (count lines)))
+    (is (= 13 (count lines)))
     (is (= [["defclass as sole attr:" 1]
             ["defclass in props slot:" 0]
             ["defattrs in class:" 1]
@@ -91,8 +91,9 @@
             ["Remounting branch:" 0]
             ["Controlled input dispatch:" 0]
             ["Inline handler logic:" 0]
-            ["Effect returns undefined:" 0]]
-           (take-last 8 lines)))))
+            ["Effect returns undefined:" 0]
+            ["f> shorthand:" 0]]
+           (take-last 9 lines)))))
 
 (defn- vector-findings
   "Walk `lines` the way the parser walks a file, and return the forms `rule` reports."
@@ -112,6 +113,86 @@
          (mapv :form))))
 
 (defn- empty-fragment-props [lines] (vector-findings :empty-fragment-props lines))
+
+(defn- f-shorthands [lines] (vector-findings :f-shorthand lines))
+
+(deftest f-shorthand-reports-component-vector
+  (is (= ["[:f> switch-inner props]"] (f-shorthands ["(defn switch [props] [:f> switch-inner props])"]))))
+
+(deftest f-shorthand-reports-nested-vector
+  (is (= ["[:f> refresher {:run run}]"] (f-shorthands ["(defn page [run] [:div [:f> refresher {:run run}]])"]))))
+
+(deftest f-shorthand-reports-anonymous-component
+  (is (= ["[:f> (fn [] [:p])]"] (f-shorthands ["(defn page [] [:f> (fn [] [:p])])"]))))
+
+(deftest f-shorthand-leaves-quoted-vector-alone
+  (is (= [] (f-shorthands ["(def example '[:f> switch-inner {}])"]))))
+
+(deftest f-shorthand-leaves-discarded-vector-alone
+  (is (= [] (f-shorthands ["(defn page [] [:div #_[:f> switch-inner {}]])"]))))
+
+(deftest f-shorthand-leaves-other-keyword-alone
+  (is (= [] (f-shorthands ["(defn page [] [:> Tooltip {}] [:f switch])"]))))
+
+(deftest f-shorthand-leaves-clj-branch-alone
+  (is (= [] (f-shorthands ["(defn page [] #?(:clj [:f> switch-inner {}] :cljs [switch {}]))"]))))
+
+(deftest f-shorthand-reports-cljs-branch
+  (is (= ["[:f> switch-inner {}]"] (f-shorthands ["(defn page [] #?(:clj [switch {}] :cljs [:f> switch-inner {}]))"]))))
+
+(deftest f-shorthand-leaves-comment-form-alone
+  (is (= [] (f-shorthands ["(comment [:f> switch-inner {}])"]))))
+
+(deftest f-shorthand-leaves-dispatched-event-alone
+  (is (= [] (f-shorthands ["(ns demo.views (:require [re-frame.core :as rf]))" "(defn save [] (rf/dispatch [:f> 1]))"]))))
+
+(deftest f-shorthand-leaves-subscription-alone
+  (is (= [] (f-shorthands ["(ns demo.views (:require [re-frame.core :as rf]))" "(defn view [] @(rf/subscribe [:f> :x]))"]))))
+
+(deftest f-shorthand-leaves-keyword-pair-alone
+  (is (= [] (f-shorthands ["(def path [:f> :id])" "(defn view [] (get-in db [:f> :id]))"]))))
+
+(deftest f-shorthand-leaves-case-constant-alone
+  (is (= [] (f-shorthands ["(defn pick [x] (case x [:f> 1] :a :b))"]))))
+
+(deftest f-shorthand-reports-case-branch
+  (is (= ["[:f> panel {}]"] (f-shorthands ["(defn view [x] (case x :a [:f> panel {}] [:p]))"]))))
+
+(deftest f-shorthand-reports-snippet-of-long-vector
+  (let [[form] (f-shorthands [(str "(defn page [] [:f> (fn [] [:p \"" (apply str (repeat 200 "x")) "\"])])")])]
+    (is (< (count form) 200))))
+
+(deftest f-shorthand-reads-cljs-branch-of-cljc-file
+  (let [{:keys [results]} (temp-project/run-group reagent/group
+                                                  {"views.cljc" (str "(ns demo.views)\n"
+                                                                     "(defn page [] #?(:clj [switch {}] :cljs [:f> switch-inner {}]))\n"
+                                                                     "(defn other [] #?(:clj [:f> switch-inner {}] :cljs [switch {}]))\n")})]
+    (is (= [2] (->> results :f-shorthand (mapv :row))))))
+
+(deftest f-shorthand-leaves-grouped-case-constant-alone
+  (is (= [] (f-shorthands ["(defn pick [x] (case x ([:f> a] [:f> b]) [:div] [:p]))"]))))
+
+(deftest f-shorthand-reports-case-default
+  (is (= ["[:f> panel {}]"] (f-shorthands ["(defn view [x] (case x :a [:p] [:f> panel {}]))"]))))
+
+(deftest f-shorthand-leaves-condp-test-alone
+  (is (= [] (f-shorthands ["(defn pick [x] (condp = x [:f> 1] :a :b))"]))))
+
+(deftest f-shorthand-reports-condp-branches
+  (is (= ["[:f> one {}]" "[:f> other {}]"]
+         (f-shorthands ["(defn view [x] (condp = x :a [:f> one {}] [:f> other {}]))"]))))
+
+(deftest f-shorthand-reports-condp-arrow-result
+  (is (= ["[:f> panel v]"] (f-shorthands ["(defn view [x] (condp get x #{:a} :>> (fn [v] [:f> panel v]) [:p]))"]))))
+
+(deftest f-shorthand-leaves-condp-test-after-arrow-clause-alone
+  (is (= [] (f-shorthands ["(defn pick [x] (condp get x #{:a} :>> handle [:f> 1] [:p] [:div]))"]))))
+
+(deftest f-shorthand-leaves-vector-in-condp-tested-call-alone
+  (is (= [] (f-shorthands ["(defn pick [x] (condp = (wrap [:f> a]) x :a :b))"]))))
+
+(deftest f-shorthand-is-opt-in
+  (is (= :off (:f-shorthand (group/default-levels reagent/group)))))
 
 (defn- redundant-fragments
   "Return the forms the rule reports for `lines`, each written as the body of a function."
@@ -1618,7 +1699,7 @@
 (deftest effect-undefined-rule-is-registered
   (let [findings (undefined-effects "(reagent.hooks/use-effect (fn [] js/undefined) [])")
         result {:effect-returns-undefined findings}]
-    (is (= ["Effect returns undefined:" 1] (last (group/summary-lines reagent/group result)))
+    (is (some #{["Effect returns undefined:" 1]} (group/summary-lines reagent/group result))
         "summary includes effect count")
     (is (= :cleanup (:effect-returns-undefined (group/rule->tier reagent/group)))
         "redundant return belongs to cleanup")
