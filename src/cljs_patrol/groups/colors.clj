@@ -1,5 +1,6 @@
 (ns cljs-patrol.groups.colors
   (:require
+   [cljs-patrol.color :as color]
    [cljs-patrol.group :as group]
    [cljs-patrol.groups.tests :as tests]
    [cljs-patrol.parser :as parser]
@@ -7,8 +8,6 @@
    [rewrite-clj.zip :as z]))
 
 (def ^:private hex-pattern #"(?i)(?<![^ (,])#[0-9a-f]{3}(?:[0-9a-f]{5}|[0-9a-f]{3}|[0-9a-f])?(?=\z|[ ),;])")
-(def ^:private exact-hex #"(?i)#[0-9a-f]{3}(?:[0-9a-f]{5}|[0-9a-f]{3}|[0-9a-f])?")
-(def ^:private function-pattern #"(?i)(?:rgba?|hsla?)\(")
 (def ^:private doc-heads #{"def" "defonce" "defn" "defn-" "defmacro" "defmulti" "defprotocol"})
 
 (defn- unwrap-meta [loc]
@@ -70,12 +69,6 @@
   (when (contains? #{:token :multi-line} (z/tag loc))
     (let [value (z/sexpr loc)]
       (when (string? value) value))))
-
-(defn- normalize-hex [text]
-  (let [lower (str/lower-case text)]
-    (if (contains? #{4 5} (count lower))
-      (str "#" (apply str (mapcat #(repeat 2 %) (subs lower 1))))
-      lower)))
 
 (defn- docstring-loc [feature loc]
   (when (= :list (z/tag loc))
@@ -202,7 +195,7 @@
                          :let [definition (enclosing-form value-loc)
                                value (string-value value-loc)]
                          :when (and (= "def" (projected-list-head #{":cljs"} definition))
-                                    (re-matches exact-hex value)
+                                    (re-matches color/exact-hex value)
                                     (parser/active-branch? #{":cljs"} value-loc))
                          :let [[_ id & values] (projected-children #{":cljs"} definition)
                                token-name (parser/sym-name id)]
@@ -210,7 +203,7 @@
                                     (= value-loc (last values))
                                     (not (non-executable-definition? definition)))]
                      {:type :color-token
-                      :value (normalize-hex value)
+                      :value (color/normalize-hex value)
                       :token (symbol (:ns-name ns-info) token-name)}))
           literals (when-not allowed?
                      (let [cljc? (str/ends-with? file ".cljc")]
@@ -218,7 +211,7 @@
                              string-loc (strings form)
                              :let [text (string-value string-loc)
                                    matches (concat (re-seq hex-pattern text)
-                                                   (when (re-find function-pattern text) [text]))]
+                                                   (when (re-find color/function-pattern text) [text]))]
                              :when (seq matches)
                              :let [sets (if cljc? (documentation-features string-loc) [#{":cljs"}])
                                    active-features (active-feature-sets string-loc sets)]
@@ -247,8 +240,8 @@
           (filter #(= :color-literal (:type %)))
           (mapv (fn [{:keys [literal]
                       :as finding}]
-                  (let [matches (when (re-matches exact-hex literal)
-                                  (->> (get tokens (normalize-hex literal)) (map :token) distinct (sort-by str)))]
+                  (let [matches (when (re-matches color/exact-hex literal)
+                                  (->> (get tokens (color/normalize-hex literal)) (map :token) distinct (sort-by str)))]
                     (assoc finding :hint (if (seq matches)
                                            (str "Use " (str/join ", " matches) ".")
                                            fallback))))))}))

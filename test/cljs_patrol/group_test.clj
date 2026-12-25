@@ -34,9 +34,10 @@
       "language rule inherits both platforms"))
 
 (deftest test-rule-platform-overrides
-  (is (= {:js-hint-in-test #{:cljs}}
+  (is (= {:js-hint-in-test #{:cljs}
+          :computed-color-literal #{:cljs}}
          (group/rule-platforms tests/group))
-      "only externs hint rule overrides default")
+      "browser style and externs hint rules apply only to ClojureScript")
   (is (= #{:cljs} (group/platforms-for-rule tests/group :js-hint-in-test))
       "externs hint applies only to ClojureScript")
   (is (= #{:clj :cljs} (group/platforms-for-rule tests/group :var-deref-in-test))
