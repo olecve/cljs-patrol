@@ -246,5 +246,66 @@ half invalid, the second matching every descendant. Use the string form, `["> sp
 
 </details>
 
+### Nested text element
+
+`nested-text-element` · default `:off` · key `:spade/nested-text-element` · cleanup — A selector in a `defclass` or
+`defattrs` styles a nested text element by tag.
+
+**Opt-in.** Styling nested text elements by tag is a common Spade and Garden pattern, so moving to one class per element
+is a project's choice. Turn the rule on with `{:rules {:spade/nested-text-element :warning}}`. See
+[opt-in rules](../severity.md#opt-in-rules).
+
+```clojure
+;; config {:rules {:spade/nested-text-element :warning}}
+;; flagged
+(defclass info-body []
+  {:padding "8px"}
+  [:p {:margin 0}])
+
+;; fix
+(defclass info-body []
+  {:padding "8px"})
+(defclass info-paragraph []
+  {:margin 0})
+
+(defn info [text]
+  [:div {:class (info-body)}
+   [:p {:class (info-paragraph)} text]])
+```
+
+**Left alone:**
+
+```clojure
+;; structural elements, controls and selectors starting with a class, parent reference or combinator
+(defclass info-body []
+  [:thead [:th {:padding 0}]]
+  [:ul [:li {:margin 0}]]
+  [:svg {:width "16px"}]
+  [:button {:pointer-events "none"}]
+  [:input {:margin 0}]
+  [:.title {:margin 0}]
+  [:&:hover {:color "red"}]
+  ["> p" {:margin 0}])
+```
+
+<details>
+<summary>Details</summary>
+
+The default elements are `p`, `span`, `div`, `h1` through `h6`, `label`, `a`, `strong` and `em`. Replace the set with
+`:spade {:nested-text-elements #{"p" "span"}}` to check only paragraphs and spans.
+
+The rule reports one finding per selector vector at any depth, inside `at-media` and `at-supports` blocks too. It reads
+each selector in the vector that is a keyword or a string, and matches the element at its start up to the end or the
+first `:`, `.`, `#`, `[`, `>`, `+`, `~`, `,` or whitespace, ignoring case. For example, `:p:first-child`, `:span.badge`,
+`"p > a"`, `"p>a"` and `[:ul :p {…}]` match, and `[:h1 :h2 :h3 {…}]` is one finding. Longer names such as `:pre` and
+`:label-x` stay distinct. By default the rule skips list and table elements, icons and controls. It also skips class
+selectors, parent references, a selector that starts with a combinator such as `"> p"`, symbol and function selectors,
+binding vectors, quoted forms and vectors inside style map values.
+
+Some styles cannot move to classes, such as styles for rendered Markdown, whose elements the code does not write. Leave
+the rule off for such files, or keep their findings in the [baseline](../baseline.md).
+
+</details>
+
 Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
 configuration; `--list-rules` shows it beside the default.

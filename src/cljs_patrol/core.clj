@@ -48,7 +48,7 @@
   leaves every group that reads Hiccup, re-frame or Spade on `.cljs`/`.cljc` alone."
   [config clj?]
   [re-frame/group
-   spade/group
+   (spade/make-group (get config :spade))
    reagent/group
    typography/group
    (colors/make-group (:colors config) (get-in config [:tests :paths]))

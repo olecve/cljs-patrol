@@ -181,6 +181,17 @@
         (disk/write! file styles-source)
         (f src file)))))
 
+(deftest spade-config-reaches-enabled-text-element-rule
+  (with-styles-project
+    (fn [src file]
+      (disk/write! file "(ns styles) (defclass body [] [:p {}] [:article {}]) (body)")
+      (with-redefs [baseline/read-config (constantly {:spade {:nested-text-elements #{"article"}}})]
+        (let [{:keys [exit out]} (run-main "--only" "spade,a11y,reagent" "--rules" "{:spade/nested-text-element :warning}"
+                                           "--output" "edn" src)
+              findings (-> out edn/read-string (get-in [:results :spade :nested-text-element]))]
+          (is (= 0 exit))
+          (is (= [[["article"] :cleanup]] (mapv (juxt :elements :tier) findings))))))))
+
 (deftest disabled-rule-keeps-sibling-rule-running
   (with-styles-project
     (fn [src _]

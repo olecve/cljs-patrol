@@ -41,7 +41,7 @@
        (some #(identical? (z/node (site loc)) %)
              (drop 2 (code-forms (z/node (z/up (site loc))))))))
 
-(def ^:private let-like-heads
+(def let-like-heads
   "Forms whose first argument is a vector of binding pairs."
   #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first"
     "binding" "with-redefs" "with-open" "with-let" "with-local-vars" "doseq" "for" "dotimes"

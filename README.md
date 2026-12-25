@@ -52,8 +52,8 @@ Analysis is split into independent rule groups. By default all groups run.
 
 - **[`re-frame`](docs/rules/re-frame.md)** — unused, phantom and duplicate subscriptions and events, handlers that
   clobber app-db, deprecated effects
-- **[`spade`](docs/rules/spade.md)** — unused styles, a `defattrs` whose result is changed or read as a map, and
-  selectors that compile to CSS matching nothing
+- **[`spade`](docs/rules/spade.md)** — unused styles, a `defattrs` whose result is changed or read as a map, selectors
+  that compile to CSS matching nothing, and an opt-in check for nested text elements styled by tag
 - **[`reagent`](docs/rules/reagent.md)** — a `defclass` that should be a `defattrs`, a redundant `into` around keyed
   Hiccup, a fragment's `{}` that keeps nothing from being read as props, a fragment around a single element, and a `let`
   binding holding a component written inline, logic in an inline event handler, and a controlled text input that
@@ -243,6 +243,7 @@ Every setting can live in `.cljs-patrol/config.edn`, where it persists for the p
                    my.test/testing clojure.test/testing}}
  :layout {:split-map-after-symbol true}
  :idioms {:min-calls 3 :higher-order-weight 1}
+ :spade {:nested-text-elements #{"p" "span"}}
  :style-values [{:properties #{:opacity}
                  :allow #{0 1 app.tokens/opacity-50}
                  :message "Use an app.tokens/opacity-* token."}]

@@ -27,18 +27,23 @@
 (defn selector-label [vector-loc]
   (->> vector-loc selector-head (map parser/raw) (str/join " ")))
 
+(defn selector-path-label
+  "Read one level of a selector path, stopping before a child block even when the parent has no map."
+  [block]
+  (->> block
+       selector-head
+       (take-while #(not (contains? #{:vector :namespaced-map :meta} (z/tag %))))
+       (remove #(= :uneval (z/tag %)))
+       (map parser/raw)
+       (str/join " ")))
+
 (defn selector-path
   "Return selector heads above a style map, without child blocks or their values."
   [map-loc]
   (->> (iterate z/up (z/up map-loc))
        (take-while #(= :vector (some-> % z/tag)))
        reverse
-       (mapv #(->> %
-                   selector-head
-                   (take-while (fn [head] (not (contains? #{:vector :namespaced-map :meta} (z/tag head)))))
-                   (remove (fn [head] (= :uneval (z/tag head))))
-                   (map parser/raw)
-                   (str/join " ")))))
+       (mapv selector-path-label)))
 
 (defn selector-block?
   "True when the vector carries a style map of its own.

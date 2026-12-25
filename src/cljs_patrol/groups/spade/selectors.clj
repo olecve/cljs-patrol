@@ -12,7 +12,7 @@
   The general-sibling combinator has no keyword spelling to check — the reader rejects `:~`."
   #{":>" ":+"})
 
-(defn- string-value [loc]
+(defn string-value [loc]
   (when (= :token (z/tag loc))
     (let [value (try (z/sexpr loc) (catch Exception _ nil))]
       (when (string? value) value))))

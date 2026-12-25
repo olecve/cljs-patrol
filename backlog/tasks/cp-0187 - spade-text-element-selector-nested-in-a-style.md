@@ -1,7 +1,7 @@
 ---
 id: CP-0187
 title: "spade: report a text element selector nested in a style"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-24T16:00:00Z"
 labels:
@@ -47,12 +47,17 @@ An opt-in rule (see CP-0185) in the `spade` group:
 2. Leave alone `&` selectors, class selectors, and every other element.
 3. Config replaces the element list, for example `:spade {:nested-text-elements #{"p" "span"}}`.
 
-### Open questions
+### Decisions
 
-- Should `[:ul [:li]]` count when the style is on the list's own element, as in the example? Proposed: no, leave lists
-  and tables alone.
-- One finding per selector, or one per style? Proposed: per selector, so a baseline survives edits elsewhere in the
-  style.
+- `[:ul [:li]]` does not count: lists and tables are left alone.
+- One finding per selector vector, so a baseline survives edits elsewhere in the style.
+
+### Fix
+
+The opt-in `:spade/nested-text-element` rule reports each selector vector with a keyword or string selector that starts
+with a configured text element. Each finding identifies the style, the written selector and its parent selector path.
+The default set leaves lists, tables, icons and controls alone, and `:spade :nested-text-elements` replaces that set.
+The rule docs show how to give a paragraph its own class and apply it directly.
 
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -60,9 +65,9 @@ An opt-in rule (see CP-0185) in the `spade` group:
 
 <!-- DOD:BEGIN -->
 
-- [ ] `[:p ...]`, `[:span ...]` and `[:h3 ...]` in a style are reported when the rule is on.
-- [ ] Table parts, list items, `svg`, `button`, `input` and `&` selectors are left alone.
-- [ ] The element list comes from config when set.
-- [ ] Rule docs show the fix with one class per element.
+- [x] `[:p ...]`, `[:span ...]` and `[:h3 ...]` in a style are reported when the rule is on.
+- [x] Table parts, list items, `svg`, `button`, `input` and `&` selectors are left alone.
+- [x] The element list comes from config when set.
+- [x] Rule docs show the fix with one class per element.
 
 <!-- DOD:END -->
