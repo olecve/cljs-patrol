@@ -228,7 +228,7 @@
      :fix (when fix (block-examples example (str ";; fix\n" fix)))
      :left-alone (when left-alone (block-examples left-alone (:code left-alone)))
      :links (->> (str/split section #"\n```" 2) first (re-seq #"\]\(#([^)]+)\)") (map second))
-     :opt-in? (boolean (re-find #"\A[^\n]*\n\n`[^`]+` ·[^\n]*(?:\n[^\n]+)*\n\n\*\*Opt-in\.\*\* \S{2}" section))}))
+     :opt-in? (boolean (re-find #"\A[^\n]*\n\n`[^`]+` ·[^\n]*(?:\n[^\n]+)*\n\n\*\*Opt-in\.\*\* \S[^\n]{9}" section))}))
 
 (defn- anchors
   "Return the anchors GitHub gives the headings of a page."
