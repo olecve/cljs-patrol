@@ -1,6 +1,6 @@
 # react-testing-library-cljs rules
 
-The rules of the `react-testing-library-cljs` group: how test code uses the queries of
+The rules of the `react-testing-library-cljs` group: how test code records callbacks and uses the queries of
 [react-testing-library-cljs](https://github.com/olecve/react-testing-library-cljs), how source code uses the test ids
 those queries find, what each rule flags and what it deliberately leaves alone. Each rule carries the key that the
 baseline uses, and its [tier](../severity.md#tiers).
@@ -8,7 +8,7 @@ baseline uses, and its [tier](../severity.md#tiers).
 [← all rule groups](../rules.md) · [← back to the README](../../README.md)
 
 Run this group alone with `--only react-testing-library-cljs`. A query is recognized by what its name resolves to
-through the namespace's `:require`, so the group reports nothing in code that does not use the library. Its settings
+through the namespace's `:require`. The callback rule recognizes the recording code in test files. The group's settings
 live under `:react-testing-library-cljs` in `.cljs-patrol/config.edn`; see [Test id elements](#test-id-elements). The
 group reads the value of a [data `def`](../rules.md#data-defs), such as a Malli schema, as data, not as markup.
 
@@ -331,6 +331,66 @@ Left alone: a test file, by the `:tests :paths` of the config, or by a namespace
 are set; the docstring of an `ns` form, or of a `def`-like form with a form after it; a string inside `#_` or a quote;
 and a test id that is no selector, such as a `:data-testid` prop, a destructured `data-testid`, or the attribute name
 without the bracket.
+
+</details>
+
+### Callback mock atom
+
+`callback-mock-atom` · default `:off` · key `:react-testing-library-cljs/callback-mock-atom` · cleanup — A test uses a
+local atom to record one event callback.
+
+**Opt-in.** Replacing a hand-rolled atom is a style choice, and a project may not use the mocks namespace. Turn the rule
+on with `{:rules {:react-testing-library-cljs/callback-mock-atom :warning}}`. See
+[opt-in rules](../severity.md#opt-in-rules).
+
+```clojure
+;; config {:rules {:react-testing-library-cljs/callback-mock-atom :warning}}
+;; flagged
+(ns example.checkbox-test (:require [cljs.test :refer [is]]))
+(let [calls (atom [])]
+  (render! [checkbox {:on-change #(swap! calls conj %)}])
+  (click! (get-by-role "checkbox"))
+  (is (= [true] @calls)))
+
+;; fix
+(ns example.checkbox-test
+  (:require [cljs.test :refer [is]]
+            [react-testing-library-cljs.mocks :as mocks]))
+(let [[on-change calls] (mocks/create)]
+  (render! [checkbox {:on-change on-change}])
+  (click! (get-by-role "checkbox"))
+  (is (= [true] @calls)))
+```
+
+**Left alone:**
+
+```clojure
+;; config {:rules {:react-testing-library-cljs/callback-mock-atom :warning}}
+;; the component also uses the atom as state
+(ns example.checkbox-test)
+(let [checked (atom false)]
+  (render! [checkbox {:checked checked :on-change #(reset! checked %)}]))
+```
+
+<details>
+<summary>Details</summary>
+
+`mocks/create` returns `[on-event calls reset!]`. Each call to `on-event` appends its single argument to the `calls`
+atom. Read `@calls` for all arguments, `(last @calls)` for the latest, `(count @calls)` for the number of calls, or
+`(seq @calls)` to check that the callback ran.
+
+The rule reports the atom initializer in a test-file `let`. It follows inline callbacks and callbacks bound earlier in
+the same `let`, under an `:on-*` key, namespaced or not, in a props map or set with `assoc` or threaded `assoc`. A
+re-frame vector, such as a dispatched event, is not read as props, and neither is an `assoc` inside one. The callback
+must only append its argument with `conj`, reset the atom to its argument, increment it, or reset it to `true`.
+
+The atom must start at a value that keeps the test's assertions true after the rewrite: `[]` for `conj`, `0` for an
+increment, `nil` for a reset to the argument, and `false` or `nil` for a reset to `true`. The value must be written
+exactly so; `[ ]` or `(vector)` is left alone.
+
+Any other use of the atom must be a deref inside an `is` assertion. Uses inside `#_` are ignored. Uses inside `comment`
+or a quote are ignored unless a syntax-quote encloses them. Test files and assertion wrappers follow the
+[tests group settings](tests.md#test-paths).
 
 </details>
 

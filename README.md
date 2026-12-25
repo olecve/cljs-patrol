@@ -73,7 +73,7 @@ Analysis is split into independent rule groups. By default all groups run.
 - **[`react-testing-library-cljs`](docs/rules/react-testing-library-cljs.md)** — react-testing-library-cljs queries used
   where they cannot fail, such as a presence check on a `get-by-*` lookup, helpers whose name lacks the prefix of the
   lookup they return, a lookup by test id of an element a role query could find, and source code that selects an element
-  by its test id
+  by its test id, and (opt-in) a hand-rolled atom that records one callback
 - **[`docstrings`](docs/rules/docstrings.md)** — bbatsov style-guide violations on every def (summary, indent,
   whitespace), and a docstring that only repeats its var's name
 - **[`layout`](docs/rules/layout.md)** — the staircase cljfmt's `:split-keypairs-over-multiple-lines?` leaves behind and
