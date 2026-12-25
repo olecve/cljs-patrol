@@ -121,38 +121,3 @@
            (group/filter-platforms (platform-group #{:clj :cljs} {:probe #{:clj}})
                                    {:probe [clj cljc {:file "example.cljs"}]}))
         "either supported platform keeps shared-file finding")))
-
-(defn- experimental-group [defaults experimental]
-  (reify
-    group/RuleGroup
-    (group-id [_] :lab)
-    (group-name [_] "Lab")
-    (parse-handlers [_] {})
-    (analyze [_ _] {})
-    (summary-lines [_ _] [])
-    (failed? [_ _] false)
-    (suggestions [_] {})
-    (docs-anchors [_] {})
-    (rule->tier [_] {})
-    (default-levels [_] defaults)
-    (platforms [_] #{:cljs})
-    (file-extensions [_] #{".cljs"})
-    group/RuleExperimental
-    (experimental-rules [_] experimental)))
-
-(deftest experimental-validation-accepts-off-experimental-rule
-  (is (nil? (group/validate-experimental (experimental-group {:trial :off
-                                                              :steady :warning}
-                                                             #{:trial})))))
-
-(deftest experimental-validation-rejects-unknown-rule
-  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Experimental rule is unknown"
-                        (group/validate-experimental (experimental-group {:steady :warning} #{:trial})))))
-
-(deftest experimental-validation-rejects-experimental-rule-that-is-on
-  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"defaults to :off"
-                        (group/validate-experimental (experimental-group {:trial :warning} #{:trial})))))
-
-(deftest experimental-validation-rejects-off-rule-that-is-not-experimental
-  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"defaults to :off"
-                        (group/validate-experimental (experimental-group {:steady :off} #{})))))

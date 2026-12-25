@@ -209,7 +209,7 @@
       (str/replace " " "-")))
 
 (defn- rule-sections
-  "Return {:rule :anchor :config :flagged :fix :left-alone :links} for every rule section of a docs page.
+  "Return {:rule :anchor :config :flagged :fix :left-alone :links :opt-in?} for every rule section of a docs page.
 
   A section is the text under one heading; it is a rule's when it holds a key line."
   [text]
@@ -227,7 +227,8 @@
      :flagged (when flagged (block-examples example (str ";; flagged\n" flagged)))
      :fix (when fix (block-examples example (str ";; fix\n" fix)))
      :left-alone (when left-alone (block-examples left-alone (:code left-alone)))
-     :links (->> (str/split section #"\n```" 2) first (re-seq #"\]\(#([^)]+)\)") (map second))}))
+     :links (->> (str/split section #"\n```" 2) first (re-seq #"\]\(#([^)]+)\)") (map second))
+     :opt-in? (boolean (re-find #"(?m)^\*\*Opt-in\.\*\* \S" section))}))
 
 (defn- anchors
   "Return the anchors GitHub gives the headings of a page."
@@ -546,7 +547,7 @@
                                               (map :rule)
                                               set))
           "every rule the group declares has a section with its key line, and no section names another")
-      (doseq [{:keys [config rule flagged fix left-alone links]} sections
+      (doseq [{:keys [config rule flagged fix left-alone links opt-in?]} sections
               :let [problems (config-problems config)
                     rule-group (if (and config (empty? problems))
                                  (->> (assemble-groups (merge-configs docs-config config) true)
@@ -558,6 +559,8 @@
               (str "config line fails the config checks: " problems))
           (is (seq flagged)
               "every rule shows code it flags")
+          (is (= (= :off (get (group/default-levels rule-group) rule)) opt-in?)
+              "an opt-in rule's section says why under its heading, and no other section has the note")
           (doseq [anchor links]
             (is (contains? (anchors text) anchor)
                 (str "key-line link points at no heading: #" anchor)))

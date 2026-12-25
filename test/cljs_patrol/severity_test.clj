@@ -212,8 +212,8 @@
           :let [defaults (group/default-levels g)]]
     (is (= (set (keys (group/suggestions g))) (set (keys defaults)))
         "every rule declares its default beside its tier")
-    (is (every? (fn [[rule level]] (or (severity/fail-levels level) (group/experimental? g rule))) defaults)
-        "every default is a valid reporting level")
+    (is (every? severity/levels (vals defaults))
+        "every default is a valid level")
     (is (not (group/failed? g {}))
         "empty group result does not fail")
     (doseq [[rule level] defaults]
@@ -372,35 +372,26 @@
     (default-levels [_] {:trial :off
                          :steady :warning})
     (platforms [_] #{:cljs})
-    (file-extensions [_] #{".cljs"})
-    group/RuleExperimental
-    (experimental-rules [_] #{:trial})))
+    (file-extensions [_] #{".cljs"})))
 
 (defn- lab-level [rules]
   (-> (severity/policy [lab-group] {:rules rules} {} false) :levels :trial))
 
-(deftest experimental-rule-is-off-by-default
+(deftest opt-in-rule-is-off-by-default
   (is (= :off (lab-level {}))))
 
-(deftest experimental-rule-turns-on-with-qualified-key
+(deftest opt-in-rule-turns-on-with-qualified-key
   (is (= :warning (lab-level {:lab/trial :warning}))))
 
-(deftest experimental-rule-turns-on-with-bare-key
+(deftest opt-in-rule-turns-on-with-bare-key
   (is (= :error (lab-level {:trial :error}))))
 
-(deftest group-level-leaves-experimental-rule-off
-  (let [levels (:levels (severity/policy [lab-group] {:rules {:lab/* :error}} {} false))]
-    (is (= :off (:trial levels))
-        "experimental rule stays off")
-    (is (= :error (:steady levels))
-        "other rule takes group level")))
+(deftest opt-in-rule-turns-on-with-group-key
+  (is (= :warning (lab-level {:lab/* :warning}))))
 
-(deftest tier-level-leaves-experimental-rule-off
-  (is (= :off (lab-level {:tier/cleanup :error}))))
+(deftest opt-in-rule-turns-on-with-tier-key
+  (is (= :warning (lab-level {:tier/cleanup :warning}))))
 
-(deftest rule-listing-labels-experimental-rule
-  (let [output (severity/format-rules (severity/list-rules [lab-group]))]
-    (is (str/includes? output ":lab/trial default :off current :off] [experimental]")
-        "experimental rule carries label")
-    (is (not (str/includes? (->> (str/split-lines output) (filter #(str/includes? % ":steady")) first) "experimental"))
-        "other rule carries no label")))
+(deftest rule-listing-shows-opt-in-default
+  (is (str/includes? (severity/format-rules (severity/list-rules [lab-group]))
+                     ":lab/trial default :off current :off]")))

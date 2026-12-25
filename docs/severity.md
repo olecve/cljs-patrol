@@ -18,8 +18,8 @@ above `:fail-level`, in that order. The fail level accepts `:info`, `:warning` o
 a plain run and `:info` for `--baseline`. Baseline comparison only blocks on new findings.
 
 Defaults preserve the previous checks: `:error` for rules their group's check names, `:warning` for other rules with a
-tier, and `:info` for `dynamic-sites`. In particular, `reagent` fails on `discarded-hiccup`; its other rules default to
-`:warning`. Every rule page and `--list-rules` shows the defaults.
+tier, `:info` for `dynamic-sites`, and `:off` for an [opt-in rule](#opt-in-rules). In particular, `reagent` fails on
+`discarded-hiccup`; its other rules default to `:warning`. Every rule page and `--list-rules` shows the defaults.
 
 Rule keys (`:idioms/cond-else-nil`) override group keys (`:idioms/*`), which override tier keys (`:tier/cleanup`), which
 override defaults. Rule ids are unique across groups, and bare rule keys name one rule. Unknown keys, levels and fail
@@ -34,17 +34,12 @@ clojure -M:run --rules '{:idioms/* :off :idioms/cond-else-nil :error}' src
 config key; specificity applies after merging. A flag tier key therefore does not override a config group key.
 `--fail-level` replaces the configured threshold.
 
-## Experimental rules
+## Opt-in rules
 
-An experimental rule defaults to `:off` and reports nothing until its own key, bare or qualified, sets a level, as in
-`{:rules {:<group>/<rule> :warning}}` or `{:rules {:<rule> :warning}}`. A group key such as `:docstrings/*` or a tier
-key such as `:tier/cleanup` leaves it off, so turning a group or tier on never pulls in a rule that is still being
-tried.
-
-An experimental rule may change or be removed in any release, and its findings may shift while its false-finding rate is
-settled. It graduates when a release gives it a default level, which the changelog names. When a release removes one,
-its key becomes an unknown rule key, which stops the run until the config drops it. `--list-rules` marks it
-`[experimental]`, and its rule page says so under its heading.
+An opt-in rule defaults to `:off` and reports nothing until `:rules` turns it on. A rule key, group key or tier key
+turns it on like any other rule, so `{:rules {:reagent/* :warning}}` also turns on the opt-in rules of `reagent`. Its
+rule page starts with an **Opt-in.** note that says why it is off by default, for example a newer form that a project
+may choose not to adopt, or a rule whose false-finding rate is still being settled.
 
 ## Tiers
 
@@ -104,8 +99,7 @@ clojure -M:run --list-rules
 clojure -M:run --only re-frame --rules '{:tier/cleanup :off}' --list-rules
 ```
 
-Each entry shows its key, default level, current level, tier and platforms, and `[experimental]` for an experimental
-rule.
+Each entry shows its key, default level, current level, tier and platforms.
 
 ## Composing with --baseline
 

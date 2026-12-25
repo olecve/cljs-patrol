@@ -794,11 +794,6 @@
     (is (nil? (group/validate-platforms g))
         (str (group/group-id g) " declares valid platforms for every rule"))))
 
-(deftest every-group-declares-valid-experimental-rules
-  (doseq [g default-groups]
-    (is (nil? (group/validate-experimental g))
-        (str (group/group-id g) " defaults only its experimental rules to :off"))))
-
 (deftest platform-gate-drops-js-hint-on-clj
   (let [{:keys [results]} (temp-project/run-group
                            (tests/make-group nil true)
@@ -893,7 +888,7 @@
           source (memory-fs/typed base)]
       (doseq [g default-groups
               rule (keys (group/suggestions g))
-              :when (not (group/experimental? g rule))
+              :when (not= :off (get (group/default-levels g) rule))
               mode [:plain :baseline :strict-baseline]
               state [:new :present :fixed]
               :let [baseline? (not= :plain mode)
@@ -964,9 +959,7 @@
     (rule->tier [_] {:trial :cleanup})
     (default-levels [_] {:trial :off})
     (platforms [_] #{:cljs})
-    (file-extensions [_] #{".cljs"})
-    group/RuleExperimental
-    (experimental-rules [_] #{:trial})))
+    (file-extensions [_] #{".cljs"})))
 
 (defn- trial-runs [base]
   [{:source-dir base
@@ -975,13 +968,13 @@
                               :file "/work/src/sample.cljs"
                               :row 1}]}]}])
 
-(deftest experimental-rule-left-off-drops-its-findings
+(deftest opt-in-rule-left-off-drops-its-findings
   (with-open [file-system (memory-fs/unix)]
     (let [policy (severity/policy [trial-group] {} {} false)
           runs (core/filter-off-rules (trial-runs (memory-fs/path file-system "/work/src")) (severity/off-rules policy))]
       (is (nil? (-> runs first :group-results first :trial))))))
 
-(deftest experimental-rule-left-off-writes-nothing-to-baseline
+(deftest opt-in-rule-left-off-writes-nothing-to-baseline
   (with-open [file-system (memory-fs/unix)]
     (let [path (memory-fs/path file-system "/work/baseline.edn")
           target {:path path
@@ -991,7 +984,7 @@
       (capture-exit #(#'core/run-baseline-write! [trial-group] runs {:policy policy} target {}))
       (is (= #{} (:ok (baseline/read-baseline target)))))))
 
-(deftest experimental-rule-turned-on-blocks-at-its-level
+(deftest opt-in-rule-turned-on-blocks-at-its-level
   (with-open [file-system (memory-fs/unix)]
     (let [policy (severity/policy [trial-group] {:rules {:trial :error}} {} false)
           runs (core/filter-off-rules (trial-runs (memory-fs/path file-system "/work/src")) (severity/off-rules policy))]
