@@ -1,6 +1,8 @@
 (ns cljs-patrol.groups.comments-test
   (:require
+   [cljs-patrol.group :as group]
    [cljs-patrol.groups.comments :as comments]
+   [cljs-patrol.severity :as severity]
    [cljs-patrol.temp-project :as temp-project]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]]))
@@ -144,13 +146,12 @@
                                    "  (prn 1))"]))
       "comment form holds REPL code on purpose"))
 
-(defn- restating
-  "Analyze `lines` as the only file of a project, and return the [row form] of each restating-comment finding."
-  [lines]
-  (->> (temp-project/run-group comments/group {"app/core.cljs" (str/join "\n" (cons "(ns app.core)" lines))})
-       :results
-       :restating-comment
-       (mapv (juxt :row :form))))
+(defn- findings-for [rule lines]
+  (let [source (str/join "\n" (cons "(ns app.core (:require [permissions :as p]))" lines))]
+    (get (:results (temp-project/run-group comments/group {"app/core.cljs" source})) rule)))
+
+(defn- restating [lines]
+  (->> (findings-for :restating-comment lines) (mapv (juxt :row :form))))
 
 (deftest comment-saying-next-line-is-flagged
   (is (= [[3 ";; Create a project project (post-project {:title \"x\"})"]
@@ -239,3 +240,92 @@
                      "  ;; Find matches"
                      "  (find-match db))"]))
       "folds es plural"))
+
+(defn- bare-see-pointers [lines]
+  (->> (findings-for :bare-see-pointer lines) (mapv (juxt :row :col :form))))
+
+(deftest qualified-pointer-reports-comment-position-and-head
+  (is (= [[3 3 ";; See `permissions/editor?`. permissions/editor?"]]
+         (bare-see-pointers ["(defn can-edit? [user doc]"
+                             "  ;; See `permissions/editor?`."
+                             "  (permissions/editor? user doc))"]))))
+
+(deftest lowercase-see-reports-pointer
+  (is (= [[3 3 ";; see `editor?`. editor?"]]
+         (bare-see-pointers ["(defn f []" "  ;; see `editor?`." "  (editor?))"]))))
+
+(deftest unquoted-symbol-reports-pointer
+  (is (= [[3 3 ";; See permissions/editor? permissions/editor?"]]
+         (bare-see-pointers ["(defn f []" "  ;; See permissions/editor?" "  (permissions/editor?))"]))))
+
+(deftest unquoted-symbol-with-period-reports-pointer
+  (is (= [[3 3 ";; See editor?. editor?"]]
+         (bare-see-pointers ["(defn f []" "  ;; See editor?." "  (editor?))"]))))
+
+(deftest constructor-symbol-keeps-trailing-dot
+  (is (= [[3 3 ";; See String. String."]]
+         (bare-see-pointers ["(defn f []" "  ;; See String." "  (String.))"]))))
+
+(deftest pointer-with-explanation-is-left-alone
+  (is (= [] (bare-see-pointers [";; See `permissions/editor?` for who counts as an editor."
+                                "(def edit-roles #{:owner :editor})"
+                                "(permissions/editor?)"]))))
+
+(deftest different-call-head-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn f []" "  ;; See `other/thing`." "  (permissions/editor? 1 2))"]))))
+
+(deftest call-on-ninth-line-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn g []" "  ;; See `x/y`."
+                                "  (a)" "  (b)" "  (c)" "  (d)" "  (e)" "  (f)" "  (g)" "  (h)"
+                                "  (x/y))"]))))
+
+(deftest nested-call-starting-on-eighth-line-reports-pointer
+  (is (= [[3 3 ";; See `x/y` x/y"]]
+         (bare-see-pointers ["(defn g []" "  ;; See `x/y`"
+                             "  (when ready?" "" "" "" "" "" ""
+                             "    (" "     x/y)))"]))))
+
+(deftest call-above-pointer-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn h [] (x/y))" ";; See `x/y`." "(def z 1)"]))))
+
+(deftest symbol-in-vector-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn k [a]" "  ;; See `x/y`." "  [x/y a])"]))))
+
+(deftest trailing-pointer-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn k []" "  (prepare) ;; See x/y" "  (x/y))"]))))
+
+(deftest pointer-after-opening-delimiter-is-left-alone
+  (is (= [] (bare-see-pointers ["(def k [ ;; See x/y" "        (x/y)])"]))))
+
+(deftest pointer-in-docstring-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn k" "  \"First line." "  ;; See x/y" "  \"" "  [] (x/y))"]))))
+
+(deftest call-outside-enclosing-form-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn k []" "  (when ready?" "    ;; See x/y" "    (prepare)) (x/y))"]))))
+
+(deftest pointer-using-another-alias-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn f []" "  ;; See permissions/editor?" "  (p/editor?))"]))))
+
+(deftest symbol-with-different-case-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn f []" "  ;; SEE X/Y" "  (x/y))"]))))
+
+(deftest continued-explanation-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn f []" "  ;; See x/y" "  ;; for the full policy." "  (x/y))"]))))
+
+(deftest pointer-split-across-block-reports-first-row
+  (is (= [[3 3 ";; See x/y x/y"]]
+         (bare-see-pointers ["(defn f []" "  ;;  See" "  ;;  x/y  " "  (x/y))"]))))
+
+(deftest quoted-list-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn f []" "  ;; See x/y" "  '(x/y))"]))))
+
+(deftest discarded-call-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn f []" "  ;; See x/y" "  #_(x/y) nil)"]))))
+
+(deftest bare-see-pointer-defaults-to-off
+  (is (= :off (-> comments/group group/default-levels :bare-see-pointer))))
+
+(deftest qualified-rule-key-enables-bare-see-pointer
+  (is (= :warning (-> (severity/policy [comments/group] {:rules {:comments/bare-see-pointer :warning}} {} false)
+                      :levels
+                      :bare-see-pointer))))

@@ -76,6 +76,19 @@
     (let [sexpr-value (try (z/sexpr zloc) (catch Exception _ nil))]
       (when (symbol? sexpr-value) (name sexpr-value)))))
 
+(def ^:private unevaluated-tags #{:quote :syntax-quote :unquote :unquote-splicing :uneval})
+
+(defn unevaluated?
+  "True when loc is quoted, discarded, or inside `(quote …)` or `(comment …)`."
+  [loc]
+  (loop [current (z/up loc)]
+    (cond
+      (nil? current) false
+      (contains? unevaluated-tags (z/tag current)) true
+      (and (= :list (z/tag current))
+           (contains? #{"quote" "comment"} (some-> current z/down sym-name))) true
+      :else (recur (z/up current)))))
+
 (defn declared-name-loc
   "Return the zloc of the symbol a `def`-like form names, or nil.
 

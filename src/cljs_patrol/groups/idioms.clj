@@ -483,19 +483,6 @@
      :form-text (z/string loc)
      :position (parser/position loc)}))
 
-(def ^:private unevaluated-tags #{:quote :syntax-quote :unquote :unquote-splicing :uneval})
-
-(defn- unevaluated?
-  "True when loc is quoted, discarded, or inside `(quote …)` or `(comment …)`."
-  [loc]
-  (loop [current (z/up loc)]
-    (cond
-      (nil? current) false
-      (contains? unevaluated-tags (z/tag current)) true
-      (and (= :list (z/tag current))
-           (contains? #{"quote" "comment"} (some-> current z/down parser/sym-name))) true
-      :else (recur (z/up current)))))
-
 (defn- chain-levels [loc ns-info higher-order-weight]
   (when-let [slot (data-slot loc ns-info higher-order-weight)]
     (loop [current loc
@@ -519,7 +506,7 @@
   (when (and (or (link-shaped? loc) (= :fn (z/tag loc)))
              (not (inner-link? loc ns-info higher-order-weight)))
     (let [levels (chain-levels loc ns-info higher-order-weight)]
-      (when (and (>= (*' higher-order-weight (count levels)) min-calls) (not (unevaluated? loc)))
+      (when (and (>= (*' higher-order-weight (count levels)) min-calls) (not (parser/unevaluated? loc)))
         {:type ::chain
          :output-arrows-safe? (when (> higher-order-weight 1)
                                 (->> arrow-names
@@ -618,7 +605,7 @@
                  (not (heads/method-definition? loc))
                  (not (heads/member-position? loc))
                  (not (case-constant? loc))
-                 (not (unevaluated? loc)))
+                 (not (parser/unevaluated? loc)))
         head))))
 
 (defn- else-nil-candidate
@@ -1100,7 +1087,7 @@
   "Collect unambiguous local names used in evaluated Hiccup `:ref` props."
   [form ns-info]
   (letfn [(scan [loc ref?]
-            (when-not (or (unevaluated? loc) (case-constant? loc))
+            (when-not (or (parser/unevaluated? loc) (case-constant? loc))
               (let [value (when ref? (heads/token-value (z/node loc)))
                     text (when (and (symbol? value) (nil? (namespace value))) (name value))
                     head (when (contains? #{:list :fn} (z/tag loc))
@@ -1420,7 +1407,7 @@
                          :fn-literal? (= :fn (z/tag loc))}})))))))
 
 (defn- handle [min-calls higher-order-weight loc ns-info file]
-  (when-not (unevaluated? loc)
+  (when-not (parser/unevaluated? loc)
     (let [higher-order-weight (if (and (> higher-order-weight 1) (:arrows-unsafe? (file-tokens loc)))
                                 1
                                 higher-order-weight)

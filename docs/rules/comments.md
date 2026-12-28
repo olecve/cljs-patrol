@@ -158,5 +158,53 @@ stay apart when the lines they sit on differ.
 
 </details>
 
+### Bare see pointer
+
+`bare-see-pointer` · default `:off` · key `:comments/bare-see-pointer` · cleanup — A comment that only points to a
+symbol called within the next eight lines of the same form.
+
+**Opt-in.** There is little evidence yet of how often these pointers occur. Projects can turn the rule on with
+`{:rules {:comments/bare-see-pointer :warning}}`. See [opt-in rules](../severity.md#opt-in-rules).
+
+```clojure clj
+;; config {:rules {:comments/bare-see-pointer :warning}}
+;; flagged
+(defn can-edit? [user doc]
+  ;; See `permissions/editor?`.
+  (permissions/editor? user doc))
+
+;; fix
+(defn can-edit? [user doc]
+  (permissions/editor? user doc))
+```
+
+**Left alone:**
+
+```clojure
+;; the comment explains which part of the policy matters
+(defn can-edit? [user doc]
+  ;; See `permissions/editor?` for how inherited roles count.
+  (permissions/editor? user doc))
+
+;; the symbol is passed as a value
+(defn editors [users]
+  ;; See `permissions/editor?`.
+  (filter permissions/editor? users))
+```
+
+<details>
+<summary>Details</summary>
+
+Delete the pointer when the call already names its target. The whole own-line comment block must read `See <symbol>`.
+“See” can use any capitalization. Backticks around the symbol and a final period are optional. The call must start
+within eight source lines after the block, inside the form containing the comment. The call head must match the symbol
+exactly as written, including its case and namespace or alias.
+
+Checking whether all the comment's words appear in nearby code also catches explanations that use the code's vocabulary.
+A trailing “see” pointer can give a source for a decision, and a frame such as “How long” can explain what a value
+measures. These broader checks flag useful comments too often.
+
+</details>
+
 Set levels with [`:rules` and `:fail-level`](../severity.md#levels-and-fail-level). The current level depends on the
 configuration; `--list-rules` shows it beside the default.

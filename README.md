@@ -84,8 +84,8 @@ Analysis is split into independent rule groups. By default all groups run.
   vector or set, a `+` or `-` of a literal `1` that `inc` or `dec` names, a `not` of an `=` that `not=` names, a
   `cond->` or `cond->>` clause whose test is `true`, a `vec` of a `map` or `filter` that `mapv` or `filterv` builds at
   once, and a binding with a leading `!`
-- **[`comments`](docs/rules/comments.md)** — code left in a `;` comment, switched off rather than deleted, and a comment
-  that says in words what the next line does
+- **[`comments`](docs/rules/comments.md)** — commented-out code, comments that restate the next line, and an opt-in
+  check for a bare “See” pointer naming a nearby call
 - **[`css-order`](docs/rules/css-order.md)** — Spade style properties out of the
   [order](docs/rules/css-order.md#property-order-tables) a stylelint config defines
 
