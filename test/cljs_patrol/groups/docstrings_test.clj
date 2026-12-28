@@ -184,6 +184,19 @@
                         "(defprotocol Renderable \"Things that draw.\" (-render [this] \"Render.\"))"]))
       "every word left after filler is word of name, plurals folded"))
 
+(deftest six-word-docstring-with-hyphen-reports-name
+  (let [findings (repeats-name ["(def checkout-flow-sub-steps \"The sub-steps of the checkout flow.\" [])"])]
+    (is (= [:app.core/checkout-flow-sub-steps] findings))))
+
+(deftest seven-word-docstring-with-hyphen-is-left-alone
+  (let [findings (repeats-name ["(def checkout-flow-sub-steps \"The sub-steps of the full checkout flow.\" [])"
+                                "(def full-checkout-flow-sub-steps \"The sub-steps of the full checkout flow.\" [])"])]
+    (is (empty? findings))))
+
+(deftest en-dash-separates-words-at-limit
+  (let [findings (repeats-name ["(def checkout-flow-sub-steps \"The sub–steps of the checkout flow.\" [])"])]
+    (is (empty? findings))))
+
 (deftest docstring-adding-to-its-name-is-left-alone
   (is (empty? (repeats-name ["(defn valid? \"True when the email has an at sign.\" [])"
                              "(defn retry \"Retries once.\" [])"

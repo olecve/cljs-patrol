@@ -121,10 +121,16 @@
     (and (str/ends-with? word "s") (not (str/ends-with? word "ss"))) (subs word 0 (dec (count word)))
     :else word))
 
-(defn- words
-  "Return the words of `text`, lower-cased, in any script, a possessive `'s` dropped."
+(defn- normalize-word-text [text]
+  (str/replace (str/lower-case text) #"['’]s\b" ""))
+
+(defn- words [text]
+  (re-seq #"(?U)[\p{L}\p{N}]+" text))
+
+(defn- reader-word-count
+  "Count the words of `text` as a reader does, a hyphenated word once."
   [text]
-  (re-seq #"(?U)[\p{L}\p{N}]+" (str/replace (str/lower-case text) #"['’]s\b" "")))
+  (count (re-seq #"(?U)[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*" text)))
 
 (defn- repeats-name?
   "True when a one-line docstring says nothing its var's name does not.
@@ -133,12 +139,12 @@
   left, at least one, is a word of the name: `(defn get-user-data \"Gets user data.\")`. A
   backtick or an operator, `<=`, carries what the words do not, so either leaves it alone."
   [content var-name]
-  (let [all-words (words content)
-        content-words (remove filler-words all-words)
-        name-words (->> var-name words (map stem) set)]
+  (let [text (normalize-word-text content)
+        content-words (->> text words (remove filler-words))
+        name-words (->> var-name normalize-word-text words (map stem) set)]
     (boolean (and (not (multi-line? content))
                   (not (re-find #"[`<>=+*/]" content))
-                  (<= (count all-words) repeat-max-words)
+                  (<= (reader-word-count text) repeat-max-words)
                   (seq content-words)
                   (every? #(contains? name-words (stem %)) content-words)))))
 
