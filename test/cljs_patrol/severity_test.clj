@@ -144,7 +144,7 @@
                :form-after-split-map :split-map-after-sibling :short-thread :nested-call-chain :cond-else-nil
                :negated-test :into-empty :plus-minus-one :negated-equality
                :unconditional-cond-threading :vec-of-map-filter :bang-prefixed-binding
-               :commented-out-code :restating-comment :f-shorthand}
+               :commented-out-code :restating-comment :bare-see-pointer :f-shorthand}
              (->> tiered :cleanup (map :rule) set))))
 
     (testing "info-only contains rules without a tier"

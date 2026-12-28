@@ -159,6 +159,11 @@ says nothing its var's name does not.
   [db id]
   (get-in db [:users id]))
 
+;; flagged
+(def checkout-flow-sub-steps
+  "The sub-steps of the checkout flow."
+  [])
+
 ;; fix
 (defn get-user-data
   "Looks the user up in the cache only, so a user not loaded yet reads as nil."
@@ -187,7 +192,9 @@ says nothing its var's name does not.
 <summary>Details</summary>
 
 A docstring is read as repeating the name when it is one line of six words at most, and every word left once filler is
-dropped is a word of the name. Filler is articles and linking words (`the`, `of`, `when`…) and verbs any function could
+dropped is a word of the name. Letters and digits joined by single hyphens, `-`, U+2010 or U+2011, count as one word for
+the six-word limit. En and em dashes separate words. Each part of a hyphenated word is checked separately when dropping
+filler and matching the name. Filler is articles and linking words (`the`, `of`, `when`…) and verbs any function could
 claim (`gets`, `returns`, `creates`, `checks`…). The name splits on anything but letters and digits, a plural matches
 its singular, so `"Returns the entries."` repeats `entries`, and a possessive `'s` is dropped. A backtick or an operator
 such as `<=` carries what the words do not, so either leaves the docstring alone. A docstring contradicting the name

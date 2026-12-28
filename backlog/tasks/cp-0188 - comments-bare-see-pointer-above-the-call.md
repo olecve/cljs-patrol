@@ -1,7 +1,7 @@
 ---
 id: CP-0188
 title: "comments: report a bare See pointer above a call to the same var"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-24T16:00:00Z"
 labels:
@@ -38,10 +38,18 @@ An opt-in rule (see CP-0185) in the `comments` group: report an own-line comment
 `See <symbol>`, with optional backticks and a final period, when that symbol is the head of a call within the next eight
 lines of the same enclosing form.
 
-### Open questions
+### Decisions
 
-- Is there enough evidence to build it? Proposed: ship it opt-in, and collect findings from projects that turn it on
-  before it graduates.
+- Ship the rule opt-in. Findings from projects that enable it will inform any change to the default.
+- Compare the symbol exactly as written, including its alias.
+
+### Fix
+
+The comments group reads the whole own-line block as a pointer and looks for a matching call head. The search looks only
+at the form right below the block and ends eight lines after the block. A blank line or another comment before that
+form, a reader conditional as that form, or a pointer that continues a trailing comment in its column leaves the pointer
+alone. The finding points to the start of the comment and uses its normalized text and the call head for the baseline.
+Delete the comment when the call already gives the same information.
 
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -49,8 +57,8 @@ lines of the same enclosing form.
 
 <!-- DOD:BEGIN -->
 
-- [ ] The reported example gives one finding when the rule is on.
-- [ ] A pointer with more words, or to a var not called below it, is left alone.
-- [ ] Rule docs explain why broader comment checks were not taken.
+- [x] The reported example gives one finding when the rule is on.
+- [x] A pointer with more words, or to a var not called below it, is left alone.
+- [x] Rule docs explain why broader comment checks were not taken.
 
 <!-- DOD:END -->
