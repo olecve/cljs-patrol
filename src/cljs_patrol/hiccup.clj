@@ -547,7 +547,9 @@
   ^IdentityHashMap []
   @(parser/file-state ::definition-index (IdentityHashMap.)))
 
-(defn- top-level-definitions [loc]
+(defn top-level-definitions
+  "Return the file’s top-level definitions by unqualified name."
+  [loc]
   (let [root (file-root loc)
         root-node (z/node root)
         index (definition-index)]

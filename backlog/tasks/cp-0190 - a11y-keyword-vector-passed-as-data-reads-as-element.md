@@ -1,7 +1,7 @@
 ---
 id: CP-0190
 title: "a11y: a vector of keywords passed as data reads as an element in missing-accessible-name"
-status: To Do
+status: Done
 assignee: []
 created_date: "2026-12-25T18:00:00Z"
 labels:
@@ -44,14 +44,27 @@ argument of a call that does not render it. Such a vector is data.
   enough, or should the rule look only at the element's shape?
 - Does the same reading affect other a11y rules that match on the tag alone?
 
+### Decisions
+
+- The call-name guess was tried and dropped because it lost findings for render helpers it did not know.
+- Let users list data-taking functions under `:a11y :data-calls`. An empty set keeps the default checks.
+- Match fully qualified symbols and namespace wildcards. Resolve aliases, referred names and same-file definitions.
+- Treat each direct vector argument and its contents as data for every a11y rule.
+
+### Fix
+
+With `app.core/render-views!` configured, a call to the private helper in `app.core` can pass `[:dialog]` or
+`[:img :src]` as data. The same setting covers calls through a require alias or a referred name. A dialog passed to an
+unlisted helper still produces a finding, including the inner call in `(render-views! [event] (wrap [:dialog]))`.
+
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Definition of Done
 
 <!-- DOD:BEGIN -->
 
-- [ ] `[:dialog]` and `[:tab :dialog]` passed as data to a plain function call are left alone.
-- [ ] `[:dialog]` in a Hiccup position, or passed to `render!`, is still reported.
-- [ ] A regression test pins the reported shape.
+- [x] `[:dialog]` and `[:tab :dialog]` passed as data to a configured function are left alone.
+- [x] `[:dialog]` in a Hiccup position, or passed to `render!`, is still reported.
+- [x] A regression test pins the reported shape.
 
 <!-- DOD:END -->

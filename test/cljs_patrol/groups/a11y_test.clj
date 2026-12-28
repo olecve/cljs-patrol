@@ -383,9 +383,13 @@
     (is (group/failed? a11y/group result))
     (is (some #{["Invalid role:" 2]} (group/summary-lines a11y/group result)))))
 
-(defn- spelling-results [config source]
-  (:results (temp-project/run-group (a11y/make-group config)
-                                    {"app/view.cljs" (str "(ns app.view (:require [example.ui :as ui]))\n" source)})))
+(defn- a11y-results
+  ([config source] (a11y-results config "(ns app.view (:require [example.ui :as ui]))" source))
+  ([config ns-form source]
+   (let [rule-group (a11y/make-group config)]
+     (->> {"app/view.cljs" (str ns-form "\n" source)}
+          (temp-project/run-group rule-group)
+          :results))))
 
 (deftest role-value-spelling-modes
   (doseq [[mode value expected] [[:string :group ["Write :role \"group\"."]]
@@ -403,15 +407,15 @@
                                  [:mixed "group" []]
                                  [:mixed "switch checkbox" []]]]
     (testing (pr-str [mode value])
-      (let [result (spelling-results {:role-value mode} (str "(defn view [] [:div {:role " (pr-str value) "}])"))
+      (let [result (a11y-results {:role-value mode} (str "(defn view [] [:div {:role " (pr-str value) "}])"))
             findings (:role-value-spelling result)]
         (is (= expected (mapv :hint findings)))
         (is (empty? (:invalid-role result)))))))
 
 (deftest role-value-spelling-is-off-until-configured
-  (let [result (spelling-results {}
-                                 (str "(defn view [] [:main [:div {:role :group}] "
-                                      "[:div {:role \"group\"}] [:div {:role :x/group}]])"))]
+  (let [result (a11y-results {}
+                             (str "(defn view [] [:main [:div {:role :group}] "
+                                  "[:div {:role \"group\"}] [:div {:role :x/group}]])"))]
     (is (empty? (:role-value-spelling result)))
     (is (empty? (:invalid-role result)))))
 
@@ -419,7 +423,7 @@
   (doseq [mode [:string :keyword :mixed]
           value [:buton :x/buton :x/widget "buton" "group buton" "" " \t\n\f\r " "Group" 42 true \g]]
     (testing (pr-str [mode value])
-      (let [result (spelling-results {:role-value mode} (str "(defn view [] [:div {:role " (pr-str value) "}])"))]
+      (let [result (a11y-results {:role-value mode} (str "(defn view [] [:div {:role " (pr-str value) "}])"))]
         (is (empty? (:role-value-spelling result)))
         (is (= 1 (count (:invalid-role result))))))))
 
@@ -443,23 +447,23 @@
                   "(defn view [props] [:div props])"
                   "(defn view [] [:div {}])"
                   "(defn view [] [:div])"]]
-    (is (empty? (:role-value-spelling (spelling-results {:role-value mode
-                                                         :component-aliases {'example.ui/panel :div}}
-                                                        source)))
+    (is (empty? (:role-value-spelling (a11y-results {:role-value mode
+                                                     :component-aliases {'example.ui/panel :div}}
+                                                    source)))
         (pr-str [mode source]))))
 
 (deftest role-value-spelling-reads-attrs-through-type-hinted-binding
-  (let [result (spelling-results {:role-value :string}
-                                 "(defn view [] (let [^js attrs {:role :group}] [:div attrs]))")]
+  (let [result (a11y-results {:role-value :string}
+                             "(defn view [] (let [^js attrs {:role :group}] [:div attrs]))")]
     (is (= [:div] (->> result :role-value-spelling (mapv :kw))))))
 
 (deftest role-value-spelling-reports-native-tags-and-settled-attrs
-  (let [result (spelling-results {:role-value :string}
-                                 (str "(defn view [props] [:main\n"
-                                      " [:span.panel#notice {:role :group}]\n"
-                                      " [:div (assoc props :role :group)]\n"
-                                      " [:div (merge props {:role :group})]\n"
-                                      " (let [attrs {:role :group}] [:div attrs])])"))
+  (let [result (a11y-results {:role-value :string}
+                             (str "(defn view [props] [:main\n"
+                                  " [:span.panel#notice {:role :group}]\n"
+                                  " [:div (assoc props :role :group)]\n"
+                                  " [:div (merge props {:role :group})]\n"
+                                  " (let [attrs {:role :group}] [:div attrs])])"))
         findings (:role-value-spelling result)
         first-finding (first findings)
         identity (baseline/issue->identity :role-value-spelling first-finding)]
@@ -1149,10 +1153,192 @@
    :label-components {'example.ui/field :label}})
 
 (defn- unnamed-forms [source]
-  (let [{:keys [results]} (temp-project/run-group
-                           (a11y/make-group trigger-config)
-                           {"app/view.cljs" (str "(ns app.view (:require [example.ui :as ui]))\n" source)})]
-    (->> results :missing-accessible-name (mapv :form))))
+  (->> source (a11y-results trigger-config) :missing-accessible-name (mapv :form)))
+
+(def ^:private local-data-calls {:data-calls '#{app.core/render-views!}})
+
+(defn- view-helper-results [config source]
+  (->> (str "(defn- render-views! [response views] views)\n" source)
+       (a11y-results config "(ns app.core)")))
+
+(deftest passing-dialog-to-data-call-is-left-alone
+  (is (->> "(render-views! [event] [:dialog])"
+           (view-helper-results local-data-calls)
+           vals
+           (every? empty?))))
+
+(deftest passing-image-keys-to-data-call-is-left-alone
+  (is (->> "(render-views! [event] [:img :src])"
+           (view-helper-results local-data-calls)
+           vals
+           (every? empty?))))
+
+(deftest passing-dialog-to-aliased-data-call-is-left-alone
+  (is (->> "(v/render-views! [event] [:dialog])"
+           (a11y-results {:data-calls '#{app.views/render-views!}} "(ns app.core (:require [app.views :as v]))")
+           vals
+           (every? empty?))))
+
+(deftest passing-dialog-to-referred-data-call-is-left-alone
+  (is (->> "(render-views! [event] [:dialog])"
+           (a11y-results {:data-calls '#{app.views/render-views!}} "(ns app.core (:require [app.views :refer [render-views!]]))")
+           vals
+           (every? empty?))))
+
+(deftest passing-vectors-to-namespace-wildcard-is-left-alone
+  (is (->> "(app.test-helpers/record! [:dialog]) (app.test-helpers/check! [:img :src])"
+           (a11y-results {:data-calls '#{app.test-helpers/*}})
+           vals
+           (every? empty?))))
+
+(deftest omitting-data-calls-reports-dialog
+  (is (->> "(render-views! [event] [:dialog])"
+           (view-helper-results {})
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest passing-dialog-to-unlisted-call-reports-dialog
+  (is (->> "(render! [:dialog])"
+           (view-helper-results local-data-calls)
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest passing-dialog-to-another-namespace-reports-dialog
+  (is (->> "(other/render-views! [event] [:dialog])"
+           (view-helper-results local-data-calls)
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest wrapping-dialog-inside-data-call-reports-dialog
+  (is (->> "(render-views! [event] (wrap [:dialog]))"
+           (view-helper-results local-data-calls)
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest passing-nested-elements-to-data-call-is-left-alone
+  (is (->> "(render-views! [:div [:img :src] (wrap [:dialog])] [:button])"
+           (view-helper-results local-data-calls)
+           vals
+           (every? empty?))))
+
+(deftest enclosing-control-skips-data-argument
+  (is (->> "[:button {:type \"button\"} \"Save\" (render-views! [event] [:a {:href \"/\"} \"Home\"])]"
+           (view-helper-results local-data-calls)
+           :nested-interactive-element
+           empty?)))
+
+(deftest hiding-container-skips-data-argument
+  (is (->> "[:div {:aria-hidden true} (render-views! [event] [:button])]"
+           (view-helper-results local-data-calls)
+           :aria-hidden-focusable
+           empty?)))
+
+(deftest shadowing-data-call-reports-dialog
+  (is (->> "(fn [render-views!] (render-views! [:dialog]))"
+           (view-helper-results local-data-calls)
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest configuring-current-namespace-wildcard-preserves-core-calls
+  (is (->> "(when open? [:dialog])"
+           (view-helper-results {:data-calls '#{app.core/*}})
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest passing-tooltip-to-data-call-skips-trigger
+  (is (->> "(example.ui/save [ui/tooltip {} [:span \"More\"]])"
+           (a11y-results (assoc tooltip-config :data-calls '#{example.ui/save}))
+           :non-focusable-tooltip-trigger
+           empty?)))
+
+(deftest calling-vector-head-reports-dialog
+  (is (->> "([:dialog] (render-views! [event] [:dialog]))"
+           (view-helper-results local-data-calls)
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest defining-method-with-data-call-name-reports-dialog
+  (is (->> "(reify View (render-views! [_] [:dialog]))"
+           (view-helper-results local-data-calls)
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest calling-method-with-data-call-name-reports-dialog
+  (is (->> "(. target (render-views! [:dialog]))"
+           (view-helper-results local-data-calls)
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest configuring-invalid-data-calls-rejects-value
+  (doseq [value ['app.views/save #{"app.views/save"} '#{save} #{:app.views/save}]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #":a11y :data-calls"
+                          (a11y/make-group {:data-calls value})))))
+
+(deftest configuring-data-calls-as-vector-leaves-dialog-alone
+  (is (->> "(render-views! [event] [:dialog])"
+           (view-helper-results {:data-calls '[app.core/render-views!]})
+           vals
+           (every? empty?))))
+
+(deftest configuring-nil-data-calls-reports-dialog
+  (is (->> "(render-views! [event] [:dialog])"
+           (view-helper-results {:data-calls nil})
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
+
+(deftest nesting-dialog-in-element-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "[:div [:dialog]]"))))
+
+(deftest rendering-dialog-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(render! [:dialog])"))))
+
+(deftest rendering-dialog-with-qualified-call-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(rtl/render! [:dialog])"))))
+
+(deftest adding-children-with-into-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(into [:dialog] children)"))))
+
+(deftest returning-dialog-from-function-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(defn view [] [:dialog])"))))
+
+(deftest binding-dialog-to-local-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(let [x [:dialog]] x)"))))
+
+(deftest passing-dialog-with-props-reports-dialog
+  (is (= ["[:dialog {}]"] (unnamed-forms "(open-views [:dialog {}])"))))
+
+(deftest calling-dialog-vector-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "([:dialog] 0)"))))
+
+(deftest mounting-dialog-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(ui/mount! [:dialog])"))))
+
+(deftest returning-dialog-from-qualified-defn-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(s/defn view [] [:dialog])"))))
+
+(deftest rendering-dialog-with-dom-render-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(rdom/render [:dialog] container)"))))
+
+(deftest building-markup-reports-dialog
+  (doseq [source ["(conj children [:dialog])" "(cons [:dialog] children)" "(list [:dialog])" "(cljs.core/vector [:dialog])"]]
+    (is (= ["[:dialog]"] (unnamed-forms source)) source)))
+
+(deftest returning-dialog-from-conditional-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(when open? [:dialog])"))))
+
+(deftest passing-dialog-with-non-keyword-child-reports-dialog
+  (doseq [form ["[:dialog \"text\"]" "[:dialog 1]" "[:dialog [:span]]"]]
+    (is (->> (str "(open-views " form ")") unnamed-forms (= [form])) form)))
 
 (deftest native-form-control-without-name-is-reported
   (doseq [form ["[:input {:placeholder \"City\"}]"
@@ -1257,3 +1443,15 @@
                        (mapv :form)))]
     (is (empty? (unnamed "(defn view [id] [:> Root {:id id} [:> Trigger]])")))
     (is (= ["[:> Trigger]"] (unnamed "(defn view [] [:> Root {:value 1} [:> Trigger]])")))))
+
+(deftest returning-dialog-from-with-let-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(r/with-let [open? true] [:dialog])"))))
+
+(deftest returning-dialog-from-defc-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(defc view [] [:dialog])"))))
+
+(deftest returning-dialog-from-record-method-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(defrecord Panel [] View (view [_] [:dialog]))"))))
+
+(deftest returning-dialog-from-arity-body-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(defn view ([] [:dialog]))"))))
