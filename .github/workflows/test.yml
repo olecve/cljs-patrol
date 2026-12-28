@@ -109,7 +109,8 @@ jobs:
               :vec-of-map-filter :error
               :bang-prefixed-binding :error
               :commented-out-code :error
-              :restating-comment :error}' \
+              :restating-comment :error
+              :bare-see-pointer :error}' \
             src test dev build.clj 2> "$stderr_file" || status=$?
           cat "$stderr_file" >&2
           if grep -q "could not parse" "$stderr_file"; then

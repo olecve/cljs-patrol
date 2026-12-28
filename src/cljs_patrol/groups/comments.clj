@@ -2,7 +2,8 @@
   "Comments rule group: comments that are code rather than prose, or that only restate the code.
 
   `restating-comment` flags a one-line comment that says in words what the line after it
-  does, `;; Create a project` above `(post-project …)`. `commented-out-code` flags the rest.
+  does, `;; Create a project` above `(post-project …)`. `bare-see-pointer` flags a pointer
+  that only names a nearby call. `commented-out-code` flags the rest.
 
   A `;` comment block whose text reads back as Clojure forms is code switched off. It goes
   stale while the code around it moves, and version control already keeps what it held.
@@ -243,14 +244,76 @@
                :col col})))
         blocks))
 
+(defn- pointer-targets [text]
+  (when-let [[_ quoted bare] (re-matches #"(?i:see)\s+(?:`([^\s`]+)`\.?|([^\s`]+))" text)]
+    ;; A final dot on an unquoted name can also belong to the symbol.
+    (if quoted #{quoted} (conj #{bare} (str/replace bare #"\.$" "")))))
+
+(defn- after-opening-delimiter?
+  "True when only whitespace stands between the comment at `loc` and the opening delimiter of its form."
+  [loc]
+  (and (not= :forms (some-> loc z/up z/tag))
+       (->> (iterate z/left* loc)
+            rest
+            (take-while some?)
+            (every? #(= :whitespace (z/tag %))))))
+
+(defn- continues-trailing-comment?
+  "True when the comment at `loc` sits under a comment that ends a line of code."
+  [loc]
+  (let [left (->> (iterate z/left* loc)
+                  rest
+                  (drop-while #(= :whitespace (some-> % z/tag)))
+                  first)]
+    (and (= :comment (some-> left z/tag))
+         (not (own-line? left))
+         (= (second (parser/position left)) (second (parser/position loc))))))
+
+(defn- form-right-below
+  "Return the form right below the comment at `loc`, or nil when nothing ties the comment to it.
+
+  A blank line or another comment in between separates them. A reader conditional is skipped, because its
+  branches may not all call the same code."
+  [loc]
+  (let [gap (->> (iterate z/right* loc)
+                 rest
+                 (take-while #(contains? #{:whitespace :newline :comma :comment} (some-> % z/tag))))]
+    (when-not (some #(contains? #{:newline :comment} (z/tag %)) gap)
+      (when-let [form (first (parser/right-siblings loc))]
+        (when-not (= :reader-macro (z/tag form))
+          form)))))
+
+(defn- nearby-call-head [comment-loc targets]
+  (let [last-row (+ 8 (parser/position-row comment-loc))]
+    (->> (some-> (form-right-below comment-loc) list)
+         (mapcat #(cons % (parser/descendant-locs %)))
+         (take-while #(<= (parser/position-row %) last-row))
+         (some (fn [loc]
+                 (when (contains? #{:list :fn} (z/tag loc))
+                   (let [head (first (parser/written-child-locs loc))
+                         text (when (parser/sym-name head) (parser/raw head))]
+                     (when (and (targets text) (not (parser/unevaluated? loc)))
+                       text))))))))
+
+(defn- bare-see-pointer-finding [block file]
+  (let [text (str/trim (comment-text block))]
+    (when-let [targets (and (not (after-opening-delimiter? (first block)))
+                            (not (continues-trailing-comment? (first block)))
+                            (pointer-targets text))]
+      (when-let [head (nearby-call-head (peek block) targets)]
+        (let [[row col] (parser/position (first block))]
+          {:type :bare-see-pointer
+           :kw 'comment
+           :form (parser/normalize-form (str ";; " text " " head))
+           :file file
+           :row row
+           :col col})))))
+
 (defn- handle-file
-  "Emit the :commented-out-code and :restating-comment findings of a file.
+  "Emit findings for the own-line comment blocks in a file.
 
-  A comment block that reads back as code is commented out, and a one-line comment that
-  says what the line after it does restates it.
-
-  The finding points at the first form the block holds, and its `:form` is every form,
-  so two blocks opening the same way stay two baseline entries."
+  A commented-out block points at its first form and keeps every form for its baseline
+  identity. A restatement or bare pointer points at the comment and keeps the code it describes."
   [zloc ns-info file]
   (let [blocks (comment-blocks zloc)
         findings (keep (fn [[previous block]]
@@ -266,7 +329,7 @@
                               :col col})))
                        (map vector (cons nil blocks) blocks))
         restating (restating-findings blocks (str/split-lines (z/root-string zloc)) file)
-        findings (concat findings restating)]
+        findings (concat findings restating (keep #(bare-see-pointer-finding % file) blocks))]
     (when (seq findings)
       {:decls (vec findings)
        :usages []
@@ -274,11 +337,13 @@
 
 (defn- analyze* [{:keys [declarations]}]
   {:commented-out-code (filterv #(= :commented-out-code (:type %)) declarations)
-   :restating-comment (filterv #(= :restating-comment (:type %)) declarations)})
+   :restating-comment (filterv #(= :restating-comment (:type %)) declarations)
+   :bare-see-pointer (filterv #(= :bare-see-pointer (:type %)) declarations)})
 
-(defn- summary-lines* [{:keys [commented-out-code restating-comment]}]
+(defn- summary-lines* [{:keys [commented-out-code restating-comment bare-see-pointer]}]
   [["Commented-out code:" (count commented-out-code)]
-   ["Restating comment:" (count restating-comment)]])
+   ["Restating comment:" (count restating-comment)]
+   ["Bare see pointer:" (count bare-see-pointer)]])
 
 (defrecord CommentsGroup [extensions]
   group/RuleGroup
@@ -293,14 +358,18 @@
     {:commented-out-code (str "This comment is code switched off. Delete it: version control keeps it. "
                               "Keep code meant for the REPL in a (comment …) form instead.")
      :restating-comment (str "This comment says in words what the next line does. Delete it, or say why the "
-                             "line is there.")})
+                             "line is there.")
+     :bare-see-pointer "Delete the comment. The call below already names the symbol."})
   (docs-anchors [_] {:commented-out-code "commented-out-code"
-                     :restating-comment "restating-comment"})
+                     :restating-comment "restating-comment"
+                     :bare-see-pointer "bare-see-pointer"})
   (rule->tier [_] {:commented-out-code :cleanup
-                   :restating-comment :cleanup})
+                   :restating-comment :cleanup
+                   :bare-see-pointer :cleanup})
   (default-levels [_]
     {:commented-out-code :warning
-     :restating-comment :warning})
+     :restating-comment :warning
+     :bare-see-pointer :off})
   (platforms [_] #{:clj :cljs})
   (file-extensions [_] extensions))
 
