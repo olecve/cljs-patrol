@@ -261,8 +261,10 @@
 (defn- nearby-call-head [comment-loc targets]
   (let [last-row (+ 8 (parser/position-row comment-loc))
         siblings (parser/right-siblings comment-loc)
-        candidates (if (= :forms (some-> comment-loc z/up z/tag)) (take 1 siblings) siblings)]
-    (->> candidates
+        key-count (if (= :token (some-> siblings first z/tag)) 1 0)]
+    (->> siblings
+         (drop key-count)
+         (take 1)
          (mapcat #(cons % (parser/descendant-locs %)))
          (take-while #(<= (parser/position-row %) last-row))
          (some (fn [loc]

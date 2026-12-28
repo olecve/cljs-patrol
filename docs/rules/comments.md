@@ -161,7 +161,7 @@ stay apart when the lines they sit on differ.
 ### Bare see pointer
 
 `bare-see-pointer` · default `:off` · key `:comments/bare-see-pointer` · cleanup — A comment that only points to a
-symbol called within the next eight lines of the same form.
+symbol called in the form right below it.
 
 **Opt-in.** There is little evidence yet of how often these pointers occur. Projects can turn the rule on with
 `{:rules {:comments/bare-see-pointer :warning}}`. See [opt-in rules](../severity.md#opt-in-rules).
@@ -191,7 +191,7 @@ symbol called within the next eight lines of the same form.
   ;; See `permissions/editor?`.
   (filter permissions/editor? users))
 
-;; the call is in a later top-level form
+;; the call is in a later form
 ;; See `permissions/editor?`.
 (def edit-roles #{:owner :editor})
 (defn can-edit? [user]
@@ -202,11 +202,11 @@ symbol called within the next eight lines of the same form.
 <summary>Details</summary>
 
 Delete the pointer when the call already names its target. The whole own-line comment block must read `See <symbol>`.
-“See” can use any capitalization. Backticks around the symbol and a final period are optional. The call must start
-within eight source lines after the block, inside the form containing the comment. For a comment at the top level of the
-file, only the next form counts. A `#(…)` literal counts as a call. The call head must match the symbol exactly as
-written, including its case and namespace or alias. A comment that starts on the line of an opening bracket, as in
-`[;; See x/y`, is left alone.
+“See” can use any capitalization. Backticks around the symbol and a final period are optional. The call must be in the
+first form after the block, and start within eight source lines after it. One key or name before that form is skipped,
+so in a map entry or a `let` binding the value counts. A `#(…)` literal counts as a call. The call head must match the
+symbol exactly as written, including its case and namespace or alias. A comment that starts on the line of an opening
+bracket, as in `[;; See x/y`, is left alone.
 
 Checking whether all the comment's words appear in nearby code also catches explanations that use the code's vocabulary.
 A trailing “see” pointer can give a source for a decision, and a frame such as “How long” can explain what a value

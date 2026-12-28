@@ -274,10 +274,10 @@
 (deftest different-call-head-is-left-alone
   (is (= [] (bare-see-pointers ["(defn f []" "  ;; See `other/thing`." "  (permissions/editor? 1 2))"]))))
 
-(deftest call-on-ninth-line-is-left-alone
-  (is (= [] (bare-see-pointers ["(defn g []" "  ;; See `x/y`."
-                                "  (a)" "  (b)" "  (c)" "  (d)" "  (e)" "  (f)" "  (g)" "  (h)"
-                                "  (x/y))"]))))
+(deftest nested-call-starting-on-ninth-line-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn g []" "  ;; See `x/y`"
+                                "  (when ready?" "" "" "" "" "" "" ""
+                                "    (" "     x/y)))"]))))
 
 (deftest nested-call-starting-on-eighth-line-reports-pointer
   (is (= [[3 3 ";; See `x/y` x/y"]]
@@ -344,3 +344,25 @@
 
 (deftest pointer-block-starting-after-opening-delimiter-is-left-alone
   (is (= [] (bare-see-pointers ["(def k [;; See" "        ;; x/y" "        (x/y)])"]))))
+
+(deftest pointer-above-do-step-ignores-later-step
+  (is (= [] (bare-see-pointers ["(defn run [x]" "  (do" "    ;; See check" "    (step-one x)" "    (check x)))"]))))
+
+(deftest pointer-above-cond-branch-ignores-later-branch
+  (is (= [] (bare-see-pointers ["(defn run [x]"
+                                "  (cond"
+                                "    ;; See validate"
+                                "    (a? x) (handle x)"
+                                "    :else (validate x)))"]))))
+
+(deftest pointer-above-let-binding-ignores-later-binding
+  (is (= [] (bare-see-pointers ["(defn run [a]" "  (let [x 1" "        ;; See foo" "        b (bar a)" "        c (foo b)]" "    c))"]))))
+
+(deftest pointer-above-let-binding-reports-its-call
+  (is (= [[4 9 ";; See foo foo"]] (bare-see-pointers ["(defn run [a]" "  (let [x 1" "        ;; See foo" "        b (foo a)]" "    b))"]))))
+
+(deftest pointer-above-map-entry-reports-its-call
+  (is (= [[4 4 ";; See foo foo"]] (bare-see-pointers ["(def config" "  {:a 1" "   ;; See foo" "   :b (foo)})"]))))
+
+(deftest pointer-above-map-entry-ignores-later-entry
+  (is (= [] (bare-see-pointers ["(def config" "  {:z 1" "   ;; See foo" "   :a \"x\"" "   :b (foo)})"]))))
