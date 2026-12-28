@@ -193,6 +193,12 @@
                                 "(def full-checkout-flow-sub-steps \"The sub-steps of the full checkout flow.\" [])"])]
     (is (empty? findings))))
 
+(deftest unicode-hyphen-joins-words-at-limit
+  (doseq [hyphen ["\u2010" "\u2011"]]
+    (is (= [:app.core/checkout-flow-sub-steps]
+           (repeats-name [(str "(def checkout-flow-sub-steps \"The sub" hyphen "steps of the checkout flow.\" [])")]))
+        hyphen)))
+
 (deftest en-dash-separates-words-at-limit
   (let [findings (repeats-name ["(def checkout-flow-sub-steps \"The sub–steps of the checkout flow.\" [])"])]
     (is (empty? findings))))

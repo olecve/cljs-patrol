@@ -130,7 +130,7 @@
 (defn- reader-word-count
   "Count the words of `text` as a reader does, a hyphenated word once."
   [text]
-  (count (re-seq #"(?U)[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*" text)))
+  (count (re-seq #"(?U)[\p{L}\p{N}]+(?:[-\u2010\u2011][\p{L}\p{N}]+)*" text)))
 
 (defn- repeats-name?
   "True when a one-line docstring says nothing its var's name does not.

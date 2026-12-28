@@ -41,6 +41,8 @@ The six-word limit counts letters and digits joined by single hyphens as one wor
 Filler removal and name matching still use the individual parts. The rule now reports the six-word checkout example and
 leaves its seven-word variant alone.
 
+Before the release, the change was run on real code: each new finding was a docstring that repeats its name.
+
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Definition of Done
