@@ -910,11 +910,17 @@
           (pr-str role) implied declared implied))
 
 (defn- resolve-component-alias
-  "Look up a resolved symbol in the setting, preferring an exact entry to a namespace wildcard."
+  "Return the value that the resolved `head-str` maps to in `entries`, or nil.
+
+  The value is whatever the entry holds: a `{:tag … :label-props …}` alias for the component aliases, a set of
+  label props for the label components, the matched entry for a symbol set. A `some.ns/*` key maps every var in
+  that namespace, so a large icon or widget namespace costs one entry rather than one per var. An exact symbol
+  wins over it. The `fallback` thunk, when given, names the symbol when `head-str` cannot be resolved through
+  the namespace."
   ([head-str ns-info entries] (resolve-component-alias head-str ns-info entries nil))
   ([head-str ns-info entries fallback]
    (when (seq entries)
-     (when-let [full-sym (or (parser/resolve-full-symbol head-str ns-info) fallback)]
+     (when-let [full-sym (or (parser/resolve-full-symbol head-str ns-info) (when fallback (fallback)))]
        (or (get entries full-sym)
            (when-let [component-ns (namespace full-sym)]
              (get entries (symbol component-ns "*"))))))))
@@ -924,9 +930,9 @@
         sym (some-> head z/node heads/token-value)]
     (when (symbol? sym)
       (let [written (str sym)
-            fallback (cond
-                       (qualified-symbol? sym) sym
-                       (contains? (hiccup/top-level-definitions head) written) (symbol (:ns-name ns-info) written))]
+            fallback #(cond
+                        (qualified-symbol? sym) sym
+                        (contains? (hiccup/top-level-definitions head) written) (symbol (:ns-name ns-info) written))]
         (and (resolve-component-alias written ns-info data-calls fallback)
              (not (and (simple-symbol? sym) (seq (heads/binding-scopes head written))))
              (not (heads/method-definition? call))
@@ -2871,10 +2877,7 @@
       keyword namespace. Off until set."
   ([] (make-group nil))
   ([{:keys [component-aliases data-calls label-components label-styles tooltip-components]
-     :or {data-calls #{}}
      :as options}]
-   (when-not (set? data-calls)
-     (throw (ex-info ":a11y :data-calls must be a set of fully qualified symbols" {:data-calls data-calls})))
    (->A11yGroup (normalize-aliases component-aliases)
                 (normalize-symbol-set :data-calls data-calls)
                 (normalize-label-components label-components)

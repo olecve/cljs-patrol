@@ -1279,9 +1279,22 @@
            (= ["[:dialog]"]))))
 
 (deftest configuring-invalid-data-calls-rejects-value
-  (doseq [value [nil 'app.views/save '[app.views/save] #{"app.views/save"} '#{save} #{:app.views/save}]]
+  (doseq [value ['app.views/save #{"app.views/save"} '#{save} #{:app.views/save}]]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #":a11y :data-calls"
                           (a11y/make-group {:data-calls value})))))
+
+(deftest configuring-data-calls-as-vector-leaves-dialog-alone
+  (is (->> "(render-views! [event] [:dialog])"
+           (view-helper-results {:data-calls '[app.core/render-views!]})
+           vals
+           (every? empty?))))
+
+(deftest configuring-nil-data-calls-reports-dialog
+  (is (->> "(render-views! [event] [:dialog])"
+           (view-helper-results {:data-calls nil})
+           :missing-accessible-name
+           (mapv :form)
+           (= ["[:dialog]"]))))
 
 (deftest nesting-dialog-in-element-reports-dialog
   (is (= ["[:dialog]"] (unnamed-forms "[:div [:dialog]]"))))
