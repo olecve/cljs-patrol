@@ -203,10 +203,11 @@ symbol called in the form right below it.
 
 Delete the pointer when the call already names its target. The whole own-line comment block must read `See <symbol>`.
 “See” can use any capitalization. Backticks around the symbol and a final period are optional. The call must be in the
-form right below the block, and start within eight source lines after it. A comment line that continues a comment at the
-end of a line of code is left alone. A `#(…)` literal counts as a call. The call head must match the symbol exactly as
-written, including its case and namespace or alias. A comment that starts on the line of an opening bracket, as in
-`[;; See x/y`, is left alone.
+form right below the block, and start within eight source lines after it. A blank line or another comment between them,
+or a reader conditional as that form, leaves the pointer alone, and so does a comment line that continues, in the same
+column, a comment at the end of a line of code. A `#(…)` literal counts as a call. The call head must match the symbol
+exactly as written, including its case and namespace or alias. A comment that starts on the line of an opening bracket,
+as in `[;; See x/y`, is left alone.
 
 Checking whether all the comment's words appear in nearby code also catches explanations that use the code's vocabulary.
 A trailing “see” pointer can give a source for a decision, and a frame such as “How long” can explain what a value

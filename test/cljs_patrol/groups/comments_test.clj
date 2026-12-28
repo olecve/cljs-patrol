@@ -382,3 +382,16 @@
 
 (deftest split-pointer-continuing-trailing-comment-is-left-alone
   (is (= [] (bare-see-pointers ["(defn k []" "  (prepare) ;; trailing note" "            ;; See" "            ;; helper" "  (helper))"]))))
+
+(deftest pointer-before-blank-line-is-left-alone
+  (is (= [] (bare-see-pointers [";; See helper" "" "(defn k [x] (prepare x) (helper x))"]))))
+
+(deftest pointer-before-another-comment-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn k []" "  ;; See helper" "    ;; TODO tidy" "  (helper))"]))))
+
+(deftest pointer-above-reader-conditional-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn k []" "  ;; See helper" "  #?(:clj (other) :cljs (helper)))"]))))
+
+(deftest pointer-under-trailing-comment-at-other-column-reports-pointer
+  (is (= [[4 3 ";; See helper helper"]]
+         (bare-see-pointers ["(defn k []" "  (prepare x) ;; trailing" "  ;; See helper" "  (helper x))"]))))

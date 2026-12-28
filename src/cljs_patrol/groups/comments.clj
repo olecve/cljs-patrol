@@ -265,12 +265,27 @@
                   rest
                   (drop-while #(= :whitespace (some-> % z/tag)))
                   first)]
-    (and (= :comment (some-> left z/tag)) (not (own-line? left)))))
+    (and (= :comment (some-> left z/tag))
+         (not (own-line? left))
+         (= (second (parser/position left)) (second (parser/position loc))))))
+
+(defn- form-right-below
+  "Return the form right below the comment at `loc`, or nil when nothing ties the comment to it.
+
+  A blank line or another comment in between separates them. A reader conditional is skipped, because its
+  branches may not all call the same code."
+  [loc]
+  (let [gap (->> (iterate z/right* loc)
+                 rest
+                 (take-while #(contains? #{:whitespace :newline :comma :comment} (some-> % z/tag))))]
+    (when-not (some #(contains? #{:newline :comment} (z/tag %)) gap)
+      (when-let [form (first (parser/right-siblings loc))]
+        (when-not (= :reader-macro (z/tag form))
+          form)))))
 
 (defn- nearby-call-head [comment-loc targets]
   (let [last-row (+ 8 (parser/position-row comment-loc))]
-    (->> (parser/right-siblings comment-loc)
-         (take 1)
+    (->> (some-> (form-right-below comment-loc) list)
          (mapcat #(cons % (parser/descendant-locs %)))
          (take-while #(<= (parser/position-row %) last-row))
          (some (fn [loc]
