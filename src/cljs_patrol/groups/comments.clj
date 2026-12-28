@@ -258,12 +258,18 @@
             (take-while some?)
             (every? #(= :whitespace (z/tag %))))))
 
+(defn- continues-trailing-comment?
+  "True when the comment at `loc` sits under a comment that ends a line of code."
+  [loc]
+  (let [left (->> (iterate z/left* loc)
+                  rest
+                  (drop-while #(= :whitespace (some-> % z/tag)))
+                  first)]
+    (and (= :comment (some-> left z/tag)) (not (own-line? left)))))
+
 (defn- nearby-call-head [comment-loc targets]
-  (let [last-row (+ 8 (parser/position-row comment-loc))
-        siblings (parser/right-siblings comment-loc)
-        key-count (if (= :token (some-> siblings first z/tag)) 1 0)]
-    (->> siblings
-         (drop key-count)
+  (let [last-row (+ 8 (parser/position-row comment-loc))]
+    (->> (parser/right-siblings comment-loc)
          (take 1)
          (mapcat #(cons % (parser/descendant-locs %)))
          (take-while #(<= (parser/position-row %) last-row))
@@ -276,7 +282,9 @@
 
 (defn- bare-see-pointer-finding [block file]
   (let [text (str/trim (comment-text block))]
-    (when-let [targets (and (not (after-opening-delimiter? (first block))) (pointer-targets text))]
+    (when-let [targets (and (not (after-opening-delimiter? (first block)))
+                            (not (continues-trailing-comment? (first block)))
+                            (pointer-targets text))]
       (when-let [head (nearby-call-head (peek block) targets)]
         (let [[row col] (parser/position (first block))]
           {:type :bare-see-pointer

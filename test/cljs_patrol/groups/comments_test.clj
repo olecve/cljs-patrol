@@ -358,11 +358,27 @@
 (deftest pointer-above-let-binding-ignores-later-binding
   (is (= [] (bare-see-pointers ["(defn run [a]" "  (let [x 1" "        ;; See foo" "        b (bar a)" "        c (foo b)]" "    c))"]))))
 
-(deftest pointer-above-let-binding-reports-its-call
-  (is (= [[4 9 ";; See foo foo"]] (bare-see-pointers ["(defn run [a]" "  (let [x 1" "        ;; See foo" "        b (foo a)]" "    b))"]))))
+(deftest pointer-above-let-binding-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn run [a]" "  (let [x 1" "        ;; See foo" "        b (foo a)]" "    b))"]))))
 
-(deftest pointer-above-map-entry-reports-its-call
-  (is (= [[4 4 ";; See foo foo"]] (bare-see-pointers ["(def config" "  {:a 1" "   ;; See foo" "   :b (foo)})"]))))
+(deftest pointer-above-map-entry-is-left-alone
+  (is (= [] (bare-see-pointers ["(def config" "  {:a 1" "   ;; See foo" "   :b (foo)})"]))))
 
 (deftest pointer-above-map-entry-ignores-later-entry
   (is (= [] (bare-see-pointers ["(def config" "  {:z 1" "   ;; See foo" "   :a \"x\"" "   :b (foo)})"]))))
+
+(deftest pointer-above-threaded-symbol-ignores-later-step
+  (is (= [] (bare-see-pointers ["(defn run [items]" "  (->> items" "       ;; See normalize" "       sort-items" "       (normalize)))"]))))
+
+(deftest top-level-pointer-above-symbol-ignores-later-form
+  (is (= [] (bare-see-pointers [";; See helper" "some-var" "(helper 1)"]))))
+
+(deftest pointer-continuing-trailing-comment-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn k []" "  (prepare) ;; trailing note" "            ;; See helper" "  (helper))"]))))
+
+(deftest pointer-below-own-line-comment-after-blank-line-reports-pointer
+  (is (= [[5 3 ";; See helper helper"]]
+         (bare-see-pointers ["(defn k []" "  (prepare) ;; trailing note" "" "  ;; See helper" "  (helper))"]))))
+
+(deftest split-pointer-continuing-trailing-comment-is-left-alone
+  (is (= [] (bare-see-pointers ["(defn k []" "  (prepare) ;; trailing note" "            ;; See" "            ;; helper" "  (helper))"]))))

@@ -46,9 +46,9 @@ lines of the same enclosing form.
 ### Fix
 
 The comments group reads the whole own-line block as a pointer and looks for a matching call head. The search looks only
-at the first form after the block, past one key or name, and ends eight lines after the block. The finding points to the
-start of the comment and uses its normalized text and the call head for the baseline. Delete the comment when the call
-already gives the same information.
+at the form right below the block and ends eight lines after the block. A pointer that continues a trailing comment is
+left alone. The finding points to the start of the comment and uses its normalized text and the call head for the
+baseline. Delete the comment when the call already gives the same information.
 
 <!-- SECTION:DESCRIPTION:END -->
 
