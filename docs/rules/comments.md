@@ -190,6 +190,12 @@ symbol called within the next eight lines of the same form.
 (defn editors [users]
   ;; See `permissions/editor?`.
   (filter permissions/editor? users))
+
+;; the call is in a later top-level form
+;; See `permissions/editor?`.
+(def edit-roles #{:owner :editor})
+(defn can-edit? [user]
+  (permissions/editor? user))
 ```
 
 <details>
@@ -197,8 +203,10 @@ symbol called within the next eight lines of the same form.
 
 Delete the pointer when the call already names its target. The whole own-line comment block must read `See <symbol>`.
 “See” can use any capitalization. Backticks around the symbol and a final period are optional. The call must start
-within eight source lines after the block, inside the form containing the comment. The call head must match the symbol
-exactly as written, including its case and namespace or alias.
+within eight source lines after the block, inside the form containing the comment. For a comment at the top level of the
+file, only the next form counts. A `#(…)` literal counts as a call. The call head must match the symbol exactly as
+written, including its case and namespace or alias. A comment that starts on the line of an opening bracket, as in
+`[;; See x/y`, is left alone.
 
 Checking whether all the comment's words appear in nearby code also catches explanations that use the code's vocabulary.
 A trailing “see” pointer can give a source for a decision, and a frame such as “How long” can explain what a value

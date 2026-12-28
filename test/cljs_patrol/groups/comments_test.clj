@@ -329,3 +329,18 @@
   (is (= :warning (-> (severity/policy [comments/group] {:rules {:comments/bare-see-pointer :warning}} {} false)
                       :levels
                       :bare-see-pointer))))
+
+(deftest top-level-pointer-reports-next-form-call
+  (is (= [[2 1 ";; See x/y x/y"]] (bare-see-pointers [";; See x/y" "(x/y 1)"]))))
+
+(deftest top-level-pointer-ignores-later-form-call
+  (is (= [] (bare-see-pointers [";; See x/date" "(def pattern \"y\")" "" "(defn show [d] (x/date d))"]))))
+
+(deftest pointer-above-fn-literal-reports-pointer
+  (is (= [[3 3 ";; See foo foo"]] (bare-see-pointers ["(def handler" "  ;; See foo" "  #(foo %))"]))))
+
+(deftest code-after-opening-bracket-reports-commented-out-code
+  (is (= 1 (count (commented-out-code ["(def handlers" "  [;; (x/dispatch [::load id])" "   other])"])))))
+
+(deftest pointer-block-starting-after-opening-delimiter-is-left-alone
+  (is (= [] (bare-see-pointers ["(def k [;; See" "        ;; x/y" "        (x/y)])"]))))

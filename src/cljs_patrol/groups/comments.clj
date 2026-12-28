@@ -2,7 +2,8 @@
   "Comments rule group: comments that are code rather than prose, or that only restate the code.
 
   `restating-comment` flags a one-line comment that says in words what the line after it
-  does. `bare-see-pointer` flags a pointer that only names a nearby call.
+  does, `;; Create a project` above `(post-project …)`. `bare-see-pointer` flags a pointer
+  that only names a nearby call. `commented-out-code` flags the rest.
 
   A `;` comment block whose text reads back as Clojure forms is code switched off. It goes
   stale while the code around it moves, and version control already keeps what it held.
@@ -32,7 +33,7 @@
   [loc]
   (loop [left (z/left* loc)]
     (case (some-> left z/tag)
-      nil (= :forms (some-> loc z/up z/tag))
+      nil true
       :whitespace (recur (z/left* left))
       (:newline :comment) true
       false)))
@@ -248,13 +249,24 @@
     ;; A final dot on an unquoted name can also belong to the symbol.
     (if quoted #{quoted} (conj #{bare} (str/replace bare #"\.$" "")))))
 
+(defn- after-opening-delimiter?
+  "True when only whitespace stands between the comment at `loc` and the opening delimiter of its form."
+  [loc]
+  (and (not= :forms (some-> loc z/up z/tag))
+       (->> (iterate z/left* loc)
+            rest
+            (take-while some?)
+            (every? #(= :whitespace (z/tag %))))))
+
 (defn- nearby-call-head [comment-loc targets]
-  (let [last-row (+ 8 (parser/position-row comment-loc))]
-    (->> (parser/right-siblings comment-loc)
+  (let [last-row (+ 8 (parser/position-row comment-loc))
+        siblings (parser/right-siblings comment-loc)
+        candidates (if (= :forms (some-> comment-loc z/up z/tag)) (take 1 siblings) siblings)]
+    (->> candidates
          (mapcat #(cons % (parser/descendant-locs %)))
          (take-while #(<= (parser/position-row %) last-row))
          (some (fn [loc]
-                 (when (= :list (z/tag loc))
+                 (when (contains? #{:list :fn} (z/tag loc))
                    (let [head (first (parser/written-child-locs loc))
                          text (when (parser/sym-name head) (parser/raw head))]
                      (when (and (targets text) (not (parser/unevaluated? loc)))
@@ -262,7 +274,7 @@
 
 (defn- bare-see-pointer-finding [block file]
   (let [text (str/trim (comment-text block))]
-    (when-let [targets (pointer-targets text)]
+    (when-let [targets (and (not (after-opening-delimiter? (first block))) (pointer-targets text))]
       (when-let [head (nearby-call-head (peek block) targets)]
         (let [[row col] (parser/position (first block))]
           {:type :bare-see-pointer
