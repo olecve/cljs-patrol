@@ -203,6 +203,10 @@
   (let [findings (repeats-name ["(def checkout-flow-sub-steps \"The sub–steps of the checkout flow.\" [])"])]
     (is (empty? findings))))
 
+(deftest double-hyphen-separates-words-at-limit
+  (let [findings (repeats-name ["(def checkout-flow-sub-steps \"The sub--steps of the checkout flow.\" [])"])]
+    (is (empty? findings))))
+
 (deftest docstring-adding-to-its-name-is-left-alone
   (is (empty? (repeats-name ["(defn valid? \"True when the email has an at sign.\" [])"
                              "(defn retry \"Retries once.\" [])"
