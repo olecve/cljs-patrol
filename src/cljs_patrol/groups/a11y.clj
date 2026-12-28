@@ -910,17 +910,33 @@
           (pr-str role) implied declared implied))
 
 (defn- resolve-component-alias
-  "Return the value a resolved component symbol is mapped to in `component-aliases`, or nil.
+  "Look up a resolved symbol in the setting, preferring an exact entry to a namespace wildcard."
+  ([head-str ns-info entries] (resolve-component-alias head-str ns-info entries nil))
+  ([head-str ns-info entries fallback]
+   (when (seq entries)
+     (when-let [full-sym (or (parser/resolve-full-symbol head-str ns-info) fallback)]
+       (or (get entries full-sym)
+           (when-let [component-ns (namespace full-sym)]
+             (get entries (symbol component-ns "*"))))))))
 
-  Given the aliases, the value is a `{:tag … :label-props …}` alias; given the label
-  components, a set of label props. A `some.ns/*` key maps every var in that namespace, so a large icon or widget
-  namespace costs one entry rather than one per var. An exact symbol wins over it."
-  [head-str ns-info component-aliases]
-  (when (seq component-aliases)
-    (when-let [full-sym (parser/resolve-full-symbol head-str ns-info)]
-      (or (get component-aliases full-sym)
-          (when-let [component-ns (namespace full-sym)]
-            (get component-aliases (symbol component-ns "*")))))))
+(defn- data-call? [call ns-info data-calls]
+  (let [head (->> call parser/written-child-locs first heads/unwrap-meta)
+        sym (some-> head z/node heads/token-value)]
+    (when (symbol? sym)
+      (let [written (str sym)
+            fallback (cond
+                       (qualified-symbol? sym) sym
+                       (contains? (hiccup/top-level-definitions head) written) (symbol (:ns-name ns-info) written))]
+        (and (resolve-component-alias written ns-info data-calls fallback)
+             (not (and (simple-symbol? sym) (seq (heads/binding-scopes head written))))
+             (not (heads/method-definition? call))
+             (not (heads/member-position? call)))))))
+
+(defn- data-argument? [loc ns-info data-calls]
+  (when (and (seq data-calls) (= :vector (z/tag loc)))
+    (let [call (some-> loc heads/site z/up)]
+      (and (contains? #{:list :fn} (some-> call z/tag))
+           (data-call? call ns-info data-calls)))))
 
 (defn- resolve-component-tag
   "Return the native tag mapped to a resolved component symbol, or nil."
@@ -1164,12 +1180,13 @@
   `aria-hidden` applies to the whole subtree, so a control inside a hidden wrapper is
   hidden from assistive technology while keeping its place in the tab order — the same
   defect as on the wrapper itself, and the more common way to write it."
-  [info loc ns-info component-aliases]
+  [info loc ns-info component-aliases data-calls]
   (when (and (hidden-by-attrs? info)
              (not (focus-blocked-by-attrs? info (vector-tag-keyword loc) loc))
              (not (focus-blocked-by-ancestor? loc)))
     (first-matching-descendant {:match? #(focusable-loc? % ns-info component-aliases)
-                                :prune? #(or (hidden-subtree? %) (disabled-fieldset? %) (focus-blocked-subtree? %))}
+                                :prune? #(or (data-argument? % ns-info data-calls)
+                                             (hidden-subtree? %) (disabled-fieldset? %) (focus-blocked-subtree? %))}
                                (body-locs loc))))
 
 (def ^:private aria-label-reference-key
@@ -2182,9 +2199,10 @@
   The body, not the whole vector: see [[hiccup/props-slot]] for why props are skipped.
   Below the body the whole subtree counts, since a control wrapped in positioning `:div`s
   or produced by a `for` is nested just the same."
-  [info loc tag ns-info component-aliases]
+  [info loc tag ns-info component-aliases data-calls]
   (when (interactive-container? info tag)
-    (first-matching-descendant {:match? #(content-loc? % ns-info component-aliases)}
+    (first-matching-descendant {:match? #(content-loc? % ns-info component-aliases)
+                                :prune? #(data-argument? % ns-info data-calls)}
                                (body-locs loc))))
 
 (defn- inner-element-marks
@@ -2337,7 +2355,7 @@
   "Usage types that become findings only once the whole run is read, and get their hint there."
   #{::focusable-separator ::unreferenced-id-candidate})
 
-(defn- handle-vector* [written-loc ns-info file {:keys [component-aliases label-components label-styles role-value]}]
+(defn- handle-vector* [written-loc ns-info file {:keys [component-aliases data-calls label-components label-styles role-value]}]
   (let [loc (unwrapped-loc written-loc ns-info component-aliases)
         first-child (z/down loc)]
     (when (and first-child
@@ -2354,13 +2372,13 @@
               spelling-hint (when (and role-value (not role-hint))
                               (role-value-spelling-hint literal-role role-value))
               repeated-name (repeated-accessible-name info tag loc ns-info component-aliases)
-              nested-control (nested-interactive-loc info loc tag ns-info component-aliases)
+              nested-control (nested-interactive-loc info loc tag ns-info component-aliases data-calls)
               unreferenced-id (unreferenced-id-candidate naming-info tag loc inside-label)
               separator (focusable-separator info tag loc)
               button-style-kw (button-style-props info loc ns-info file)
               hidden-self? (and (aria-hidden-focusable? info tag loc) (not (focus-blocked-by-ancestor? loc)))
               hidden-descendant (when-not hidden-self?
-                                  (hidden-focusable-descendant info loc ns-info component-aliases))
+                                  (hidden-focusable-descendant info loc ns-info component-aliases data-calls))
               [row col] (parser/position loc)
               base {:kw tag
                     :form (source-snippet written-loc)
@@ -2615,22 +2633,21 @@
       (seq non-focusable-tooltip-trigger)
       (seq invalid-role)))
 
-(defrecord A11yGroup [component-aliases label-components label-styles tooltip-components role-value]
+(defrecord A11yGroup [component-aliases data-calls label-components label-styles tooltip-components role-value]
   group/RuleGroup
   (group-id [_] :a11y)
   (group-name [_] "A11y")
-  (parse-handlers [_]
+  (parse-handlers [this]
     {:handle-vector (fn [loc ns-info file]
-                      (let [result (handle-vector* loc ns-info file {:component-aliases component-aliases
-                                                                     :label-components label-components
-                                                                     :label-styles label-styles
-                                                                     :role-value role-value})]
-                        (when-let [result (if-let [finding (tooltip-trigger-finding loc ns-info file tooltip-components)]
-                                            (update result :usages (fnil conj []) finding)
-                                            result)]
-                          (when-not (or (hiccup/re-frame-vector? loc ns-info)
-                                        (hiccup/keyword-vector-argument? loc))
-                            result))))
+                      (when-not (and (seq data-calls)
+                                     (some #(data-argument? % ns-info data-calls)
+                                           (take-while some? (iterate z/up loc))))
+                        (let [result (handle-vector* loc ns-info file this)]
+                          (when-let [result (if-let [finding (tooltip-trigger-finding loc ns-info file tooltip-components)]
+                                              (update result :usages (fnil conj []) finding)
+                                              result)]
+                            (when-not (hiccup/re-frame-vector? loc ns-info)
+                              result)))))
      :handle-list [(:handle-list (group/parse-handlers spade/group))
                    (fn [loc _ns-info _file]
                      (file-literals loc))]})
@@ -2840,6 +2857,8 @@
       props the wrapper wires to an accessible name of its own. Its `:id-from
       full-qualified-symbol` names the enclosing component that gives the wrapper
       its `:id`.
+    :data-calls #{fully-qualified-symbol …} — read direct vector arguments and their
+      contents as data. A some.ns/* entry matches every function in that namespace.
     :label-components {full-qualified-symbol prop-or-props} — field wrappers that
       draw a `<label>` and give its id to their first child after the props, their
       control, when one of the props is set. The props are one keyword or a
@@ -2851,9 +2870,13 @@
     :role-value :string, :keyword or :mixed — literal role spelling, with no
       keyword namespace. Off until set."
   ([] (make-group nil))
-  ([{:keys [component-aliases label-components label-styles tooltip-components]
+  ([{:keys [component-aliases data-calls label-components label-styles tooltip-components]
+     :or {data-calls #{}}
      :as options}]
+   (when-not (set? data-calls)
+     (throw (ex-info ":a11y :data-calls must be a set of fully qualified symbols" {:data-calls data-calls})))
    (->A11yGroup (normalize-aliases component-aliases)
+                (normalize-symbol-set :data-calls data-calls)
                 (normalize-label-components label-components)
                 (normalize-symbol-set :label-styles label-styles)
                 (normalize-symbol-set :tooltip-components tooltip-components)

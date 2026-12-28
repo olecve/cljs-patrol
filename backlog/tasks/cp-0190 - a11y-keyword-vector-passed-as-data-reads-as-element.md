@@ -46,18 +46,16 @@ argument of a call that does not render it. Such a vector is data.
 
 ### Decisions
 
-- Use the vector's written children and its position in the call. Do not follow the called function.
-- Treat `into`, `conj`, `cons`, `list`, `vector`, `render`, `render!`, `mount` and `mount!` as markup calls, by the
-  unqualified name. A prefix such as `render-` is not enough: `render-views!` takes data. A render helper with another
-  name loses the finding, which is safer than a false finding.
-- A head that names a core macro or special form keeps the finding, qualified or not, so a `s/defn` body still counts.
-- Apply the same decision to every a11y rule.
+- The call-name guess was tried and dropped because it lost findings for render helpers it did not know.
+- Let users list data-taking functions under `:a11y :data-calls`. An empty set keeps the default checks.
+- Match fully qualified symbols and namespace wildcards. Resolve aliases, referred names and same-file definitions.
+- Treat each direct vector argument and its contents as data for every a11y rule.
 
 ### Fix
 
-The a11y vector handler checks for a keyword-only call argument alongside its re-frame data check. It leaves
-`(render-views! [event] [:dialog])` alone and still reports the unnamed dialog in `(render! [:dialog])`. A nested
-dialog, a returned dialog and a dialog bound to a local also keep their findings.
+With `app.core/render-views!` configured, a call to the private helper in `app.core` can pass `[:dialog]` or
+`[:img :src]` as data. The same setting covers calls through a require alias or a referred name. A dialog passed to an
+unlisted helper still produces a finding, including the inner call in `(render-views! [event] (wrap [:dialog]))`.
 
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -65,7 +63,7 @@ dialog, a returned dialog and a dialog bound to a local also keep their findings
 
 <!-- DOD:BEGIN -->
 
-- [x] `[:dialog]` and `[:tab :dialog]` passed as data to a plain function call are left alone.
+- [x] `[:dialog]` and `[:tab :dialog]` passed as data to a configured function are left alone.
 - [x] `[:dialog]` in a Hiccup position, or passed to `render!`, is still reported.
 - [x] A regression test pins the reported shape.
 

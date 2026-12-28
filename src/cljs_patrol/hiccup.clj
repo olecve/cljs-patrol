@@ -547,7 +547,9 @@
   ^IdentityHashMap []
   @(parser/file-state ::definition-index (IdentityHashMap.)))
 
-(defn- top-level-definitions [loc]
+(defn top-level-definitions
+  "Return the file’s top-level definitions by unqualified name."
+  [loc]
   (let [root (file-root loc)
         root-node (z/node root)
         index (definition-index)]
@@ -1248,31 +1250,6 @@
   [loc ns-info]
   (or (re-frame-position? loc ns-info)
       (re-frame-binding? loc ns-info)))
-
-(def ^:private markup-call-names
-  "Names of calls that render or build markup from their vector arguments."
-  #{"conj" "cons" "into" "list" "mount" "mount!" "render" "render!" "vector"})
-
-(defn keyword-vector-argument?
-  "True when a plain call takes a vector of bare keywords as data.
-  The written call head and argument position decide this without inspecting the callee."
-  [loc]
-  (let [site (heads/site loc)
-        parent (z/up site)]
-    (when (and (= :vector (z/tag loc))
-               (= :list (some-> parent z/tag))
-               (->> loc parser/written-child-locs (every? parser/kw-node?)))
-      (let [operator (->> parent parser/written-child-locs first)
-            head (heads/unwrap-meta operator)
-            head-name (parser/sym-name head)]
-        (and (not (same-node? site operator))
-             (not (method-form? parent))
-             (if head-name
-               (not (or (contains? markup-call-names head-name)
-                        (heads/core-macro? head-name)
-                        (contains? heads/let-like-heads head-name)
-                        (= "defc" head-name)))
-               (not (binding-or-parameter-vector? head))))))))
 
 (defn explicitly-quoted?
   "True when an explicit quote form encloses loc."
