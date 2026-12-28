@@ -2628,7 +2628,8 @@
                         (when-let [result (if-let [finding (tooltip-trigger-finding loc ns-info file tooltip-components)]
                                             (update result :usages (fnil conj []) finding)
                                             result)]
-                          (when-not (hiccup/re-frame-vector? loc ns-info)
+                          (when-not (or (hiccup/re-frame-vector? loc ns-info)
+                                        (hiccup/keyword-vector-argument? loc))
                             result))))
      :handle-list [(:handle-list (group/parse-handlers spade/group))
                    (fn [loc _ns-info _file]

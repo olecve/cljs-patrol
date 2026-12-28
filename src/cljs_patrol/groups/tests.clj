@@ -550,22 +550,10 @@
 
   A value written as one of their arguments may reach an interop call, so a hint on it is
   left alone. A head counts by its name, qualified or not. Core macros and special forms
-  count through [[core-macro?]], and every name that starts with `def` or `with-` counts too,
+  count through [[heads/core-macro?]], and every name that starts with `def` or `with-` counts too,
   so `s/defn` and `m/with-canvas` do."
   #{"this-as" "specify" "specify!" "simple-benchmark" "exists?" "implements?" "satisfies?" "goog-define"
     "unsafe-cast" "are" "async" "testing" "go" "go-loop" "alt!"})
-
-(def ^:private core-macro-names
-  "Names of Clojure's own core macros, read once from its public vars."
-  (into #{}
-        (keep (fn [[sym core-var]] (when (:macro (meta core-var)) (name sym))))
-        (ns-publics 'clojure.core)))
-
-(defn- core-macro?
-  "True if `core-name` names a core macro or a special form."
-  [core-name]
-  (or (contains? core-macro-names core-name)
-      (special-symbol? (symbol core-name))))
 
 (defn- macro-head?
   "True if the head's active namespace contexts agree on its macro import.
@@ -598,7 +586,7 @@
       (nil? head-name) [:passing nil]
       (str/starts-with? head-name ".") [:interop nil]
       (or (passing-name? head-name)
-          (core-macro? head-name)
+          (heads/core-macro? head-name)
           (macro-head? head ns-info)) [:passing known-name]
       core-name [:core-fn core-name]
       :else [:other nil])))

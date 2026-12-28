@@ -1154,6 +1154,62 @@
                            {"app/view.cljs" (str "(ns app.view (:require [example.ui :as ui]))\n" source)})]
     (->> results :missing-accessible-name (mapv :form))))
 
+(deftest passing-dialog-to-view-helper-is-left-alone
+  (is (->> "(render-views! [event] [:dialog])" unnamed-forms empty?)))
+
+(deftest passing-view-keys-is-left-alone
+  (is (->> "(open-views [:tab :dialog])" unnamed-forms empty?)))
+
+(deftest passing-dialog-first-among-view-keys-is-left-alone
+  (is (->> "(open-views [:dialog :tab])" unnamed-forms empty?)))
+
+(deftest storing-dialog-in-state-is-left-alone
+  (is (->> "(swap! state assoc :views [:dialog])" unnamed-forms empty?)))
+
+(deftest nesting-dialog-in-element-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "[:div [:dialog]]"))))
+
+(deftest rendering-dialog-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(render! [:dialog])"))))
+
+(deftest rendering-dialog-with-qualified-call-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(rtl/render! [:dialog])"))))
+
+(deftest adding-children-with-into-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(into [:dialog] children)"))))
+
+(deftest returning-dialog-from-function-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(defn view [] [:dialog])"))))
+
+(deftest binding-dialog-to-local-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(let [x [:dialog]] x)"))))
+
+(deftest passing-dialog-with-props-reports-dialog
+  (is (= ["[:dialog {}]"] (unnamed-forms "(open-views [:dialog {}])"))))
+
+(deftest calling-dialog-vector-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "([:dialog] 0)"))))
+
+(deftest mounting-dialog-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(ui/mount! [:dialog])"))))
+
+(deftest returning-dialog-from-qualified-defn-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(s/defn view [] [:dialog])"))))
+
+(deftest rendering-dialog-with-dom-render-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(rdom/render [:dialog] container)"))))
+
+(deftest building-markup-reports-dialog
+  (doseq [source ["(conj children [:dialog])" "(cons [:dialog] children)" "(list [:dialog])" "(cljs.core/vector [:dialog])"]]
+    (is (= ["[:dialog]"] (unnamed-forms source)) source)))
+
+(deftest returning-dialog-from-conditional-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(when open? [:dialog])"))))
+
+(deftest passing-dialog-with-non-keyword-child-reports-dialog
+  (doseq [form ["[:dialog \"text\"]" "[:dialog 1]" "[:dialog [:span]]"]]
+    (is (->> (str "(open-views " form ")") unnamed-forms (= [form])) form)))
+
 (deftest native-form-control-without-name-is-reported
   (doseq [form ["[:input {:placeholder \"City\"}]"
                 "[:input {:type \"range\" :min 0 :max 10}]"
@@ -1257,3 +1313,15 @@
                        (mapv :form)))]
     (is (empty? (unnamed "(defn view [id] [:> Root {:id id} [:> Trigger]])")))
     (is (= ["[:> Trigger]"] (unnamed "(defn view [] [:> Root {:value 1} [:> Trigger]])")))))
+
+(deftest returning-dialog-from-with-let-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(r/with-let [open? true] [:dialog])"))))
+
+(deftest returning-dialog-from-defc-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(defc view [] [:dialog])"))))
+
+(deftest returning-dialog-from-record-method-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(defrecord Panel [] View (view [_] [:dialog]))"))))
+
+(deftest returning-dialog-from-arity-body-reports-dialog
+  (is (= ["[:dialog]"] (unnamed-forms "(defn view ([] [:dialog]))"))))

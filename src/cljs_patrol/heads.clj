@@ -49,6 +49,18 @@
 
 (def ^:private fn-like-heads #{"fn" "fn*" "defn" "defn-" "defmacro" "defmethod"})
 
+(def ^:private core-macro-names
+  "Names of Clojure's own core macros, read once from its public vars."
+  (into #{}
+        (keep (fn [[sym core-var]] (when (:macro (meta core-var)) (name sym))))
+        (ns-publics 'clojure.core)))
+
+(defn core-macro?
+  "True if `core-name` names a core macro or a special form."
+  [core-name]
+  (or (contains? core-macro-names core-name)
+      (special-symbol? (symbol core-name))))
+
 (defn token-value
   "Return the value a token node holds, or nil for any other node."
   [node]

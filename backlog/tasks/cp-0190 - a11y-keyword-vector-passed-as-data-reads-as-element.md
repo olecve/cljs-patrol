@@ -1,7 +1,7 @@
 ---
 id: CP-0190
 title: "a11y: a vector of keywords passed as data reads as an element in missing-accessible-name"
-status: To Do
+status: Done
 assignee: []
 created_date: "2026-12-25T18:00:00Z"
 labels:
@@ -44,14 +44,29 @@ argument of a call that does not render it. Such a vector is data.
   enough, or should the rule look only at the element's shape?
 - Does the same reading affect other a11y rules that match on the tag alone?
 
+### Decisions
+
+- Use the vector's written children and its position in the call. Do not follow the called function.
+- Treat `into`, `conj`, `cons`, `list`, `vector`, `render`, `render!`, `mount` and `mount!` as markup calls, by the
+  unqualified name. A prefix such as `render-` is not enough: `render-views!` takes data. A render helper with another
+  name loses the finding, which is safer than a false finding.
+- A head that names a core macro or special form keeps the finding, qualified or not, so a `s/defn` body still counts.
+- Apply the same decision to every a11y rule.
+
+### Fix
+
+The a11y vector handler checks for a keyword-only call argument alongside its re-frame data check. It leaves
+`(render-views! [event] [:dialog])` alone and still reports the unnamed dialog in `(render! [:dialog])`. A nested
+dialog, a returned dialog and a dialog bound to a local also keep their findings.
+
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Definition of Done
 
 <!-- DOD:BEGIN -->
 
-- [ ] `[:dialog]` and `[:tab :dialog]` passed as data to a plain function call are left alone.
-- [ ] `[:dialog]` in a Hiccup position, or passed to `render!`, is still reported.
-- [ ] A regression test pins the reported shape.
+- [x] `[:dialog]` and `[:tab :dialog]` passed as data to a plain function call are left alone.
+- [x] `[:dialog]` in a Hiccup position, or passed to `render!`, is still reported.
+- [x] A regression test pins the reported shape.
 
 <!-- DOD:END -->
