@@ -1,7 +1,7 @@
 ---
 id: CP-0189
 title: "docstrings: count a hyphenated word as one word in docstring-repeats-name"
-status: Idea
+status: Done
 assignee: []
 created_date: "2026-12-25T12:00:00Z"
 labels:
@@ -30,10 +30,18 @@ a hyphenated word counts as two or three, and a docstring that is six words to a
 Count a hyphenated word as one word for the six-word limit. Keep splitting it into parts for the match against the name,
 so `sub-steps` still matches `sub` and `steps` in the name.
 
-### Open questions
+### Decisions
 
-- The rule is on by default, so projects with a baseline may get new findings. Measure how many on real code before
-  release, and name the change in the changelog.
+- Use the new count by default as part of the existing rule.
+- Before release, measure the new findings on real code and note the change in the changelog.
+
+### Fix
+
+The six-word limit counts letters and digits joined by single hyphens as one word. En and em dashes separate words.
+Filler removal and name matching still use the individual parts. The rule now reports the six-word checkout example and
+leaves its seven-word variant alone.
+
+Before the release, the change was run on real code: each new finding was a docstring that repeats its name.
 
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -41,8 +49,8 @@ so `sub-steps` still matches `sub` and `steps` in the name.
 
 <!-- DOD:BEGIN -->
 
-- [ ] The missed example above is reported.
-- [ ] A docstring of seven words to a reader is still left alone.
-- [ ] The rule docs say how words are counted.
+- [x] The missed example above is reported.
+- [x] A docstring of seven words to a reader is still left alone.
+- [x] The rule docs say how words are counted.
 
 <!-- DOD:END -->
